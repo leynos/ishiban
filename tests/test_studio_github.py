@@ -129,9 +129,10 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
         assert LEAK_MARKER.encode() not in raw_db_bytes, (
             "Installation access tokens must never enter remote-cache.sqlite3."
         )
-        assert b"BEGIN RSA" not in raw_db_bytes, (
-            "Private key material must never enter remote-cache.sqlite3."
-        )
+        for marker in (b"BEGIN RSA", b"BEGIN PRIVATE KEY"):
+            assert marker not in raw_db_bytes, (
+                "Private key material must never enter remote-cache.sqlite3."
+            )
     finally:
         await transport.close()
         await cache.close()

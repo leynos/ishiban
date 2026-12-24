@@ -2,6 +2,7 @@
 
 import json
 import typing as typ
+from unittest import mock
 
 import httpx2
 from test_github_pr_support import (
@@ -12,6 +13,8 @@ from test_github_pr_support import (
 
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.studio_lody import StudioLodyReader
+from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
@@ -20,7 +23,6 @@ if typ.TYPE_CHECKING:
 
     from cmd_mox import CmdMox
 
-    from ishiban.studio_lody import StudioLodyReader
 _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
 
@@ -150,6 +152,25 @@ def studio_transport(
         return httpx2.Response(404)
 
     return app_transport(installs, _api)
+
+
+def linked_reader(*repositories: str, is_private: bool = False) -> StudioLodyReader:
+    """Link repositories such as ``leynos/ishiban`` without running Lody.
+
+    Returns
+    -------
+    StudioLodyReader
+        Reader whose repository list never leaves the process.
+    """
+    reader = StudioLodyReader()
+    links = tuple(
+        CachedWorkspaceRepoLink(name, number, is_private=is_private)
+        for number, name in enumerate(repositories, start=1)
+    )
+    answer = mock.AsyncMock(return_value=links)
+    # Each test discards its reader, so nothing needs the original method back.
+    mock.patch.object(reader, "list_repositories", answer).start()
+    return reader
 
 
 def studio_service(

@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from ishiban.github_app_config import (
     GitHubAppError,
     GitHubNotInstalledError,
-    GitHubRateLimitError,
 )
+from ishiban.github_app_limits import raise_for_graphql_limit
 from ishiban.protocol import ProtocolError
 from ishiban.storage.remote_cache import (
     DEFAULT_GITHUB_HOST,
@@ -21,9 +21,10 @@ from ishiban.storage.remote_cache import (
 )
 from ishiban.storage.remote_cache_queries import (
     FORGET_ISSUE_SYNC,
+    FORGET_REFUSED_SYNC,
     CachedInstallationWrite,
     forget_issue,
-    replace_issue_comments,
+    save_issue_detail,
     upsert_installation,
     upsert_issues,
 )
@@ -38,11 +39,17 @@ from ishiban.studio_github_readers import (
     read_cached_repositories,
     record_graphql_quota,
 )
+from ishiban.studio_github_responses import (
+    failure_category,
+    is_identified_issue,
+    repository_field,
+)
 from ishiban.studio_github_selection import (
     SelectionInventory,
     fetch_selected_repositories,
 )
 from ishiban.studio_lody import SyncOutcome, record_sync_failure
+from ishiban.studio_lody_sync import PARTIAL_ACCESS
 
 if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
@@ -83,25 +90,6 @@ def parse_repo_slug(repository: str) -> tuple[str, str]:
     return owner, name
 
 
-def _error_category_and_retry(error: BaseException) -> tuple[str, int | None]:
-    """Extract fixed ADR 0011 category and optional retry delay from an error.
-
-    Returns
-    -------
-    tuple[str, int | None]
-        Diagnostic category and optional retry delay in seconds.
-    """
-    match error:
-        case GitHubRateLimitError():
-            return error.category, error.retry_after_seconds
-        case GitHubAppError():
-            return error.category, None
-        case TimeoutError():
-            return "deadline", None
-        case _:
-            return "protocol", None
-
-
 class StudioGitHubSync:
     """Read-through GitHub App sync adapter backed by :class:`RemoteCacheStore`."""
 
@@ -118,23 +106,28 @@ class StudioGitHubSync:
         SyncOutcome
             ``refreshed`` on success or ``stale`` with redacted category on error.
         """
+        kind = "github_app_installations"
         now = self._store.clock.now_iso()
         try:
-            await self._store.ensure_github_app_id(self._transport.app_id)
+            await self._store.ensure_github_app_id(
+                self._transport.app_id, self._transport.api_base_url
+            )
             installations = await self._transport.list_installations()
             inventory = await fetch_selected_repositories(
                 self._transport, installations
             )
         except _SYNC_ERRORS as error:
-            return await self._failure("github_app_installations", workspace_id, error)
+            return await self._failure(kind, workspace_id, error)
         await self._persist_installations_and_access(
             workspace_id, installations, inventory, now
         )
         if inventory.failed:
-            return SyncOutcome(freshness="stale", error_category="partial")
+            failure = (PARTIAL_ACCESS, inventory.retry_after_seconds)
+            await record_sync_failure(self._store, kind, workspace_id, failure)
+            return SyncOutcome(freshness="stale", error_category=PARTIAL_ACCESS)
         await self._store.write_watermark(
             SyncWatermark(
-                resource_kind="github_app_installations",
+                resource_kind=kind,
                 scope_key=workspace_id,
                 fetched_at=now,
                 expires_at=self._store.clock.after_iso(INSTALLATIONS_TTL_SECONDS),
@@ -201,7 +194,9 @@ class StudioGitHubSync:
                         "repo": repo,
                     },
                 )
-                if bool(row["is_private"]) and status != "accessible":
+                if status == "accessible":
+                    await conn.execute(FORGET_REFUSED_SYNC, {"repo": repo})
+                elif row["is_private"]:
                     await conn.execute(
                         sa.text(
                             "DELETE FROM github_issues "
@@ -219,7 +214,7 @@ class StudioGitHubSync:
         SyncOutcome
             Redacted error for the browser.
         """
-        failure = _error_category_and_retry(error)
+        failure = failure_category(error)
         await record_sync_failure(self._store, kind, key, failure)
         return SyncOutcome(freshness="stale", error_category=failure[0])
 
@@ -235,11 +230,12 @@ class StudioGitHubSync:
         owner, name = parse_repo_slug(repository)
         key = f"{owner}/{name}"
         kind = "github_issues_list"
+        # A closure must change this page too, so it lists issues in every state.
         wm = await self._store.read_watermark(kind, key)
         try:
             probe = await self._transport.get_rest(
                 owner,
-                f"/repos/{key}/issues?state=open&sort=updated&per_page=100",
+                f"/repos/{key}/issues?state=all&sort=updated&per_page=100",
                 etag=wm.etag if wm else None,
             )
             unchanged = probe.status_code == HTTPStatus.NOT_MODIFIED and wm is not None
@@ -248,8 +244,7 @@ class StudioGitHubSync:
             return await self._failure(kind, key, error)
         if not is_stored:
             # Recording success here would make a later 304 look like an empty list.
-            message = "Private repository access is unproven."
-            return await self._failure(kind, key, GitHubNotInstalledError(message))
+            return await self._failure(kind, key, _unproven_access())
         await self._store.write_watermark(
             SyncWatermark(
                 resource_kind=kind,
@@ -275,12 +270,11 @@ class StudioGitHubSync:
         ProtocolError
             If the provider omits or malforms the issue list.
         """
-        resp = await self._transport.execute_graphql(
-            owner, ISSUES_LIST_QUERY, variables={"owner": owner, "name": name}
-        )
-        await record_graphql_quota(self._store, f"{owner}/{name}", resp.rate_limit)
-        nodes = _repository_field(resp.body, "issues").get("nodes")
-        if not isinstance(nodes, list) or not all(_valid_issue(item) for item in nodes):
+        body = await self._query(ISSUES_LIST_QUERY, {"owner": owner, "name": name})
+        nodes = repository_field(body, "issues").get("nodes")
+        if not isinstance(nodes, list) or not all(
+            is_identified_issue(item) for item in nodes
+        ):
             message = "Invalid issue list."
             raise ProtocolError(message)
         key = f"{owner}/{name}"
@@ -290,6 +284,22 @@ class StudioGitHubSync:
             for node in nodes
         ]
         return await upsert_issues(self._store, writes, replace_open_for=key)
+
+    async def _query(self, query: str, variables: dict[str, object]) -> bytes:
+        """Run one repository query and share the quota that it reports.
+
+        Returns
+        -------
+        bytes
+            Response body, once it is known not to be a rate-limit refusal.
+        """
+        owner = str(variables["owner"])
+        resp = await self._transport.execute_graphql(owner, query, variables=variables)
+        await record_graphql_quota(
+            self._store, f"{owner}/{variables['name']}", resp.rate_limit
+        )
+        raise_for_graphql_limit(resp, self._store.clock.read())
+        return resp.body
 
     async def sync_issue_detail(
         self, repository: str, issue_number: int
@@ -311,22 +321,22 @@ class StudioGitHubSync:
         kind = "github_issue_comments"
         now = self._store.clock.now_iso()
         try:
-            resp = await self._transport.execute_graphql(
-                owner,
+            body = await self._query(
                 ISSUE_DETAIL_QUERY,
-                variables={"owner": owner, "name": name, "number": issue_number},
+                {"owner": owner, "name": name, "number": issue_number},
             )
-            await record_graphql_quota(self._store, f"{owner}/{name}", resp.rate_limit)
-            if is_absent_issue(resp.body):
+            if is_absent_issue(body):
                 await forget_issue(self._store, f"{owner}/{name}", issue_number)
                 return SyncOutcome(freshness="refreshed", synced_at=now)
-            node = _repository_field(resp.body, "issue")
-            if not _valid_issue(node) or node["number"] != issue_number:
+            node = repository_field(body, "issue")
+            if not is_identified_issue(node) or node["number"] != issue_number:
                 message = "Unexpected issue identity."
                 raise ProtocolError(message)
-            await self._save_detail(f"{owner}/{name}", node, now)
+            is_stored = await self._save_detail(f"{owner}/{name}", node, now)
         except _SYNC_ERRORS as error:
             return await self._failure(kind, key, error)
+        if not is_stored:
+            return await self._failure(kind, key, _unproven_access())
         await self._store.write_watermark(
             SyncWatermark(
                 resource_kind=kind,
@@ -338,8 +348,14 @@ class StudioGitHubSync:
         )
         return SyncOutcome(freshness="refreshed")
 
-    async def _save_detail(self, repo: str, node: dict[str, object], now: str) -> None:
-        """Clear a removed combined prompt on the next detailed read."""
+    async def _save_detail(self, repo: str, node: dict[str, object], now: str) -> bool:
+        """Clear a removed combined prompt on the next detailed read.
+
+        Returns
+        -------
+        bool
+            Whether the cache accepted the issue.
+        """
         comments, prompt, comment_id = decode_graphql_comments(node, now)
         issue = dc.replace(
             issue_from_graphql_node(repo, node, now),
@@ -347,44 +363,15 @@ class StudioGitHubSync:
             coderabbit_prompt_markdown=prompt,
             coderabbit_comment_id=comment_id,
         )
-        await upsert_issues(self._store, [issue])
-        await replace_issue_comments(self._store, repo, issue.issue_number, comments)
+        return await save_issue_detail(self._store, issue, comments)
 
 
-def _valid_issue(node: object) -> bool:
-    """Check identity before replacing previously usable data.
-
-    Returns
-    -------
-    bool
-        Whether a positive issue number is present.
-    """
-    if not isinstance(node, dict):
-        return False
-    number = node.get("number")
-    return type(number) is int and number > 0
-
-
-def _repository_field(body: bytes, field: str) -> dict[str, object]:
-    """Reject partial GraphQL errors, including HTTP 200 errors.
+def _unproven_access() -> GitHubNotInstalledError:
+    """Name the refusal to cache a private repository without proven access.
 
     Returns
     -------
-    dict[str,object]
-        Requested repository field.
-
-    Raises
-    ------
-    ProtocolError
-        On a missing or invalid object.
+    GitHubNotInstalledError
+        Failure that a later successful access check clears.
     """
-    payload = json.loads(body)
-    if isinstance(payload, dict) and not payload.get("errors"):
-        for key in ("data", "repository", field):
-            payload = payload.get(key)
-            if not isinstance(payload, dict):
-                break
-        else:
-            return payload
-    message = "Malformed GitHub response."
-    raise ProtocolError(message)
+    return GitHubNotInstalledError("Private repository access is unproven.")

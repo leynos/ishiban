@@ -7,6 +7,7 @@ from ishiban.read_failure import read_failure_category
 from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark
 
 MAX_BACKOFF_SECONDS = 900
+PARTIAL_ACCESS = "partial"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -91,8 +92,12 @@ async def record_sync_failure(
     scope_key: str,
     failure: tuple[str, int | None],
 ) -> None:
-    """Persist exponential backoff metadata after one failed upstream sync."""
+    """Persist exponential backoff metadata after one failed upstream sync.
+
+    ``PARTIAL_ACCESS`` is a status of its own, with no provider error to store.
+    """
     category, retry_after_seconds = failure
+    is_partial = category == PARTIAL_ACCESS
     previous = await store.read_watermark(resource_kind, scope_key)
     failures = 1 if previous is None else previous.consecutive_failures + 1
     delay = backoff_seconds(failures, retry_after_seconds)
@@ -103,9 +108,9 @@ async def record_sync_failure(
             scope_key=scope_key,
             fetched_at=previous.fetched_at if previous else now,
             expires_at=now,
-            last_status="error",
+            last_status="partial" if is_partial else "error",
             etag=None if previous is None else previous.etag,
-            last_error_category=category,
+            last_error_category=None if is_partial else category,
             consecutive_failures=failures,
             retry_after_at=store.clock.after_iso(delay),
         )

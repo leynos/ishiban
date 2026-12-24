@@ -12,13 +12,17 @@ COMBINED_AGENT_PROMPT_SUMMARIES: tuple[str, ...] = (
     "Prompt to implement full plan",
 )
 
-_DETAILS_TAG_RE = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 _SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _FENCE_RE = re.compile(
-    r"(?m)^(?P<fence>(?P<char>[`~])(?P=char){2,}+)[^\n]*\n"
-    r"(?P<body>.*?)\n(?P=fence)(?P=char)*[ \t]*$",
-    re.DOTALL,
+    r"^(?P<indent> {0,3})(?P<fence>(?P<char>[`~])(?P=char){2,}+)[^\n]*\n"
+    r"(?P<body>.*?)\n {0,3}(?P=fence)(?P=char)*[ \t]*$",
+    re.DOTALL | re.MULTILINE,
+)
+# A fence matches as one token, so a tag quoted inside it never counts.
+_FENCE_OR_DETAILS_RE = re.compile(
+    rf"{_FENCE_RE.pattern}|(?P<tag><(?P<close>/?)details\b[^>]*>)",
+    _FENCE_RE.flags | re.IGNORECASE,
 )
 _TRAYCER_IDE_RE = re.compile(
     r"(?m)^##[ \t]+Import In IDE[ \t]*\r?\n(?:\r?\n)?[^\r\n]*(?:\r?\n)?",
@@ -71,8 +75,10 @@ def _closed_details(markdown: str) -> list[str]:
     """
     blocks: list[str] = []
     stack: list[int] = []
-    for tag in _DETAILS_TAG_RE.finditer(markdown):
-        if not tag.group(1):
+    for tag in _FENCE_OR_DETAILS_RE.finditer(markdown):
+        if tag.group("tag") is None:
+            continue
+        if not tag.group("close"):
             stack.append(tag.end())
         elif stack:
             blocks.append(markdown[stack.pop() : tag.start()])
@@ -94,8 +100,21 @@ def _labelled_prompt(block: str) -> str | None:
     if not any(name in label for name in COMBINED_AGENT_PROMPT_SUMMARIES):
         return None
     fence = _FENCE_RE.search(block[summary.end() :])
-    body = "" if fence is None else _normalize_newlines(fence.group("body"))
-    return body or None
+    return None if fence is None else _fenced_text(fence) or None
+
+
+def _fenced_text(fence: re.Match[str]) -> str:
+    """Remove up to the opening fence's own indentation from each line.
+
+    Returns
+    -------
+    str
+        For example, a fence indented by two spaces shifts its text left by two.
+    """
+    indent = len(fence.group("indent"))
+    return _normalize_newlines(
+        re.sub(rf"(?m)^ {{0,{indent}}}", "", fence.group("body"))
+    )
 
 
 def extract_combined_agent_prompt(markdown: str) -> str | None:

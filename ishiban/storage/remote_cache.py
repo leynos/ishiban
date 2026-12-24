@@ -32,6 +32,22 @@ MAX_CACHED_ISSUES = 5_000
 MAX_COMMENTS_PER_ISSUE = 50
 MAX_MARKDOWN_BYTES = 262_144
 
+_READ_META = sa.text("SELECT value FROM cache_meta WHERE key = :key")
+_WRITE_META = sa.text(
+    "INSERT INTO cache_meta (key, value, updated_at) VALUES (:key, :val, :now) "
+    "ON CONFLICT(key) DO UPDATE SET "
+    "value = excluded.value, updated_at = excluded.updated_at"
+)
+_FORGET_GITHUB = (
+    sa.text("DELETE FROM github_issues"),
+    sa.text(
+        "UPDATE github_repositories "
+        "SET installation_id = NULL, access_status = 'not_installed'"
+    ),
+    sa.text("DELETE FROM github_app_installations"),
+    sa.text("DELETE FROM sync_watermarks WHERE resource_kind LIKE 'github%'"),
+)
+
 
 def truncate_utf8_bytes(
     text: str, *, max_bytes: int = MAX_MARKDOWN_BYTES
@@ -93,6 +109,23 @@ class _SchemaMismatch(sqlite3.DatabaseError):
     """A disposable schema version cannot be reused."""
 
 
+def is_cache_damage(error: BaseException) -> bool:
+    """Tell a damaged cache file from a lock or another passing failure.
+
+    Returns
+    -------
+    bool
+        True for ``SQLITE_CORRUPT`` and ``SQLITE_NOTADB``, or an old schema.
+    """
+    original = error.orig if isinstance(error, DatabaseError) else error
+    # SQLite reports extended codes, whose low byte is the primary code.
+    code = getattr(original, "sqlite_errorcode", 0) & 0xFF
+    return isinstance(original, _SchemaMismatch) or code in {
+        sqlite3.SQLITE_CORRUPT,
+        sqlite3.SQLITE_NOTADB,
+    }
+
+
 class RemoteCacheStore:
     """Manage ``remote-cache.sqlite3`` lifecycle, metadata, watermarks, and LRU.
 
@@ -152,15 +185,11 @@ class RemoteCacheStore:
         try:
             await self._open_and_apply_schema()
         except (DatabaseError, sqlite3.DatabaseError) as error:
-            original = error.orig if isinstance(error, DatabaseError) else error
-            code = getattr(original, "sqlite_errorcode", None)
-            if not isinstance(original, _SchemaMismatch) and code not in {
-                sqlite3.SQLITE_CORRUPT,
-                sqlite3.SQLITE_NOTADB,
-            }:
+            if not is_cache_damage(error):
                 await self.close()
                 raise
-            await self._reset_corrupt_cache()
+            await self.discard()
+            await self._open_and_apply_schema()
 
     async def _open_and_apply_schema(self) -> None:
         """Open the engine, verify ``schema_version``, and apply STRICT DDL.
@@ -189,12 +218,21 @@ class RemoteCacheStore:
                     {"ver": str(SCHEMA_VERSION), "now": self.clock.now_iso()},
                 )
 
-    async def _reset_corrupt_cache(self) -> None:
-        """Dispose, unlink, and recreate a corrupted or stale cache database."""
+    def is_open_on(self, engine: AsyncEngine) -> bool:
+        """Report whether the cache still uses an engine that a read began with.
+
+        Returns
+        -------
+        bool
+            ``False`` once ``close`` or ``discard`` has retired the engine.
+        """
+        return self._engine is engine
+
+    async def discard(self) -> None:
+        """Close and delete a damaged cache, for ``initialize`` to recreate."""
         await self.close()
         _remove_database_files(self.db_path)
         LOGGER.warning("Remote cache reset category=storage")
-        await self._open_and_apply_schema()
 
     async def close(self) -> None:
         """Dispose the SQLite connection pool cleanly."""
@@ -211,70 +249,33 @@ class RemoteCacheStore:
             Stored metadata string or ``None``.
         """
         async with self.engine.connect() as conn:
-            result = await conn.scalar(
-                sa.text("SELECT value FROM cache_meta WHERE key = :key"),
-                {"key": key},
-            )
+            result = await conn.scalar(_READ_META, {"key": key})
             return None if result is None else str(result)
 
-    async def ensure_github_app_id(
-        self, app_id: int, *, github_host: str = DEFAULT_GITHUB_HOST
-    ) -> bool:
-        """Bind ``cache_meta.github_app_id`` and purge private rows on change.
+    async def ensure_github_app_id(self, app_id: int, api_base_url: str) -> bool:
+        """Bind the cache to one GitHub App on one host, purging on a change.
+
+        Every row carries the same host label, so a new host must take none of
+        the old rows. Links from Lody stay, without their proven access.
 
         Returns
         -------
         bool
-            ``True`` when an existing different ``github_app_id`` triggered a
-            private-repository cache purge.
+            ``True`` when a different App or host triggered a purge.
         """
-        now = self.clock.now_iso()
+        identity = {"github_app_id": str(app_id), "github_host": api_base_url}
         async with self.engine.begin() as conn:
-            current = await conn.scalar(
-                sa.text("SELECT value FROM cache_meta WHERE key = 'github_app_id'")
-            )
-            purged = False
-            if current is not None and current != str(app_id):
-                await conn.execute(
-                    sa.text(
-                        "DELETE FROM github_issues WHERE github_host = :host "
-                        "AND repository IN ("
-                        "  SELECT repository FROM github_repositories "
-                        "  WHERE github_host = :host AND is_private = 1"
-                        ")"
-                    ),
-                    {"host": github_host},
-                )
-                await conn.execute(
-                    sa.text(
-                        "UPDATE github_repositories "
-                        "SET installation_id = NULL, access_status = 'not_installed' "
-                        "WHERE github_host = :host"
-                    ),
-                    {"host": github_host},
-                )
-                await conn.execute(
-                    sa.text(
-                        "DELETE FROM github_app_installations WHERE github_host = :host"
-                    ),
-                    {"host": github_host},
-                )
-                await conn.execute(
-                    sa.text(
-                        "DELETE FROM sync_watermarks WHERE resource_kind LIKE 'github%'"
-                    )
-                )
-                purged = True
-            await conn.execute(
-                sa.text(
-                    "INSERT INTO cache_meta (key, value, updated_at) "
-                    "VALUES ('github_app_id', :val, :now) "
-                    "ON CONFLICT(key) DO UPDATE SET "
-                    "value = excluded.value, updated_at = excluded.updated_at"
-                ),
-                {"val": str(app_id), "now": now},
-            )
-            return purged
+            stored = {
+                key: await conn.scalar(_READ_META, {"key": key}) for key in identity
+            }
+            is_changed = stored["github_app_id"] is not None and stored != identity
+            if is_changed:
+                for statement in _FORGET_GITHUB:
+                    await conn.execute(statement)
+            now = self.clock.now_iso()
+            for key, value in identity.items():
+                await conn.execute(_WRITE_META, {"key": key, "val": value, "now": now})
+            return is_changed
 
     async def read_watermark(
         self, resource_kind: str, scope_key: str

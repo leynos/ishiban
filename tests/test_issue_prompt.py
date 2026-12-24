@@ -94,6 +94,9 @@ def test_clean_issue_markdown_strips_traycer_and_coderabbit_boilerplate() -> Non
         "More noise.\n"
     )
     cleaned = clean_issue_markdown(raw, combined_agent_prompt="Do X then Y.")
+    assert cleaned.startswith("# Heading\n\nReal requirement body.\n\nMore detail."), (
+        "Cleanup must keep the requirements and the text after the IDE link."
+    )
     assert "Import In IDE" not in cleaned, "Traycer IDE links must be stripped."
     assert "User Tips" not in cleaned, "CodeRabbit user tips must be stripped."
     assert "Implementation Steps" not in cleaned, (
@@ -133,11 +136,37 @@ def test_closing_fence_matches_family_and_minimum_length(
     )
 
 
+@pytest.mark.parametrize("opening", range(4))
+@pytest.mark.parametrize("closing", range(4))
+def test_fences_may_be_indented_independently(opening: int, closing: int) -> None:
+    """Markdown allows up to three spaces, and strips the opening indent."""
+    markdown = (
+        "<details><summary>All AI agent prompts combined</summary>\n\n"
+        f"{' ' * opening}```\n{' ' * opening}Ship it.\n{' ' * opening}  Now.\n"
+        f"{' ' * closing}```\n</details>"
+    )
+    assert extract_combined_agent_prompt(markdown) == "Ship it.\n  Now.", (
+        "Read the block and keep only the indentation inside it."
+    )
+
+
+@pytest.mark.parametrize("tag", ["</details>", "<details>"])
+def test_quoted_details_tags_do_not_end_the_block(tag: str) -> None:
+    """A tag inside a fence is text for the agent, not structure."""
+    markdown = (
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        f"```\nEmit `{tag}` here:\n{tag}\nDone.\n```\n</details>"
+    )
+    assert extract_combined_agent_prompt(markdown) == (
+        f"Emit `{tag}` here:\n{tag}\nDone."
+    ), "Keep the whole prompt."
+
+
 @settings(max_examples=40, deadline=None)
 @given(
     prefix=st.text(
         alphabet=st.characters(
-            blacklist_categories=("Cs",), blacklist_characters="<>`"
+            blacklist_categories=("Cs",), blacklist_characters="<>`~"
         ),
         max_size=80,
     ),
@@ -189,3 +218,31 @@ def test_sparse_comment_keeps_its_identity() -> None:
         "",
     ), "Fill only what GitHub omitted."
     assert (row.created_at, prompt) == (now, None), "Date the row by its read."
+
+
+def test_newest_coderabbit_comment_supplies_the_prompt() -> None:
+    """Ignore other authors and keep the newest CodeRabbit prompt."""
+    nodes = [
+        {
+            "id": identity,
+            "author": {"login": login},
+            "body": (
+                "<details><summary>All AI agent prompts combined</summary>\n"
+                f"```\n{text}\n```\n</details>"
+            ),
+        }
+        for identity, login, text in (
+            ("C_1", "coderabbitai", "Old plan."),
+            ("C_2", "coderabbitai[bot]", "New plan."),
+            ("C_3", "someone-else", "Untrusted plan."),
+        )
+    ]
+    rows, prompt, source = decode_graphql_comments(
+        {"comments": {"nodes": nodes}}, "2026-12-11T21:00:00Z"
+    )
+    assert (prompt, source) == ("New plan.", "C_2"), (
+        "Only the newest CodeRabbit comment supplies the prompt."
+    )
+    assert [row.has_combined_agent_prompt for row in rows] == [True, True, False], (
+        "Never mark another author's comment as an agent prompt."
+    )

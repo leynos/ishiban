@@ -221,6 +221,7 @@ prefixes = [
   "ishiban.github_app_config",
   "ishiban.github_app_diagnostics",
   "ishiban.github_app_http",
+  "ishiban.github_app_limits",
   "ishiban.github_app_lookup",
   "ishiban.github_app_transport",
   "ishiban.github_pr",
@@ -356,12 +357,15 @@ name = "studio"
 prefixes = [
   "ishiban.issue_prompt",
   "ishiban.studio_api",
+  "ishiban.studio_flights",
   "ishiban.studio_github",
   "ishiban.studio_github_detail",
   "ishiban.studio_github_readers",
+  "ishiban.studio_github_responses",
   "ishiban.studio_github_selection",
   "ishiban.studio_lody",
   "ishiban.studio_lody_sync",
+  "ishiban.studio_recovery",
   "ishiban.studio_responses",
   "ishiban.studio_service",
 ]

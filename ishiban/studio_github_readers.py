@@ -289,6 +289,20 @@ async def read_cached_repositories(
         ]
 
 
+async def repository_statuses(
+    store: RemoteCacheStore, workspace_id: str
+) -> dict[str, str]:
+    """Read the access status of each linked repository.
+
+    Returns
+    -------
+    dict[str, str]
+        For example, ``{"leynos/ishiban": "accessible"}``.
+    """
+    rows = await read_cached_repositories(store, workspace_id)
+    return {str(row["repository"]): str(row["accessStatus"]) for row in rows}
+
+
 @dc.dataclass(frozen=True, slots=True)
 class IssueQueryFilters:
     """Optional in-memory filters applied to cached repository issues."""

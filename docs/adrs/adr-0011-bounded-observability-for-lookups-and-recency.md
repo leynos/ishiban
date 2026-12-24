@@ -532,10 +532,19 @@ The disposable Studio remote cache (`remote-cache.sqlite3`) and read-only
 register these allowlisted messages:
 
 - `Remote cache reset category=storage` (`ishiban.storage.remote_cache`);
-- `Studio GitHub sync unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|storage`
+- `Studio GitHub sync unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|partial|storage`
   (`ishiban.studio_service`); and
 - `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage`
   (`ishiban.studio_service`).
+
+The `partial` category means that at least one installation's selected
+repositories could not be listed. Accessible repositories remain readable.
+
+Studio adds no metrics or traces. The board's constraints apply to it too: one
+local process without a receiver, and identities that must stay out of
+telemetry. [Issue #113](https://github.com/leynos/ishiban/issues/113) tracks
+that work, and [PR #180](https://github.com/leynos/ishiban/pull/180) proposes a
+design.
 
 Issue bodies, CodeRabbit comment text, tokens, keys, and local paths remain
 strictly excluded from diagnostics. The developer guide Table 1 and

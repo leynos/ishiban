@@ -6,7 +6,6 @@ without mutating ``observatory.sqlite3`` or spawning write operations.
 """
 
 import asyncio
-import contextlib
 import dataclasses as dc
 import logging
 import typing as typ
@@ -15,18 +14,24 @@ import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
 from ishiban.github_pr import unconfigured_transport
-from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
+from ishiban.studio_flights import SyncFlights
 from ishiban.studio_github import (
     StudioGitHubSync,
     parse_repo_slug,
     read_cached_issue_detail,
     read_cached_repositories,
 )
-from ishiban.studio_github_readers import IssueQueryFilters, matches_issue_filters
+from ishiban.studio_github_readers import (
+    IssueQueryFilters,
+    matches_issue_filters,
+    repository_statuses,
+)
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
+from ishiban.studio_recovery import recovers_cache
 from ishiban.studio_responses import (
     LinkedRepositories,
     StudioResponse,
@@ -38,6 +43,8 @@ from ishiban.studio_responses import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
+
+    from sqlalchemy.ext.asyncio import AsyncEngine
 
     from ishiban.github_app_transport import GitHubAppTransport
 
@@ -79,29 +86,37 @@ class StudioService:
         self._github: StudioGitHubSync | None = None
         self._initialized = False
         self._init_lock = asyncio.Lock()
-        self._in_flight: dict[tuple[str, str], asyncio.Task[SyncOutcome]] = {}
+        self._flights = SyncFlights(self.cache)
 
     async def initialize(self) -> None:
         """Ensure the disposable ``remote-cache.sqlite3`` schema is ready."""
-        if not self._initialized:
-            async with self._init_lock:
-                if not self._initialized:
-                    await self.cache.initialize()
-                    self._initialized = True
+        async with self._init_lock:
+            if not self._initialized:
+                await self.cache.initialize()
+                if self._transport is not None:
+                    await self._bind_identity(self._transport)
+                self._initialized = True
+
+    async def rebuild_cache(self, damaged: AsyncEngine) -> None:
+        """Replace a damaged cache once, however many reads find the damage."""
+        async with self._init_lock:
+            if self._initialized and self.cache.is_open_on(damaged):
+                self._initialized = False
+                await self._flights.close()
+                await self.cache.discard()
+        await self.initialize()
 
     async def close(self) -> None:
         """Cancel in-flight syncs and release transport and SQLite connections."""
-        tasks = list(self._in_flight.values())
-        self._in_flight.clear()
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+        await self._flights.close()
         if self._transport is not None:
             await self._transport.close()
             self._transport = self._github = None
         await self.cache.close()
+
+    async def _bind_identity(self, transport: GitHubAppTransport) -> None:
+        """Bind the open cache, new or rebuilt, to the App that fills it."""
+        await self.cache.ensure_github_app_id(transport.app_id, transport.api_base_url)
 
     async def _get_github_sync(self) -> tuple[StudioGitHubSync | None, str | None]:
         """Serialize the first App binding before concurrent cache lookups.
@@ -129,7 +144,7 @@ class StudioService:
         except GitHubAppError as error:
             return None, error.category
         try:
-            await self.cache.ensure_github_app_id(transport.app_id)
+            await self._bind_identity(transport)
         except BaseException:
             await transport.close()
             raise
@@ -164,10 +179,12 @@ class StudioService:
             lambda: self._lody.sync_workspace_repositories(self.cache, ws_id, ws_slug),
             force=force,
         )
+        # A repository linked since the last check would otherwise look refused.
+        statuses = await repository_statuses(self.cache, ws_id)
         gh_out = await self._refresh_github(
             ("github_app_installations", ws_id),
             lambda gh: gh.sync_installations(ws_id),
-            force=force,
+            force=force or "unknown" in statuses.values(),
         )
         return lody_out, gh_out
 
@@ -179,34 +196,12 @@ class StudioService:
         LinkedRepositories
             Names eligible for direct reads, with the refresh outcomes.
         """
-        await self.initialize()
         links, access = await self._ensure_repositories(force=False)
-        rows = await read_cached_repositories(self.cache, self._config.workspace_id)
+        statuses = await repository_statuses(self.cache, self._config.workspace_id)
         names = frozenset(
-            str(r["repository"])
-            for r in rows
-            if r["accessStatus"] in {"accessible", "unknown"}
+            name for name, s in statuses.items() if s in {"accessible", "unknown"}
         )
         return LinkedRepositories(names, links, access)
-
-    async def _run_flight(
-        self,
-        key: tuple[str, str],
-        runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
-    ) -> SyncOutcome:
-        """Execute one flight task and remove its key on completion.
-
-        Returns
-        -------
-        SyncOutcome
-            Completed sync outcome.
-        """
-        try:
-            result = await runner()
-            wm = await self.cache.read_watermark(*key)
-            return dc.replace(result, synced_at=wm.fetched_at if wm else None)
-        finally:
-            self._in_flight.pop(key, None)
 
     async def _run_logged(
         self,
@@ -220,16 +215,20 @@ class StudioService:
         -------
         SyncOutcome
             Freshness and optional redacted failure category.
+
+        Raises
+        ------
+        SQLAlchemyError
+            When the cache file is damaged, so that the read can rebuild it.
         """
         try:
-            task = self._in_flight.get(key)
-            if task is None:
-                task = asyncio.create_task(self._run_flight(key, runner))
-                self._in_flight[key] = task
-            outcome = await asyncio.shield(task)
-        except sa_exc.SQLAlchemyError, OSError:
-            LOGGER.warning("%s category=storage", log_prefix)
-            return SyncOutcome(freshness="stale", error_category="storage")
+            outcome = await self._flights.run(key, runner)
+        except sa_exc.SQLAlchemyError as error:
+            if is_cache_damage(error):
+                raise
+            outcome = SyncOutcome(freshness="stale", error_category="storage")
+        except OSError:
+            outcome = SyncOutcome(freshness="stale", error_category="storage")
         if outcome.error_category is not None:
             LOGGER.warning("%s category=%s", log_prefix, outcome.error_category)
         return outcome
@@ -280,6 +279,7 @@ class StudioService:
             "Studio GitHub sync unavailable", key, lambda: runner(github)
         )
 
+    @recovers_cache
     async def get_repositories(self, *, force_refresh: bool = False) -> StudioResponse:
         """Return workspace-linked repositories reconciled with GitHub App access.
 
@@ -288,7 +288,6 @@ class StudioService:
         StudioResponse
             Repository list with freshness metadata.
         """
-        await self.initialize()
         ws_id = self._config.workspace_id
         lody_out, gh_out = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
@@ -298,6 +297,7 @@ class StudioService:
             is_empty=not repos,
         )
 
+    @recovers_cache
     async def get_issues(
         self,
         *,
@@ -342,6 +342,7 @@ class StudioService:
             is_empty=not all_cached,
         )
 
+    @recovers_cache
     async def get_issue_detail(
         self, repository: str, issue_number: int, *, force_refresh: bool = False
     ) -> StudioResponse:
@@ -358,24 +359,24 @@ class StudioService:
             return linked.unlisted({"issue": None})
         scope_key = f"{repo_key}#{issue_number}"
         cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
-        must_sync = (
-            force_refresh or cached is None or cached["commentsSyncedAt"] is None
-        )
+        has_comments = cached is not None and cached["commentsSyncedAt"] is not None
         outcome = await self._refresh_github(
             ("github_issue_comments", scope_key),
             lambda gh: gh.sync_issue_detail(repo_key, issue_number),
-            force=must_sync,
+            force=force_refresh or not has_comments,
         )
         if outcome is not None:
             cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         if cached is None:
             return missing_issue_response(outcome, linked.failures)
-        now = self.cache.clock.now_iso()
-        await touch_issue_access(self.cache, repo_key, issue_number, now)
+        await touch_issue_access(
+            self.cache, repo_key, issue_number, self.cache.clock.now_iso()
+        )
         return studio_response(
             {"issue": cached}, (outcome, *linked.failures), is_empty=False
         )
 
+    @recovers_cache
     async def get_lody_catalogues(
         self, *, force_refresh: bool = False
     ) -> StudioResponse:
@@ -386,7 +387,6 @@ class StudioService:
         StudioResponse
             Dispatch catalogue payload with freshness metadata.
         """
-        await self.initialize()
         ws_id, ws_slug = self._config.workspace_id, self._config.workspace_slug
         outcome = await self._refresh_lody(
             "lody_machines",

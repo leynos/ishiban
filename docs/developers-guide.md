@@ -1090,17 +1090,35 @@ diagnostic.
   views.
 - `cookie_secret`: the signing key for interface-state cookies.
 - `github_transport`: a factory for the GitHub App client that inspector title
-  lookups use. Without it, those lookups report `auth`.
+  lookups and Studio use. Without it, those reads report `auth`.
+- `cache_directory`: the root of Studio's disposable cache. Without it, Studio
+  uses the XDG cache directory.
+- `studio_service`: a ready `StudioService`, which tests supply with scripted
+  readers. Otherwise `create_app` builds one from the other settings.
 
 The `cookie_secret` argument of `create_app` applies only when `AppConfig`
 omits one. `default_cookie_secret(cfg)` returns the configured secret, or
 generates 32 random bytes when it is absent or empty; generated keys do not
-survive a restart. `Lifecycle` receives the `AppPullRequestLookup` and closes
-it at ASGI shutdown, which releases its GitHub connections.
+survive a restart. `Lifecycle(store, readers)` runs
+`store.initialize(migrate=False)` at ASGI startup. At shutdown it closes the
+readers in reverse order and then the store, even when one fails to close. The
+readers include `AppPullRequestLookup` and `StudioService`, which release their
+GitHub connections.
 
-Modules in the `composition` architecture group may import the `github` group,
-as they may import `lody` and `storage`, because they build the client. Other
-HTTP modules still receive it through the title reader.
+`ServeDirectories` in `ishiban/cli_directories.py` flattens the
+`--state-directory`, `--config-directory` and `--cache-directory` options of
+`serve`. `working_directory` in the same module returns `None` when the process
+directory no longer exists.
+
+Modules in the `composition` architecture group, including
+`ishiban.cli_directories`, may import the `github` group, as they may import
+`lody`, `storage` and `studio`, because they build the client. Other HTTP
+modules still receive it through the title reader.
+
+Two more groups cover the Studio. `studio` holds its routes, service, provider
+syncs and prompt extraction. `studio_rows` holds only the typed catalogue rows
+and their decoders. `storage` may import `studio_rows` to persist those rows,
+but not `studio`, so the cache cannot reach a provider.
 
 `tests/test_app_composition.py` checks these contracts and the values that
 `ishiban serve` supplies.
@@ -2525,6 +2543,20 @@ a factory its GitHub reads report `auth`; it never looks for settings itself.
 The Studio service owns its clients and cache for one API worker. See the
 [cache design](studio-remote-cache-design.md).
 
+### Service and cache
+
+- `StudioServiceConfig` names the workspace, cache directory, client factory,
+  Lody reader and clock. Tests replace the last three.
+- `CacheClock` stamps every cache row. Use `read()`, `now_iso()` and
+  `after_iso(seconds)` instead of the system time, so tests can fix the time.
+- `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
+  one App on one host, and drops all GitHub rows when either changes.
+- `SyncFlights` shares one running sync between requests. A request that waits
+  when the cache closes receives an `InterruptedError`.
+- Apply `recovers_cache` to each public read. When SQLite reports a damaged
+  file, it rebuilds the cache once and reads again. It also repeats a read
+  whose cache another request replaced. A lock never discards the cache.
+
 ### Lody reader
 
 - `StudioLodyReader._read_catalogue` lists and decodes every workspace-scoped
@@ -2552,9 +2584,19 @@ The Studio service owns its clients and cache for one API worker. See the
 - `LodySyncTarget` binds a catalogue's watermark kind to its lifetime.
   `refreshed_lody_outcome` and `stale_lody_outcome` write the watermark. The
   failure category comes from `read_failure_category`.
-- `upsert_issues` returns `False` when it keeps a private repository's issues
-  out because access is unproven. The sync then records a `not_installed`
-  failure without an ETag.
+- `upsert_issues` and `save_issue_detail` return `False` when they keep a
+  private repository's issues out because access is unproven. Each checks
+  access in the transaction that writes. The sync then records a
+  `not_installed` failure without an ETag.
+- An installation check that cannot read every selection is `partial`. Its
+  watermark holds the longest delay that any owner asked for, so later reads
+  wait. A repository of unknown access forces a check before its first read.
+  Proven access clears its `not_installed` failures, but not a rate limit.
+- `github_app_limits.py` recognizes a `RATE_LIMITED` error in an HTTP 200
+  GraphQL response. A complete response that spends the last point is still
+  valid.
+- The conditional list request uses `state=all`. With open issues only, a
+  closure could leave the page unchanged and return `304`.
 - Run `FORGET_ISSUE_SYNC` in the transaction that purges a repository's issues.
   An ETag that outlives its rows turns the next `304` into an empty list.
 
@@ -2604,6 +2646,13 @@ exact membership list. Moving these imports into shared runtime code would
 couple the sweep to the concrete writer. Recheck the whole family whenever a
 member changes. Remove an allowance if its match disappears. It cannot cover
 executable logic.
+
+The Studio adds allowances for matching declarations only. They cover the
+dataclass fields and type imports of `ishiban/api_routes.py`, the constructors
+of `observer_diagnostics.py` and `studio_github.py`, and the imports that
+`tests/studio_support.py` shares with its suites. `tests/studio_support.py`
+owns the shared Studio service, client and reader, so extend it rather than an
+allowance.
 
 The separate [PR #91](https://github.com/leynos/ishiban/pull/91) allowance
 pairs the two storage modules with
@@ -3416,7 +3465,7 @@ transition warning.
 | `ishiban.session_status`          | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
 | `ishiban.collector`               | An auxiliary collector task ended with an unexpected exception                    | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                                                                                    |
 | `ishiban.storage.remote_cache`    | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                                                                                                                 |
-| `ishiban.studio_service`          | Studio GitHub App sync fails with a bounded transport, auth, or storage error     | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage`                                                                                        |
+| `ishiban.studio_service`          | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage`                                                                               |
 | `ishiban.studio_service`          | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage`                                                                                                                         |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._

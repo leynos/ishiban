@@ -17,14 +17,22 @@ from ishiban.storage.remote_cache_issue_queries import (
     FORGET_ISSUE_SYNC as FORGET_ISSUE_SYNC,
 )
 from ishiban.storage.remote_cache_issue_queries import (
+    FORGET_REFUSED_SYNC as FORGET_REFUSED_SYNC,
+)
+from ishiban.storage.remote_cache_issue_queries import (
     CachedIssueWrite as CachedIssueWrite,
 )
 from ishiban.storage.remote_cache_issue_queries import (
     upsert_issues as upsert_issues,
 )
+from ishiban.storage.remote_cache_issue_queries import (
+    write_proven_issue,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from sqlalchemy.ext.asyncio import AsyncConnection
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -155,53 +163,72 @@ async def upsert_repository(
         )
 
 
-async def replace_issue_comments(
+async def save_issue_detail(
     store: RemoteCacheStore,
-    repository: str,
-    issue_number: int,
+    issue: CachedIssueWrite,
+    comments: cabc.Sequence[CachedCommentWrite],
+) -> bool:
+    """Store an issue and its comments together, or neither of them.
+
+    Returns
+    -------
+    bool
+        ``False`` when a private repository without proven access kept them out
+        of the cache. The caller must not record a successful sync.
+    """
+    async with store.engine.begin() as conn:
+        if not await write_proven_issue(conn, issue):
+            return False
+        await _replace_comments(conn, issue, comments)
+    await store.prune_lru_issues()
+    return True
+
+
+async def _replace_comments(
+    conn: AsyncConnection,
+    issue: CachedIssueWrite,
     comments: cabc.Sequence[CachedCommentWrite],
 ) -> None:
     """Replace up to ``MAX_COMMENTS_PER_ISSUE`` cached comments for one issue."""
-    repo_key = repository.lower()
+    repo_key, issue_number = issue.repository.lower(), issue.issue_number
     bounded = comments[-MAX_COMMENTS_PER_ISSUE:]
-    async with store.engine.begin() as conn:
+    await conn.execute(
+        sa.text(
+            "DELETE FROM github_issue_comments "
+            "WHERE github_host = :host AND repository = :repo "
+            "AND issue_number = :num"
+        ),
+        {"host": DEFAULT_GITHUB_HOST, "repo": repo_key, "num": issue_number},
+    )
+    for item in bounded:
+        body, is_truncated = truncate_utf8_bytes(
+            item.body_markdown, max_bytes=MAX_MARKDOWN_BYTES
+        )
         await conn.execute(
             sa.text(
-                "DELETE FROM github_issue_comments "
-                "WHERE github_host = :host AND repository = :repo "
-                "AND issue_number = :num"
+                "INSERT INTO github_issue_comments ("
+                "github_host, comment_node_id, repository, issue_number, "
+                "author_login, body_markdown, is_body_truncated, "
+                "has_combined_agent_prompt, created_at, updated_at, fetched_at"
+                ") VALUES ("
+                ":host, :cid, :repo, :num, :author, :body, :trunc, :has_cr, "
+                ":created, :updated, :fetched"
+                ")"
             ),
-            {"host": DEFAULT_GITHUB_HOST, "repo": repo_key, "num": issue_number},
+            {
+                "host": DEFAULT_GITHUB_HOST,
+                "cid": item.comment_node_id,
+                "repo": repo_key,
+                "num": issue_number,
+                "author": item.author_login,
+                "body": body,
+                "trunc": 1 if is_truncated else 0,
+                "has_cr": 1 if item.has_combined_agent_prompt else 0,
+                "created": item.created_at,
+                "updated": item.updated_at,
+                "fetched": item.fetched_at,
+            },
         )
-        for item in bounded:
-            body, is_truncated = truncate_utf8_bytes(
-                item.body_markdown, max_bytes=MAX_MARKDOWN_BYTES
-            )
-            await conn.execute(
-                sa.text(
-                    "INSERT INTO github_issue_comments ("
-                    "github_host, comment_node_id, repository, issue_number, "
-                    "author_login, body_markdown, is_body_truncated, "
-                    "has_combined_agent_prompt, created_at, updated_at, fetched_at"
-                    ") VALUES ("
-                    ":host, :cid, :repo, :num, :author, :body, :trunc, :has_cr, "
-                    ":created, :updated, :fetched"
-                    ")"
-                ),
-                {
-                    "host": DEFAULT_GITHUB_HOST,
-                    "cid": item.comment_node_id,
-                    "repo": repo_key,
-                    "num": issue_number,
-                    "author": item.author_login,
-                    "body": body,
-                    "trunc": 1 if is_truncated else 0,
-                    "has_cr": 1 if item.has_combined_agent_prompt else 0,
-                    "created": item.created_at,
-                    "updated": item.updated_at,
-                    "fetched": item.fetched_at,
-                },
-            )
 
 
 async def forget_issue(

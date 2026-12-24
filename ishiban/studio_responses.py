@@ -8,6 +8,7 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban.studio_lody import SyncOutcome
+from ishiban.studio_lody_sync import PARTIAL_ACCESS
 
 if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache import SyncWatermark
@@ -28,9 +29,10 @@ def cached_outcome(
     if wm is None:
         return None
     if wm.retry_after_at and now < wm.retry_after_at:
+        is_partial = wm.last_status == PARTIAL_ACCESS
         return SyncOutcome(
             freshness="stale",
-            error_category=wm.last_error_category,
+            error_category=PARTIAL_ACCESS if is_partial else wm.last_error_category,
             synced_at=wm.fetched_at,
         )
     if force or wm.last_status not in _FRESH_STATUSES:

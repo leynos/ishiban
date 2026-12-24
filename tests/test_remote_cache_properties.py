@@ -17,10 +17,9 @@ from ishiban.storage.remote_cache_queries import (
     CachedIssueWrite,
     CachedRepositoryWrite,
     list_cached_issues,
-    replace_issue_comments,
+    save_issue_detail,
     touch_issue_access,
     upsert_installation,
-    upsert_issues,
     upsert_repository,
 )
 
@@ -95,30 +94,21 @@ class RemoteCacheLruMachine(RuleBasedStateMachine):
         """Upsert one issue with one child comment and enforce the LRU cap."""
         ts = self._next_ts()
         self._loop.run_until_complete(
-            upsert_issues(
+            save_issue_detail(
                 self._store,
-                [
-                    CachedIssueWrite(
-                        repository="leynos/ishiban",
-                        issue_number=number,
-                        node_id=f"I_{number}",
-                        title=f"Issue {number}",
-                        state="open",
-                        url=f"https://github.com/leynos/ishiban/issues/{number}",
-                        body_markdown=f"Body {number}",
-                        comment_count=1,
-                        created_at=ts,
-                        updated_at=ts,
-                        fetched_at=ts,
-                    )
-                ],
-            )
-        )
-        self._loop.run_until_complete(
-            replace_issue_comments(
-                self._store,
-                "leynos/ishiban",
-                number,
+                CachedIssueWrite(
+                    repository="leynos/ishiban",
+                    issue_number=number,
+                    node_id=f"I_{number}",
+                    title=f"Issue {number}",
+                    state="open",
+                    url=f"https://github.com/leynos/ishiban/issues/{number}",
+                    body_markdown=f"Body {number}",
+                    comment_count=1,
+                    created_at=ts,
+                    updated_at=ts,
+                    fetched_at=ts,
+                ),
                 [
                     CachedCommentWrite(
                         comment_node_id=f"C_{number}",

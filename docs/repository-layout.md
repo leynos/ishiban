@@ -6,17 +6,20 @@ This page locates the proof of concept's runtime components and verification.
   Hecate. The [policy checks](developers-guide.md#policy-dependencies) run
   through `make architecture`.
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
-  the four read-only Studio routes and coalesce concurrent reads.
+  the four read-only Studio routes. `studio_flights.py` coalesces concurrent
+  reads and `studio_recovery.py` repeats a read after replacing a damaged cache.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
-  catalogues. `studio_github.py`, `studio_github_readers.py` and
-  `issue_prompt.py` reconcile GitHub access, issues and extracted plans.
+  catalogues. `studio_github.py`, `studio_github_readers.py`,
+  `studio_github_responses.py` and `issue_prompt.py` reconcile GitHub access,
+  issues and extracted plans.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries. Issue
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
-  owns the ledger, prompt recipes, CLI preview, styles and offline examples.
+  owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
+  `composer-memory.ts` keeps edits while selections and reads change.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans
   and holds typed recency evidence passed to storage.
@@ -39,11 +42,12 @@ This page locates the proof of concept's runtime components and verification.
   `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 - `ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
   `ishiban/github_app_auth.py`, `ishiban/github_app_batch.py`,
-  `ishiban/github_app_diagnostics.py`, and `ishiban/github_app_transport.py`
-  own non-secret `[github_app]` configuration loading, strict `0o600` PEM key
-  validation, RS256 App JWT signing (`joserfc`), single-flight in-memory
-  installation token exchange, owner-to-installation routing, and bounded
-  `httpx2` GraphQL/REST transport for `ishiban-observatory`.
+  `ishiban/github_app_diagnostics.py`, `ishiban/github_app_limits.py`, and
+  `ishiban/github_app_transport.py` own non-secret `[github_app]` configuration
+  loading, strict `0o600` PEM key validation, RS256 App JWT signing
+  (`joserfc`), single-flight in-memory installation token exchange,
+  owner-to-installation routing, and bounded `httpx2` GraphQL/REST transport for
+  `ishiban-observatory`.
 - `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL
   pull-request lookups; `ishiban/github_query.py` builds the selections,
   `ishiban/github_transport.py` adapts board PR lookups onto

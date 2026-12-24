@@ -533,8 +533,10 @@ startup, if the stored `schema_version` differs from the code's expected
 version – or if SQLite integrity checks fail – Ishiban atomically replaces the
 cache file with a fresh database at the current schema version. If
 `github_app_id` or `github_host` changes, Ishiban purges all GitHub App
-installation and private repository rows before serving new requests so cached
-private data never crosses App identities.
+installations, cached issues and GitHub watermarks, and forgets each
+repository's proven access, before serving new requests. Cached data therefore
+never crosses App identities or hosts. A cache rebuilt after damage is bound to
+the current App and host again.
 
 ### 4.1 Entity-relationship overview
 

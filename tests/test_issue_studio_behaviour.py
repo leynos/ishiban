@@ -10,12 +10,10 @@ import pytest
 from diagnostic_assertions import LOGGER_PREFIX, is_allowed_warning
 from falcon import testing
 from pytest_bdd import given, scenarios, then, when
-from studio_support import LEAK_MARKER, studio_transport
+from studio_support import LEAK_MARKER, linked_reader, studio_transport
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
-from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
@@ -91,16 +89,10 @@ def seed_warm_cache(ctx: _StudioScenario) -> None:
                 workspace_slug="leynos",
                 cache_directory=ctx.tmp_path / "cache",
                 transport_factory=lambda: studio_transport(rate_limited=False),
+                lody_reader=linked_reader("leynos/ishiban"),
             )
         )
-        await service.initialize()
         try:
-            await replace_workspace_repositories(
-                service.cache,
-                _WS,
-                [CachedWorkspaceRepoLink("leynos/ishiban", 1, is_private=False)],
-                _NOW,
-            )
             await service.get_issues(repository="leynos/ishiban", force_refresh=True)
         finally:
             await service.close()
@@ -131,16 +123,9 @@ async def _scenario_client(ctx: _StudioScenario) -> testing.ASGIConductor:
             workspace_slug="leynos",
             cache_directory=ctx.tmp_path / "cache",
             transport_factory=lambda: studio_transport(rate_limited=ctx.rate_limited),
+            lody_reader=linked_reader("leynos/ishiban"),
         )
     )
-    if not ctx.rate_limited:
-        await service.initialize()
-        await replace_workspace_repositories(
-            service.cache,
-            _WS,
-            [CachedWorkspaceRepoLink("leynos/ishiban", 1, is_private=False)],
-            _NOW,
-        )
     app = create_app(
         store,
         AppConfig(

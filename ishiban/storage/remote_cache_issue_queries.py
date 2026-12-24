@@ -106,6 +106,15 @@ FORGET_ISSUE_SYNC = sa.text(
 )
 
 
+# Proven access answers a refusal. Rate limits and other failures still wait.
+FORGET_REFUSED_SYNC = sa.text(
+    "DELETE FROM sync_watermarks WHERE last_error_category = 'not_installed' AND "
+    "((resource_kind = 'github_issues_list' AND scope_key = :repo) OR "
+    "(resource_kind = 'github_issue_comments' "
+    "AND substr(scope_key, 1, length(:repo) + 1) = :repo || '#'))"
+)
+
+
 async def prune_lru_issues(store: RemoteCacheStore) -> int:
     """Evict oldest ``last_accessed_at`` issues and clear affected list watermarks.
 
@@ -228,6 +237,21 @@ def _issue_values(item: CachedIssueWrite) -> dict[str, object]:
         "updated": item.updated_at,
         "fetched": item.fetched_at,
     }
+
+
+async def write_proven_issue(conn: AsyncConnection, item: CachedIssueWrite) -> bool:
+    """Write one issue in the transaction that checks access to its repository.
+
+    Returns
+    -------
+    bool
+        ``False``, with nothing written, for a private repository without
+        proven access.
+    """
+    if not await _may_cache(conn, item.repository):
+        return False
+    await conn.execute(_ISSUE_UPSERT, _issue_values(item))
+    return True
 
 
 async def upsert_issues(

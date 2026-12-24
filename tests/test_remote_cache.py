@@ -24,6 +24,9 @@ if typ.TYPE_CHECKING:
     import pathlib
 
 
+_GITHUB = "https://api.github.com"
+
+
 def _sha256(path: pathlib.Path) -> str:
     """Return hex SHA-256 digest for ``path``.
 
@@ -193,14 +196,19 @@ async def test_strict_schema_constraints_reject_malformed_rows(
 
 
 @pytest.mark.asyncio
-async def test_app_id_change_purges_cached_private_repo_issues(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize(
+    "identity",
+    [(7777777, _GITHUB), (6169224, "https://github.example/api/v3")],
+    ids=["app", "host"],
+)
+async def test_identity_change_purges_cached_private_repo_issues(
+    tmp_path: pathlib.Path, identity: tuple[int, str]
 ) -> None:
-    """GAP-006: Changing github_app_id purges private cached issues atomically."""
+    """GAP-006: Another App, or another host, never sees the old private issues."""
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     try:
-        await cache.ensure_github_app_id(6169224)
+        assert not await cache.ensure_github_app_id(6169224, _GITHUB), "Bind."
         async with cache.engine.begin() as conn:
             await conn.run_sync(
                 _seed_installation_and_repo,
@@ -221,8 +229,9 @@ async def test_app_id_change_purges_cached_private_repo_issues(
                 ),
                 {"now": now},
             )
-        purged = await cache.ensure_github_app_id(7777777)
-        assert purged is True, "Switching app_id must trigger a private-row purge."
+        assert not await cache.ensure_github_app_id(6169224, _GITHUB), "Keep rows."
+        purged = await cache.ensure_github_app_id(*identity)
+        assert purged is True, "A new identity must trigger a private-row purge."
         async with cache.engine.connect() as conn:
             remaining = await conn.scalar(
                 sa.text(
@@ -230,10 +239,9 @@ async def test_app_id_change_purges_cached_private_repo_issues(
                     "WHERE repository = 'leynos/secret-repo'"
                 )
             )
-        assert remaining == 0, "Private repo issues must vanish on app_id change."
-        assert await cache.meta_value("github_app_id") == "7777777", (
-            "cache_meta must bind the new github_app_id."
-        )
+        assert remaining == 0, "Private repo issues must vanish on a change."
+        stored = [await cache.meta_value(k) for k in ("github_app_id", "github_host")]
+        assert stored == [str(part) for part in identity], "Bind the new identity."
     finally:
         await cache.close()
 

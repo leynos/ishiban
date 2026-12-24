@@ -3,7 +3,7 @@
 import json
 import typing as typ
 
-from ishiban.github_app_config import GitHubAppError
+from ishiban.github_app_config import GitHubAppError, GitHubRateLimitError
 from ishiban.observation import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -88,10 +88,14 @@ async def _selected_names(
 
 
 class SelectionInventory(typ.NamedTuple):
-    """Per-installation selected-repository sets plus failed/incomplete IDs."""
+    """Per-installation selected-repository sets plus failed/incomplete IDs.
+
+    ``retry_after_seconds`` is the longest delay that a rate limit asked for.
+    """
 
     selected: dict[int, set[str]]
     failed: set[int]
+    retry_after_seconds: int | None = None
 
 
 async def fetch_selected_repositories(
@@ -109,16 +113,19 @@ async def fetch_selected_repositories(
     """
     selected: dict[int, set[str]] = {}
     failed: set[int] = set()
+    delays: list[int] = []
     for info in installations:
         if info.is_suspended or info.repository_selection != "selected":
             continue
         try:
             names = await _selected_names(transport, info.account_login)
-        except _SELECTION_ERRORS:
+        except _SELECTION_ERRORS as error:
             failed.add(info.installation_id)
+            if isinstance(error, GitHubRateLimitError):
+                delays.append(error.retry_after_seconds or 0)
             continue
         if names is None:
             failed.add(info.installation_id)
             continue
         selected[info.installation_id] = names
-    return SelectionInventory(selected, failed)
+    return SelectionInventory(selected, failed, max(delays, default=None))

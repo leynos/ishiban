@@ -10,6 +10,7 @@ import pytest
 from falcon import testing
 from studio_support import (
     app_transport,
+    linked_reader,
     stub_lody_catalogues,
     studio_service,
     studio_transport,
@@ -30,7 +31,6 @@ if typ.TYPE_CHECKING:
     from ishiban.github_app_transport import GitHubAppTransport
 
 _WS = "ws-1"
-_NOW = "2026-12-11T21:15:00Z"
 
 
 @pytest.mark.asyncio
@@ -218,19 +218,10 @@ async def test_single_flight_coalesces_concurrent_issue_sync(
             workspace_slug="leynos",
             cache_directory=tmp_path / "cache",
             transport_factory=lambda: transport,
+            lody_reader=linked_reader("leynos/ishiban"),
         )
     )
-    await service.initialize()
     try:
-        from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-        from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
-
-        await replace_workspace_repositories(
-            service.cache,
-            _WS,
-            [CachedWorkspaceRepoLink("leynos/ishiban", 1, is_private=False)],
-            _NOW,
-        )
         first, second = await asyncio.gather(
             service.get_issues(repository="leynos/ishiban", force_refresh=True),
             service.get_issues(repository="leynos/ishiban", force_refresh=True),

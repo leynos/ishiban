@@ -196,6 +196,7 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Studio GitHub sync unavailable category=rate_limited",
         "Studio GitHub sync unavailable category=http",
         "Studio GitHub sync unavailable category=storage",
+        "Studio GitHub sync unavailable category=partial",
         "Studio Lody catalogue unavailable category=deadline",
         "Studio Lody catalogue unavailable category=protocol",
         "Studio Lody catalogue unavailable category=cli",
