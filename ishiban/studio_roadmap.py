@@ -84,9 +84,9 @@ class Roadmaps:
         self._store = store
         self._exporter = exporter
         self._clock = time.monotonic if clock is None else clock
-        self._recent: collections.OrderedDict[tuple[str, RoadmapRevision], RoadmapCopy] = (
-            collections.OrderedDict()
-        )
+        self._recent: collections.OrderedDict[
+            tuple[str, RoadmapRevision], RoadmapCopy
+        ] = collections.OrderedDict()
         self._lock = asyncio.Lock()
 
     def recent(
@@ -99,7 +99,9 @@ class Roadmaps:
         RoadmapRead or None
             The worker-local copy, or None when a refresh is due.
         """
-        entry = peek_cache_entry(self._recent, (repository, revision), now=self._clock())
+        entry = peek_cache_entry(
+            self._recent, (repository, revision), now=self._clock()
+        )
         if entry is None or entry.payload is None:
             return None
         return RoadmapRead("found", {**entry.payload, "freshness": "cached"})
@@ -131,12 +133,17 @@ class Roadmaps:
         async with self._lock:
             if pending.is_revoked:
                 return RoadmapRead("unavailable")
-            if not is_forced and (recent := self.recent(repository, revision)) is not None:
+            if (
+                not is_forced
+                and (recent := self.recent(repository, revision)) is not None
+            ):
                 return recent
             # Even a failed download can follow a confirmed change of commit.
             self._recent.pop((repository, revision), None)
             try:
-                resolved = await self._ports(transport, revision, pending).refresh(repository)
+                resolved = await self._ports(transport, revision, pending).refresh(
+                    repository
+                )
             except _READ_ERRORS as error:
                 if is_cache_damage(error):
                     raise
@@ -148,7 +155,9 @@ class Roadmaps:
                 return RoadmapRead("unavailable")
             return self._finish(pending, resolved, revision)
 
-    def _finish(self, pending: RoadmapCopy, resolved: Resolution, revision: RoadmapRevision) -> RoadmapRead:
+    def _finish(
+        self, pending: RoadmapCopy, resolved: Resolution, revision: RoadmapRevision
+    ) -> RoadmapRead:
         """Check access after the last await and publish without yielding again.
 
         Returns
@@ -160,9 +169,15 @@ class Roadmaps:
         if pending.is_revoked:
             return RoadmapRead("unavailable")
         if resolved.source is None or resolved.ref is None:
-            LOGGER.debug("Studio roadmap read outcome=absent")
+            LOGGER.debug(
+                "Studio roadmap read outcome=absent revision=%s", revision.value
+            )
             return RoadmapRead("missing")
-        LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
+        LOGGER.debug(
+            "Studio roadmap read outcome=%s revision=%s",
+            resolved.freshness,
+            revision.value,
+        )
         payload = browser_document(self._workspace, repository, resolved.source) | {
             "revision": revision.value,
             "refName": resolved.ref.name,
@@ -180,7 +195,10 @@ class Roadmaps:
         return RoadmapRead("found", {**payload, "freshness": resolved.freshness})
 
     def _ports(
-        self, transport: GitHubAppTransport, revision: RoadmapRevision, pending: RoadmapCopy
+        self,
+        transport: GitHubAppTransport,
+        revision: RoadmapRevision,
+        pending: RoadmapCopy,
     ) -> ResolutionPorts:
         """Bind the resolution policy to this worker's adapters.
 
