@@ -109,7 +109,7 @@ async def test_shared_copy_expires_after_fifteen_minutes(
 
 @pytest.mark.asyncio
 async def test_a_recent_answer_writes_nothing(
-    timed: tuple[Roadmaps, mock.Mock], store: RemoteCacheStore
+    timed: tuple[RoadmapRefresher, mock.Mock], store: RemoteCacheStore
 ) -> None:
     """Reading the shared copy commits nothing to the cache file."""
     reader, _ = timed
@@ -118,7 +118,7 @@ async def test_a_recent_answer_writes_nothing(
     with contextlib.closing(sqlite3.connect(path)) as witness:
         # SQLite changes this number when another connection commits.
         before = witness.execute("PRAGMA data_version").fetchone()
-        assert await reader.recent("a/b") is not None, "Answer from the cache."
+        assert await reader.cached.recent("a/b") is not None, "Answer from the cache."
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
         await support.link_repository(store, "c/d")
