@@ -104,7 +104,7 @@ async def test_a_rebuilt_cache_gets_every_roadmap_again() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("error", "category"),
+    "failure",
     [
         (GitHubRateLimitError("a/b"), "rate_limited"),
         (TimeoutError(), "deadline"),
@@ -116,11 +116,11 @@ async def test_a_rebuilt_cache_gets_every_roadmap_again() -> None:
 async def test_each_failure_names_its_step_and_category(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    error: Exception,
-    category: str,
+    failure: tuple[Exception, str],
     step: str,
 ) -> None:
     """Operators can tell an expired quota from a locked file."""
+    error, category = failure
     linked = mock.AsyncMock(
         return_value=LinkedRepositories(accessible=frozenset({"a/b"}))
     )
