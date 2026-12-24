@@ -34,18 +34,18 @@ function position({items, groups}: Snapshot, anchor: string, edge: 0 | -1) {
   const task = groups.get(anchor)?.at(edge);
   return task ? items.indexOf(task) : items.findIndex((item) => item.owner !== undefined && item.number === anchor);
 }
-/** Slice the source order between the endpoints, then judge each task by its own checkbox.
- * A detail counts when it is an endpoint, or when the range does not include its task.
- */
+/** List the open items of an inclusive source-order range, or nothing for a bad range. */
 function blockers(source: Snapshot, start: string, end: string) {
   const left = position(source, start, 0);
   const right = position(source, end, -1);
   if (left === -1 || right < left) return;
   const span = source.items.slice(left, right + 1);
   const covered = new Set<Item | undefined>(span);
-  const judged = (item: Item, index: number) =>
-    index === 0 || index === span.length - 1 || item.owner === undefined || !covered.has(item.owner);
-  return span.flatMap((item, index) => (item.state === 'open' && judged(item, index) ? [item] : []));
+  // A detail counts only as an endpoint, or when the range does not include its task.
+  const isEndpoint = (index: number) => index === 0 || index === span.length - 1;
+  const isCovered = (item: Item, index: number) => !isEndpoint(index) && covered.has(item.owner);
+  const judged = span.flatMap((item, index) => (isCovered(item, index) ? [] : [item]));
+  return judged.filter((item) => item.state === 'open');
 }
 
 /** Include every open anchor in accessible graph names and the inspector.

@@ -3,18 +3,12 @@ import {afterEach, expect, it} from 'bun:test';
 import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Workspace, type PageState} from '../src/ui/gist/workspace';
-import {roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
+import {chainedRoadmap, withExternalRequires} from './gist-roadmap-fixtures';
 
 afterEach(cleanup);
 
 /** Build one done, one ready and one blocked task. */
-function threeTasks() {
-  return roadmapWithTasks([
-    {number: '2.1', title: 'Finished foundation', state: 'done', requires: []},
-    {number: '2.2', title: 'Ready integration', state: 'open', requires: ['2.1']},
-    {number: '2.3', title: 'Blocked rollout', state: 'open', requires: ['2.2']}
-  ]);
-}
+const threeTasks = () => chainedRoadmap('Ready integration');
 /** Show a roadmap with no linked repositories or sessions. */
 function mount(data = threeTasks()) {
   const memory: PageState = {selected: '2.1', drafts: new Map(), scroll: 0};

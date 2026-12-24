@@ -84,7 +84,7 @@ function detailed() {
   return indexRoadmap(roadmapWithTasks(tasks, '2.1'), new Map());
 }
 
-it.each([
+it.each<[string, string | null, string, string[]]>([
   ['2.1.9.1', null, 'met', []],
   ['2.1.9.2', null, 'blocked', ['2.1.9.2']],
   ['2.1.9.1', '2.1.9.3', 'blocked', ['2.1.9.2', '2.1.9.2.1']],
@@ -98,7 +98,7 @@ it.each([
   ['2.1.9.9', null, 'unverified', []]
 ])('judges upstream details for %s to %s by source position', (start, end, state, open) => {
   const fact = resolve({project, start, end}, detailed());
-  expect(fact.state).toBe(state as typeof fact.state);
+  expect<string>(fact.state).toBe(state);
   expect(fact.open.map((t) => t.number)).toEqual(open);
 });
 
