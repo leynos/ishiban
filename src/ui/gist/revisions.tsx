@@ -4,6 +4,7 @@ import {useEffect, useState, type Dispatch, type SetStateAction} from 'react';
 import {useRead} from '../use-studio-read';
 import {ExportSchema, indexRoadmap, type Data} from './model';
 import type {Snapshot} from './external';
+import {binding, matchesFrame} from './revision-rules';
 
 const Frame = S.Struct({
   workspaceId: S.String,
@@ -29,30 +30,6 @@ interface Request {
   workspace: string;
   url: string;
   publish: Dispatch<SetStateAction<Sources>>;
-}
-
-/** Ignore case and common repository name separators. */
-const normalize = (name: string) => name.toLowerCase().replaceAll(/[-_.]/g, '');
-/** Reject responses from a previous selection before computing completion. */
-function matchesFrame(doc: typeof Frame.Type | undefined, {workspace, repository, revision}: Request) {
-  return (
-    doc?.workspaceId === workspace &&
-    doc.repository === repository &&
-    doc.revision === revision &&
-    (revision === 'release' || doc.refName === 'main')
-  );
-}
-/** Accept OrthoConfig for ortho-config only when the linked name is unique.
- * @param project Name in the roadmap.
- * @param scope Linked repositories for this workspace.
- * @returns Unique repository or an empty string.
- */
-export function binding(project: string, scope?: Scope) {
-  if (!scope || scope.isDemo) return '';
-  const matches = scope.options.filter(
-    (name) => name !== scope.repository && normalize(name.split('/')[1] ?? '') === normalize(project)
-  );
-  return matches.length === 1 ? (matches[0] ?? '') : '';
 }
 
 /** Isolate cancellation and errors so switching one project preserves its siblings. */
