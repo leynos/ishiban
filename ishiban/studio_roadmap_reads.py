@@ -1,7 +1,8 @@
 """Send the roadmap queries to GitHub and record the quota that each one used.
 
-``studio_roadmap_github`` holds the queries and their decoders. ``Roadmaps``
-binds a :class:`GitHubRoadmaps` to one refresh, for example of a/b.
+``studio_roadmap_github`` holds the queries and their decoders.
+``studio_config.compose_roadmaps`` binds a :class:`GitHubRoadmaps` to one refresh,
+for example of a/b.
 """
 
 import dataclasses as dc

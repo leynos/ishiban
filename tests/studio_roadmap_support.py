@@ -8,14 +8,17 @@ from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
 from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.studio_config import StudioServiceConfig, compose_roadmaps
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.roadmap_exporter import RoadmapExporter
     from ishiban.storage.remote_cache import RemoteCacheStore
-    from ishiban.studio_roadmap import RoadmapRead, Roadmaps
+    from ishiban.studio_roadmap import RoadmapRead, RoadmapRefresher
 
 FIRST_COMMIT = "1" * 40
 SECOND_COMMIT = "2" * 40
@@ -131,8 +134,31 @@ def scripted_github(*frames: GitHubGraphQLResponse) -> mock.AsyncMock:
     return mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=list(frames)))
 
 
+def roadmap_refresher(
+    store: RemoteCacheStore,
+    exporter: RoadmapExporter | None = None,
+    *,
+    workspace: str = "w",
+    clock: cabc.Callable[[], str] | None = None,
+) -> RoadmapRefresher:
+    """Compose a reader over ``store``, with a scripted exporter by default.
+
+    Returns
+    -------
+    RoadmapRefresher
+        The production wiring, for example for workspace ``"w"``.
+    """
+    config = StudioServiceConfig(
+        workspace,
+        workspace,
+        store.cache_directory,
+        exporter=exporter or ScriptedExporter(),
+    )
+    return compose_roadmaps(config, store, clock=clock)
+
+
 async def read_roadmap(
-    reader: Roadmaps, github: mock.AsyncMock, *, refresh: bool = False
+    reader: RoadmapRefresher, github: mock.AsyncMock, *, refresh: bool = False
 ) -> RoadmapRead:
     """Read a/b through a scripted GitHub transport.
 

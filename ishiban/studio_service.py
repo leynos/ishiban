@@ -22,7 +22,7 @@ from ishiban.storage.remote_cache_repositories import (
     record_graphql_quota,
     repository_statuses,
 )
-from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_config import StudioServiceConfig, compose_roadmaps
 from ishiban.studio_execplan import ExecPlans, reports_failed_storage
 from ishiban.studio_flights import SyncFlights, log_failed_sync
 from ishiban.studio_github import parse_repo_slug
@@ -41,7 +41,7 @@ from ishiban.studio_responses import (
     missing_issue_response,
     studio_response,
 )
-from ishiban.studio_roadmap import RoadmapRead, Roadmaps, or_unavailable
+from ishiban.studio_roadmap import RoadmapRead, or_unavailable
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -67,7 +67,7 @@ class StudioService:
         """Bind workspace identity, disposable cache root, and lazy clients."""
         self._config = config
         self.cache = RemoteCacheStore(config.cache_directory, clock=config.clock)
-        self._roadmaps = Roadmaps(config.workspace_id, self.cache, config.exporter)
+        self._roadmaps = compose_roadmaps(config, self.cache)
         self._lody = config.lody_reader or StudioLodyReader()
         self._github = GitHubBinding(config, self.cache)
         self._initialized = False
@@ -282,8 +282,8 @@ class StudioService:
         transport = self._github.transport
         if transport is None:
             return RoadmapRead("unavailable")
-        recent = None if refresh else await self._roadmaps.recent(repository, revision)
-        if recent is not None:
+        cached = self._roadmaps.cached
+        if not refresh and (recent := await cached.recent(repository, revision)):
             return recent
         return await self._roadmaps.refresh(
             transport, repository, is_forced=refresh, revision=revision

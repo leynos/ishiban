@@ -144,6 +144,12 @@ name = "cache_clock"
 prefixes = ["ishiban.storage.remote_cache_clock"]
 allowed = ["cache_clock"]
 
+# Only composition binds the stored exports to a roadmap read.
+[[tool.hecate.groups]]
+name = "roadmap_storage"
+prefixes = ["ishiban.storage.remote_cache_roadmaps"]
+allowed = ["roadmap_storage", "storage", "roadmap_facts", "codec", "database"]
+
 [[tool.hecate.groups]]
 name = "storage"
 prefixes = ["ishiban.storage"]
@@ -464,7 +470,8 @@ name = "studio_payloads"
 prefixes = ["ishiban.studio_payloads"]
 allowed = ["studio_payloads", "github_facts", "issue_text", "roadmap_picker"]
 
-# The configuration names the default adapters, so it alone may see them all.
+# The configuration names the default adapters and binds the roadmap reader, so
+# it alone may see them all.
 [[tool.hecate.groups]]
 name = "studio_config"
 prefixes = ["ishiban.studio_config"]
@@ -474,6 +481,11 @@ allowed = [
   "studio_providers",
   "roadmap_export",
   "github",
+  "roadmap_service",
+  "roadmap_reads",
+  "roadmap_storage",
+  "roadmap_facts",
+  "storage",
 ]
 
 # Provider sync writes through the cache boundary and never runs its own SQL.
@@ -517,6 +529,19 @@ allowed = [
   "codec",
 ]
 
+# Roadmap reuse and locking receive their GitHub and publication adapters.
+[[tool.hecate.groups]]
+name = "roadmap_service"
+prefixes = ["ishiban.studio_roadmap", "ishiban.studio_roadmap_results"]
+allowed = [
+  "roadmap_service",
+  "roadmap_facts",
+  "storage",
+  "github",
+  "codec",
+  "database",
+]
+
 [[tool.hecate.groups]]
 name = "studio"
 prefixes = [
@@ -524,8 +549,6 @@ prefixes = [
   "ishiban.studio_flights",
   "ishiban.studio_recovery",
   "ishiban.studio_responses",
-  "ishiban.studio_roadmap",
-  "ishiban.studio_roadmap_results",
   "ishiban.studio_service",
 ]
 allowed = [
@@ -533,7 +556,7 @@ allowed = [
   "studio_config",
   "studio_providers",
   "studio_payloads",
-  "roadmap_reads",
+  "roadmap_service",
   "roadmap_export",
   "github_decoding",
   "github_facts",

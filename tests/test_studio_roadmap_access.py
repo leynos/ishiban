@@ -12,7 +12,6 @@ from studio_support import linked_reader, studio_service
 
 from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_responses import ReadableRepositories, access_evidence
-from ishiban.studio_roadmap import Roadmaps
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
@@ -102,12 +101,13 @@ async def test_damaged_cache_reaches_the_rebuild(tmp_path: pathlib.Path) -> None
     original = sqlite3.DatabaseError("scripted")
     original.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
     damage = sa_exc.DatabaseError("SELECT 1", {}, original)
-    reader = Roadmaps("w", service.cache, support.ScriptedExporter())
+    reader = support.roadmap_refresher(service.cache)
     try:
         await service.initialize()
         with (
             mock.patch(
-                "ishiban.studio_roadmap.SharedPublications.lookup", side_effect=damage
+                "ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup",
+                side_effect=damage,
             ),
             pytest.raises(sa_exc.DatabaseError),
         ):

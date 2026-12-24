@@ -3,14 +3,21 @@
 ``api_routes`` builds one ``StudioServiceConfig`` and ``studio_service`` reads
 it. The defaults name the production adapters, so a test replaces only the
 GitHub, Lody, clock or exporter dependency that it scripts.
+``compose_roadmaps`` binds the roadmap reader's adapters for the service and the
+collector.
 """
 
 import dataclasses as dc
+import functools
 import typing as typ
 
 from ishiban.github_pr import unconfigured_transport
 from ishiban.roadmap_exporter import MapspliceExporter
+from ishiban.roadmap_resolution import ResolutionPorts, RoadmapRevision
 from ishiban.storage.remote_cache_clock import CacheClock
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
+from ishiban.studio_roadmap import CachedRoadmaps, RoadmapRefresher, list_documents
+from ishiban.studio_roadmap_reads import GitHubRoadmaps
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -18,6 +25,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_exporter import RoadmapExporter
+    from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.studio_lody import StudioLodyReader
 
 
@@ -48,3 +56,63 @@ class StudioServiceConfig:
             A client that the caller must close.
         """
         return (self.transport_factory or unconfigured_transport)()
+
+
+def compose_roadmaps(
+    config: StudioServiceConfig,
+    store: RemoteCacheStore,
+    *,
+    clock: cabc.Callable[[], str] | None = None,
+) -> RoadmapRefresher:
+    """Bind one worker's roadmap reader to GitHub, SQLite and the exporter.
+
+    ``config`` supplies the workspace and the exporter. ``clock`` returns the
+    ISO 8601 UTC time at which each check starts, and defaults to the cache's
+    own clock. For example,
+    ``compose_roadmaps(config, store).cached.recent("a/b")`` reads only the
+    shared cache.
+
+    Returns
+    -------
+    RoadmapRefresher
+        The commands, whose ``cached`` attribute is the cache-only query.
+    """
+    now = clock or store.clock.now_iso
+    exporter = config.exporter
+
+    def publications(revision: RoadmapRevision) -> SharedPublications:
+        """Bind the shared rows of one revision to a check starting now.
+
+        Returns
+        -------
+        SharedPublications
+            Storage that cannot overwrite the result of a later check.
+        """
+        return SharedPublications(store, now(), revision)
+
+    def ports(
+        transport: GitHubAppTransport, revision: RoadmapRevision
+    ) -> ResolutionPorts:
+        """Bind the resolution policy to this worker's adapters.
+
+        Returns
+        -------
+        ResolutionPorts
+            GitHub, SQLite and exporter operations for one read.
+        """
+        github = GitHubRoadmaps(transport, store)
+        return ResolutionPorts(
+            ref=functools.partial(github.ref, revision),
+            text=github.text,
+            identify=exporter.identity,
+            render=functools.partial(
+                exporter.export, directory=store.cache_directory / "tmp"
+            ),
+            publications=publications(revision),
+            discover=functools.partial(list_documents, github.documents)
+            if revision is RoadmapRevision.HEAD
+            else None,
+        )
+
+    cached = CachedRoadmaps(config.workspace_id, exporter.identity, publications)
+    return RoadmapRefresher(cached, ports)

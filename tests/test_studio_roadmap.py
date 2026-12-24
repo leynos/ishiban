@@ -12,7 +12,6 @@ from ishiban.roadmap_resolution import RoadmapRevision
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
-from ishiban.studio_roadmap import Roadmaps
 from tests.studio_roadmap_support import (
     FIRST_COMMIT,
     SECOND_COMMIT,
@@ -24,12 +23,15 @@ from tests.studio_roadmap_support import (
     release_frame,
     requested_expressions,
     roadmap_frame,
+    roadmap_refresher,
     scripted_github,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
+
+    from ishiban.studio_roadmap import RoadmapRefresher
 
 _API = "https://api.github.com"
 
@@ -52,15 +54,15 @@ async def store(tmp_path: Path) -> cabc.AsyncIterator[RemoteCacheStore]:
 
 
 @pytest.fixture
-def roadmap_reader(store: RemoteCacheStore) -> Roadmaps:
+def roadmap_reader(store: RemoteCacheStore) -> RoadmapRefresher:
     """Provide a worker-local roadmap reader for independent source cases.
 
     Returns
     -------
-    Roadmaps
+    RoadmapRefresher
         A reader over the empty cache with a scripted exporter.
     """
-    return Roadmaps("w", store, ScriptedExporter())
+    return roadmap_refresher(store)
 
 
 @pytest.mark.asyncio
@@ -69,7 +71,7 @@ async def test_retry_directory_without_rebuilding_export(
 ) -> None:
     """A malformed listing leaves the roadmap usable and retries on refresh."""
     exporter = ScriptedExporter()
-    reader = Roadmaps("w", store, exporter)
+    reader = roadmap_refresher(store, exporter)
     github = scripted_github(
         head_frame(),
         roadmap_frame("# Tasks"),
@@ -87,7 +89,7 @@ async def test_retry_directory_without_rebuilding_export(
 
 @pytest.mark.asyncio
 async def test_root_roadmap_fallback_and_explicit_refresh(
-    roadmap_reader: Roadmaps,
+    roadmap_reader: RoadmapRefresher,
 ) -> None:
     """A root roadmap is used after docs is absent and refresh checks the commit."""
     github = scripted_github(
@@ -122,7 +124,7 @@ async def test_root_roadmap_fallback_and_explicit_refresh(
 
 @pytest.mark.asyncio
 async def test_missing_and_unavailable_roadmaps_have_distinct_status(
-    roadmap_reader: Roadmaps,
+    roadmap_reader: RoadmapRefresher,
 ) -> None:
     """Absent paths return 404 while a failed GitHub read returns 503."""
     missing = scripted_github(head_frame(), roadmap_frame(None), roadmap_frame(None))
@@ -141,7 +143,7 @@ async def test_missing_and_unavailable_roadmaps_have_distinct_status(
 
 
 @pytest.mark.asyncio
-async def test_empty_repository_is_missing(roadmap_reader: Roadmaps) -> None:
+async def test_empty_repository_is_missing(roadmap_reader: RoadmapRefresher) -> None:
     """A repository with no commits answers 404 without requesting text."""
     github = scripted_github(head_frame(None))
     response = await read_roadmap(roadmap_reader, github)
@@ -156,9 +158,11 @@ async def test_unchanged_commit_and_binary_reuse_export_after_restart(
     """A new worker checks only the commit when nothing has changed."""
     exporter = ScriptedExporter()
     first = scripted_github(head_frame(), roadmap_frame("# Docs"), directory_frame())
-    await read_roadmap(Roadmaps("w", store, exporter), first)
+    await read_roadmap(roadmap_refresher(store, exporter), first)
     second = scripted_github(head_frame())
-    reused = await read_roadmap(Roadmaps("w", store, exporter), second, refresh=True)
+    reused = await read_roadmap(
+        roadmap_refresher(store, exporter), second, refresh=True
+    )
     assert reused.status == "found", "A stored export must be served."
     assert reused.document["freshness"] == "revalidated", (
         "A commit check that finds no change revalidates the stored export."
@@ -172,7 +176,7 @@ async def test_unchanged_commit_and_binary_reuse_export_after_restart(
 async def test_new_commit_fetches_text_at_that_commit(store: RemoteCacheStore) -> None:
     """A moved default branch rebuilds from the commit that was checked."""
     exporter = ScriptedExporter()
-    reader = Roadmaps("w", store, exporter)
+    reader = roadmap_refresher(store, exporter)
     github = scripted_github(
         head_frame(FIRST_COMMIT),
         roadmap_frame("# One"),
@@ -196,7 +200,7 @@ async def test_new_commit_fetches_text_at_that_commit(store: RemoteCacheStore) -
 async def test_new_binary_reexports_the_same_commit(store: RemoteCacheStore) -> None:
     """Replacing mapsplice invalidates exports made by the old binary."""
     exporter = ScriptedExporter("a" * 64)
-    reader = Roadmaps("w", store, exporter)
+    reader = roadmap_refresher(store, exporter)
     github = scripted_github(
         head_frame(),
         roadmap_frame("# Docs"),
@@ -218,7 +222,7 @@ async def test_transient_export_failure_is_not_stored(store: RemoteCacheStore) -
     """A timed-out export is retried by the next read with the same key."""
     exporter = ScriptedExporter()
     exporter.is_transient = True
-    reader = Roadmaps("w", store, exporter)
+    reader = roadmap_refresher(store, exporter)
     github = scripted_github(
         head_frame(),
         roadmap_frame("# Docs"),
@@ -238,10 +242,10 @@ async def test_transient_export_failure_is_not_stored(store: RemoteCacheStore) -
 @pytest.mark.asyncio
 async def test_storage_failure_returns_503(store: RemoteCacheStore) -> None:
     """A SQLAlchemy error from the roadmap cache returns HTTP 503."""
-    reader = Roadmaps("w", store, ScriptedExporter())
+    reader = roadmap_refresher(store)
     github = scripted_github(head_frame(), roadmap_frame("# Docs"))
     with mock.patch(
-        "ishiban.studio_roadmap.SharedPublications.lookup",
+        "ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup",
         side_effect=sa_exc.OperationalError("SELECT 1", {}, Exception("disk I/O")),
     ):
         response = await read_roadmap(reader, github)
@@ -255,7 +259,7 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
     store: RemoteCacheStore,
 ) -> None:
     """A commit without a roadmap is not searched again by a later read."""
-    reader = Roadmaps("w", store, ScriptedExporter())
+    reader = roadmap_refresher(store)
     github = scripted_github(
         head_frame(), roadmap_frame(None), roadmap_frame(None), head_frame()
     )
@@ -268,7 +272,9 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
 
 
 @pytest.mark.asyncio
-async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> None:
+async def test_revision_caches_and_pinned_sources(
+    roadmap_reader: RoadmapRefresher,
+) -> None:
     """A release and main can point at different commits in the same repository."""
     github = scripted_github(
         head_frame(),
@@ -310,7 +316,7 @@ async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> N
 
 @pytest.mark.asyncio
 async def test_absent_release_after_a_head_read_is_missing(
-    roadmap_reader: Roadmaps,
+    roadmap_reader: RoadmapRefresher,
 ) -> None:
     """The copy read from HEAD must not answer for a release that does not exist."""
     github = scripted_github(
@@ -329,8 +335,8 @@ async def test_absent_release_after_a_head_read_is_missing(
 async def test_collector_replaces_a_warm_api_document(store: RemoteCacheStore) -> None:
     """An API instance must observe a second writer without a network lookup."""
     exporter = ScriptedExporter()
-    worker = Roadmaps("w", store, exporter)
-    api = Roadmaps("w", store, exporter)
+    worker = roadmap_refresher(store, exporter)
+    api = roadmap_refresher(store, exporter)
     github = scripted_github(
         head_frame(),
         roadmap_frame("# One"),
@@ -360,7 +366,7 @@ async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> N
         [CachedWorkspaceRepoLink("a/b", 1, is_private=True)],
         "2026-12-15T10:00:00Z",
     )
-    worker = Roadmaps("w", store, ScriptedExporter())
+    worker = roadmap_refresher(store)
     github = scripted_github(
         head_frame(),
         roadmap_frame("# Private"),
@@ -380,7 +386,7 @@ async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> N
 @pytest.mark.asyncio
 async def test_empty_head_retires_prior_publication(store: RemoteCacheStore) -> None:
     """An empty repository cannot leave its previous Markdown on the page."""
-    reader = Roadmaps("w", store, ScriptedExporter())
+    reader = roadmap_refresher(store)
     github = scripted_github(
         head_frame(),
         roadmap_frame("# Previous"),

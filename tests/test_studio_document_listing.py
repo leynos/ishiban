@@ -15,7 +15,6 @@ from sqlalchemy import exc as sa_exc
 from ishiban import studio_roadmap
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision
-from ishiban.studio_roadmap import Roadmaps
 from tests import studio_roadmap_support as support
 from tests.test_studio_roadmap import store
 
@@ -58,7 +57,7 @@ async def test_a_failed_listing_is_logged_and_retried(
 ) -> None:
     """The roadmap survives each failure, which an operator can tell apart."""
     exporter = support.ScriptedExporter()
-    reader = Roadmaps("w", store, exporter)
+    reader = support.roadmap_refresher(store, exporter)
     failed = await support.read_roadmap(reader, _failing_listing(failure))
     assert failed.document["markdown"] == "# Tasks", "Serve the roadmap."
     assert failed.document["documents"] is None, "Distinguish failure from no files."
@@ -102,10 +101,9 @@ async def test_a_listing_without_an_answer_ends_at_its_deadline(
         await asyncio.Event().wait()
         return ()
 
-    github = mock.Mock(documents=_wait)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
     with mock.patch.object(studio_roadmap, "LISTING_SECONDS", 0):
-        assert await studio_roadmap.list_documents(github, key) is None, "Give up."
+        assert await studio_roadmap.list_documents(_wait, key) is None, "Give up."
     message = "Studio document listing unavailable category=deadline"
     assert_warning_contract(caplog, [("ishiban.studio_roadmap", message)])
 
@@ -127,7 +125,7 @@ async def test_a_successful_listing_is_not_a_warning(
         support.roadmap_frame("# Tasks"),
         support.directory_frame(*names),
     )
-    await support.read_roadmap(Roadmaps("w", store, support.ScriptedExporter()), github)
+    await support.read_roadmap(support.roadmap_refresher(store), github)
     assert f"Studio document listing outcome={outcome}" in caplog.messages, (
         "Leave a record of the listing."
     )
@@ -149,7 +147,7 @@ async def test_other_revisions_list_no_documents(
         else support.release_frame("v1.0", commit)
     )
     github = support.scripted_github(head, support.roadmap_frame("# Tasks"))
-    result = await Roadmaps("w", store, support.ScriptedExporter()).refresh(
+    result = await support.roadmap_refresher(store).refresh(
         github, "a/b", is_forced=False, revision=revision
     )
     assert result.document["documents"] is None, "Offer no listing."
