@@ -2,6 +2,7 @@
 
 import dataclasses as dc
 import json
+import logging
 import typing as typ
 
 import sqlalchemy as sa
@@ -20,6 +21,8 @@ from ishiban.studio_github_detail import (
 if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
     from ishiban.github_app_http import GitHubRateLimitSnapshot
+
+LOGGER = logging.getLogger(__name__)
 
 ISSUES_LIST_QUERY = """
 query($owner: String!, $name: String!) {
@@ -242,6 +245,20 @@ def _comment_write(
     )
 
 
+def _stored_picker_fields(raw: str | None, fallback: str | None) -> dict[str, object]:
+    """Summarize a stored export, and warn when it does not decode.
+
+    Returns
+    -------
+    dict[str, object]
+        Totals and ready tasks, or only the fallback label.
+    """
+    publication = decode_publication(raw)
+    if raw and publication is None:
+        LOGGER.warning("Roadmap summary unavailable category=malformed_export")
+    return picker_fields(publication, fallback)
+
+
 async def read_cached_repositories(
     store: RemoteCacheStore, workspace_id: str, *, summaries: bool = True
 ) -> list[dict[str, object]]:
@@ -292,7 +309,7 @@ async def read_cached_repositories(
                 "isPrivate": bool(r["is_private"]),
                 "defaultBranch": r["default_branch"],
                 "openIssueCount": int(r["open_issue_count"]),
-                **picker_fields(decode_publication(r["roadmap_json"]), r["fallback"]),
+                **_stored_picker_fields(r["roadmap_json"], r["fallback"]),
                 "graphqlRemaining": r["graphql_remaining"],
                 "graphqlResetAt": r["graphql_reset_at"],
             }
