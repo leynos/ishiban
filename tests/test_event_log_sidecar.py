@@ -1,6 +1,8 @@
 """Hold the event log's read-only boundary and its indexer's diagnostics."""
 
 import asyncio
+import contextlib
+import sqlite3
 import typing as typ
 from unittest import mock
 
@@ -10,7 +12,7 @@ import sqlalchemy as sa
 from diagnostic_assertions import is_allowed_warning
 from falcon import testing
 from sqlalchemy.exc import OperationalError
-from storage_support import EventOptions, envelope, opened_store
+from storage_support import EventOptions, envelope, ingest_creations, opened_store
 
 from ishiban import collector_log, diagnostics
 from ishiban.api import create_app
@@ -118,6 +120,43 @@ async def _found(store: Store, search: str) -> list[str]:
     """
     page = await store.log.reader.page(LogQuery(search=search))
     return [entry.detail for entry in page.entries]
+
+
+@pytest.mark.asyncio
+async def test_reading_pages_changes_neither_database(tmp_path: Path) -> None:
+    """Pages from the port and the route commit nothing to either file."""
+    async with opened_store(tmp_path) as store, contextlib.AsyncExitStack() as stack:
+        generation = await store.begin_generation()
+        await store.log.writer.collect_batch()
+        witnesses = [
+            stack.enter_context(contextlib.closing(sqlite3.connect(tmp_path / name)))
+            for name in ("ishiban.sqlite3", "ishiban.sqlite3.log.sqlite3")
+        ]
+
+        def versions() -> list[int]:
+            """Read the numbers that change when another connection commits.
+
+            Returns
+            -------
+            list
+                One data version for each file.
+            """
+            return [
+                witness.execute("PRAGMA data_version").fetchone()[0]
+                for witness in witnesses
+            ]
+
+        empty = versions()
+        await ingest_creations(store, generation, 3)
+        await store.log.writer.collect_batch()
+        before = versions()
+        changed = [old != new for old, new in zip(empty, before, strict=True)]
+        assert changed == [True, True], "Each witness must see a real write."
+        assert len((await store.log.reader.page(LogQuery())).entries) == 3, "Read."
+        async with testing.ASGIConductor(create_app(store)) as client:
+            response = await client.get("/api/v1/event-log")
+        assert response.status_code == 200, "Read through the route."
+        assert versions() == before, "A read must not commit."
 
 
 def _catalogue(repo: str | None, config: str | None) -> CatalogueEntry:
