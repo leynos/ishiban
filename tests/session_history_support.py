@@ -3,6 +3,8 @@
 import time
 import typing as typ
 
+import msgspec
+import storage_support
 from batch_activity_support import seed_unknown_sessions
 
 from ishiban.history_facts import HistoryMessage, SessionHistory
@@ -117,6 +119,22 @@ async def current_generation(store: Store, session_id: str) -> int:
     if generation is None:
         raise LookupError(session_id)
     return generation
+
+
+async def observe_newer(store: Store, session_id: str) -> None:
+    """Commit newer evidence, so the selected board revision is superseded."""
+    newer = storage_support.observed_session(state="running")
+    event = storage_support.envelope(
+        2,
+        options=storage_support.EventOptions(
+            stream_id="batch-test",
+            session=msgspec.structs.replace(newer, session_id=session_id),
+        ),
+    )
+    await store.ingest(
+        msgspec.structs.replace(event, session_id=session_id),
+        await current_generation(store, session_id),
+    )
 
 
 async def request_history(

@@ -5,7 +5,6 @@ import json
 import typing as typ
 from unittest import mock
 
-import msgspec
 import pytest
 import storage_support
 from batch_activity_support import seed_unknown_sessions
@@ -13,7 +12,7 @@ from cmd_mox import Invocation, Response
 from falcon import testing
 from session_history_support import (
     child_reader,
-    current_generation,
+    observe_newer,
     visible_history,
 )
 
@@ -183,18 +182,7 @@ async def test_history_revision_race(tmp_path: Path) -> None:
             SessionHistory
                 Prose read at the superseded board revision.
             """
-            newer = storage_support.observed_session(state="running")
-            event = storage_support.envelope(
-                2,
-                options=storage_support.EventOptions(
-                    stream_id="batch-test",
-                    session=msgspec.structs.replace(newer, session_id=session_id),
-                ),
-            )
-            await store.ingest(
-                msgspec.structs.replace(event, session_id=session_id),
-                await current_generation(store, session_id),
-            )
+            await observe_newer(store, session_id)
             return visible_history(session_id, "Late reply")
 
         reader, revision = await child_reader(store, observe)
