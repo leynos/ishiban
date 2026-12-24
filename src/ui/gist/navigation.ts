@@ -138,15 +138,15 @@ export function useNavigation(input: {
   function visit(number: string, previous: string) {
     navigate(repository, number, previous);
   }
-  return {options, repository, ...summaries(available, sessions), anchor, visit, setChoice: pick};
+  /** Let a native link leave without losing the task on screen. */
+  function pin(previous: string) {
+    pinSelection(repository, previous);
+  }
+  return {options, repository, ...summaries(available, sessions), anchor, visit, pin, setChoice: pick};
 }
 
-/** Pin the visible selection before a picker change or native portfolio link.
- * An address that names another project cannot describe what is on screen.
- * @param repository Current project, for example owner/tools.
- * @param previous Task to restore on Back when the URL has no anchor here.
- */
-export function pinSelection(repository: string, previous: string) {
+/** Replace an address that does not name the task on screen, such as a link to another project. */
+function pinSelection(repository: string, previous: string) {
   const target = fragment();
   const anchor = fragmentAnchor(target, repository);
   if (!target.repository || !anchor) {

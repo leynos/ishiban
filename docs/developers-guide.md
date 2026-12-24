@@ -2744,6 +2744,11 @@ and the `cleanup` call. Keep them visible in each suite. The footer spans in
 `src/ui/gist/workspace.tsx` resemble spans in the static mock-up in
 `reference/`. Keep them separate, because the mock-up is not application code.
 
+One early return in `ishiban/github_app_batch.py` resembles one in
+`src/ui/gist/views.tsx`. The first classifies a GitHub batch failure and the
+second picks an ink for graph text. They are in different languages, so no code
+can be shared.
+
 The React suites in `tests/session-inspector.test.tsx`,
 `tests/pull-request-titles.test.tsx`, `tests/interface-state.test.tsx` and
 `tests/application-feed.test.tsx` share imports and explicit cleanup. Keep
@@ -4673,6 +4678,19 @@ remote-cache schema version 2.
   the chosen revision's commit. `indexRoadmap` takes the snapshots as its
   `external` argument, so the ledger, inspector and graph share that evidence.
   Exercise the views with `tests/gist-revisions.test.tsx`.
+- `src/unlock-policy.ts` scores plain `OpenTask` records. Keep it free of
+  interface imports, and change a scoring rule only there.
+- `gist/unlocks.ts` is the one adapter that turns the displayed export and the
+  cached graphs into those records. Resolve bindings, releases and demo rules
+  there. It shares `binding` and `openRange` with the ledger and the graph. The
+  cached graphs list tasks without details, so a requirement that names a
+  detail earns no credit there.
+- `gist/use-heatmap.ts` holds the overlay's saved choices, labels and fills.
+  `gist/heatmap.tsx` only renders them. Take a score's label and colour from
+  `mark` so that the ledger and the graph agree.
+- `gist/navigation.ts` is the only module that writes the roadmap's browser
+  history. Before a native link leaves the selected task, call
+  `Controls.leave`, which reaches `pin`.
 
 ## Roadmap template compatibility
 
@@ -4861,7 +4879,11 @@ fallback and numeric boundaries. `roadmap_summary.py` decides progress and
 readiness from plain values and serves only the repository list.
 `roadmap_picker.py` decodes the stored export into those values and formats the
 browser's fields. The storage reader decides what an undecodable export means.
-Neither module publishes source state or requests another repository.
+Neither module requests another repository. For an accessible project the
+picker also publishes `roadmapGraph`, which `RoadmapGraph` in
+`src/studio-contracts.ts` decodes. The graph carries task numbers, open or done
+states, unmet local requirements, external selectors and section members. It
+carries no titles, prose or session data.
 
 Use Radix UI primitives for interactive widgets. The observatory and roadmap
 share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The

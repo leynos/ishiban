@@ -1298,11 +1298,13 @@ Ambitious and 2.5 in Ikarean. Two paths to C still count C only once.
 
 Only ready and in-flight tasks are candidates. The overlay includes the open
 roadmap and accessible structured roadmaps in the collector cache, including
-projects hidden in the picker. The current document uses the selected upstream
-revisions. Other projects use cached default branches. Completing a task on a
-branch cannot change an existing release. Missing evidence and unresolved
-cycles do not earn credit, and neither does any task that waits on one. Scores
-describe dependencies, not estimates of effort, urgency or delivery dates.
+projects hidden in the picker. `ishiban collect` fills that cache. Requirements
+on other projects need a Mapsplice `format_version` 4 export. The current
+document uses the selected upstream revisions. Other projects use cached
+default branches. Completing a task on a branch cannot change an existing
+release. Missing evidence and unresolved cycles do not earn credit, and neither
+does any task that waits on one. Scores describe dependencies, not estimates of
+effort, urgency or delivery dates.
 
 ### Prepare a task brief
 

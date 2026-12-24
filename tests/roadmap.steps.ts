@@ -1,7 +1,7 @@
 /** @file Exercise the live Studio boundary with a deterministic HTTP fixture. */
 import {afterAll, expect, spyOn} from 'bun:test';
 import {withState} from './cucumber.js';
-import {cleanup, render, screen, fireEvent, waitFor} from '@testing-library/react/pure';
+import {cleanup, render, screen, fireEvent, waitFor, within} from '@testing-library/react/pure';
 import {createElement} from 'react';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 import {createDemoSnapshot} from '../src/demo';
@@ -358,5 +358,24 @@ Then('switching off the overlay restores the graph without fetching other projec
   expect(screen.queryByRole('link', {name: /Unlock potential/})).toBeNull();
   expect(screen.getByRole('link', {name: /Ship changes, in flight/})).toBeTruthy();
   expect(state.reads).toEqual(['org/busy']);
+  return state;
+});
+
+When('the operator opens the project alone and follows a portfolio leader', async (state) => {
+  globalThis.history.replaceState(null, '', '#org/busy');
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  await screen.findByRole('button', {name: /First task/, pressed: true});
+  fireEvent.click(screen.getByRole('button', {name: 'Unlock potential', pressed: false}));
+  const heading = screen.getByRole('heading', {name: 'Portfolio leaders'});
+  const leader = within(heading.closest('section') ?? heading).getByRole('link', {name: /2\.0\.2/});
+  expect(leader.getAttribute('href')).toBe('#org/busy/2.0.2');
+  fireEvent.click(leader);
+  await screen.findByRole('button', {name: /Ship changes/, pressed: true});
+  return state;
+});
+Then('Back restores the task that was on screen', async (state) => {
+  globalThis.history.back();
+  await waitFor(() => expect(globalThis.location.hash).toBe('#org/busy/2.0.1'));
+  await screen.findByRole('button', {name: /First task/, pressed: true});
   return state;
 });

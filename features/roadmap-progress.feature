@@ -47,3 +47,8 @@ Feature: Roadmap progress from the collector
     Then the ledger shows one immediate unlock in another project
     And the graph includes later and discounted work only in the corresponding outlook
     And switching off the overlay restores the graph without fetching other projects
+
+  Scenario: Follow a portfolio leader and return to the task on screen
+    Given a task link to the second entry with a running session
+    When the operator opens the project alone and follows a portfolio leader
+    Then Back restores the task that was on screen

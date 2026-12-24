@@ -1,8 +1,7 @@
-/** @file Test the portfolio simulation independently of the browser and cache. */
+/** @file Test how roadmap evidence becomes the tasks that the unlock policy scores. */
 import {expect, it} from 'bun:test';
-import fc from 'fast-check';
 import {indexRoadmap} from '../src/ui/gist/model';
-import {unlocks, type Outlook} from '../src/ui/gist/unlocks';
+import {unlocks} from '../src/ui/gist/unlocks';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 
 const repository = 'team/ortho-config';
@@ -22,31 +21,6 @@ function local(edges: number[][]) {
   );
   return indexRoadmap(data, new Map());
 }
-
-it('counts a diamond once, ignores cycles and requires all gates before claiming readiness', () => {
-  const index = local([[], [1, 1], [1], [2, 3], [1, 6], [5], [1, 99]]);
-  const impact = unlocks(scope, index, 'Ambitious').scores.get(key(1));
-  expect(impact).toEqual({score: 3, immediate: [key(2), key(3)], later: [key(4)], shared: []});
-  expect(unlocks(scope, index, 'Ikarean').scores.get(key(1))).toEqual(impact);
-});
-
-it('halves credit per independent blocker and carries the discount through joins', () => {
-  const index = local([[], [], [], [1, 2, 3], [4], [1, 5]]);
-  const result = unlocks(scope, index, 'Ikarean').scores.get(key(1));
-  expect(result?.score).toBe(0.75);
-  expect(result?.shared).toEqual([4, 5, 6].map((n) => ({id: key(n), credit: 0.25})));
-  expect(unlocks(scope, index, 'Ambitious').scores.get(key(1))?.score).toBe(0);
-});
-
-it('withholds shared credit when an outside blocker has unknown or circular prerequisites', () => {
-  const shared = (edges: number[][]) => unlocks(scope, local(edges), 'Ikarean').scores.get(key(1))?.shared;
-  expect(shared([[], [], [1, 2]])).toEqual([{id: key(3), credit: 0.5}]);
-  expect(shared([[], [], [2], [1, 3]])).toEqual([{id: key(4), credit: 0.5}]);
-  expect(shared([[], [99], [1, 2]])).toEqual([]);
-  expect(shared([[], [99], [2], [1, 3]])).toEqual([]);
-  expect(shared([[], [2], [1, 2]])).toEqual([]);
-  expect(shared([[], [3], [2], [3], [1, 4]])).toEqual([]);
-});
 
 it('joins cross-project ranges and overlapping selectors without guessing ambiguous names', () => {
   const index = local([[], [1]]);
@@ -68,24 +42,6 @@ it('joins cross-project ranges and overlapping selectors without guessing ambigu
   expect(unlocks(ambiguous, index, 'Ikarean').scores.get(key(1))?.score).toBe(1);
 });
 
-it('keeps all outlooks ordered and bounded by unique open descendants', () => {
-  const requires = fc.array(fc.integer({min: 1, max: 10}), {maxLength: 5});
-  const graph = fc.array(requires, {maxLength: 14});
-  fc.assert(
-    fc.property(graph, (edges) => {
-      const index = local([[], ...edges]);
-      const score = (outlook: Outlook) => unlocks(scope, index, outlook).scores.get(key(1))?.score ?? -1;
-      const direct = edges.filter((row) => row.length > 0 && row.every((n) => n === 1)).length;
-      expect(score('Immediate')).toBe(direct);
-      const ambitious = score('Ambitious');
-      expect(ambitious).toBeGreaterThanOrEqual(direct);
-      const weighted = score('Ikarean');
-      expect(weighted).toBeGreaterThanOrEqual(ambitious);
-      expect(weighted).toBeLessThanOrEqual(edges.length);
-    })
-  );
-});
-
 it('respects selected release evidence and never credits a HEAD change against an immutable tag', () => {
   const requirement = {project: 'OrthoConfig', start: '2.0.1', end: null};
   const consumer = {
@@ -104,4 +60,42 @@ it('respects selected release evidence and never credits a HEAD change against a
   expect(unlocks(selected, index, 'Ikarean', [repository]).scores.get(key(1))?.score).toBe(0);
   const unresolved = indexRoadmap(data, new Map());
   expect(unlocks(selected, unresolved, 'Ikarean').scores.get(key(1))?.score).toBe(0);
+});
+
+it('drops requirements that the displayed export has met and leaves its inputs unchanged', () => {
+  const task = {number: '2.0.1', requires: [], external_requires: []};
+  const met = roadmapWithTasks([
+    {number: '2.0.1', title: 'Done', state: 'done', requires: []},
+    {number: '2.0.2', title: 'Next', state: 'open', requires: ['2.0.1']},
+    {number: '2.0.3', title: 'Last', state: 'open', requires: ['2.0.2']}
+  ]);
+  const index = indexRoadmap(met, new Map());
+  // The cached copy is older than the displayed export, so it must not be scored.
+  const portfolio = new Map([[repository, {tasks: [{...task, state: 'open' as const}], groups: {}}]]);
+  const before = structuredClone({met, portfolio});
+  const result = unlocks({...scope, portfolio}, index);
+  expect([...result.scores.keys()]).toEqual([key(2)]);
+  expect(result.scores.get(key(2))?.immediate).toEqual([key(3)]);
+  expect(result.coverage).toBe(1);
+  expect({met, portfolio}).toEqual(before);
+});
+
+it('treats a checked detail of an open task as met', () => {
+  const data = roadmapWithTasks([
+    {number: '2.0.1', title: 'Parent', state: 'open', requires: []},
+    {number: '2.0.2', title: 'Consumer', state: 'open', requires: ['2.0.1.1']}
+  ]);
+  const consumer = (state: 'open' | 'done') => {
+    const detail = {number: '2.0.1.1', title: 'Detail', state, requires: [], entries: [], details: []};
+    const phases = data.phases.map((phase) => ({
+      ...phase,
+      steps: phase.steps.map((step) => ({
+        ...step,
+        tasks: step.tasks.map((task) => (task.number === '2.0.1' ? {...task, details: [detail]} : task))
+      }))
+    }));
+    return unlocks(scope, indexRoadmap({...data, phases}, new Map())).scores.has(key(2));
+  };
+  expect(consumer('done')).toBe(true);
+  expect(consumer('open')).toBe(false);
 });

@@ -1,6 +1,6 @@
 /** @file Preserve independent selection per repository revision. */
 import {Schema as S} from 'effect';
-import {useHeatmap} from './heatmap';
+import {useHeatmap} from './use-heatmap';
 import type {Portfolio} from './unlocks';
 import {useChoice} from './preferences';
 import {useEffect, useState, type ReactNode} from 'react';
@@ -18,7 +18,12 @@ export interface PageState {
   scroll: number;
 }
 interface Props {
-  scope?: Scope & {portfolio?: Portfolio; anchor?: string; visit?: (number: string, previous: string) => void};
+  scope?: Scope & {
+    portfolio?: Portfolio;
+    anchor?: string;
+    visit?: (number: string, previous: string) => void;
+    pin?: (previous: string) => void;
+  };
   data: Data;
   sessions: Map<string, Link>;
   source: ReactNode;
@@ -83,6 +88,10 @@ const anchorSelector = (number: string, isLedger: boolean) =>
 function scrollToAnchor(selector: string) {
   requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({block: 'nearest'}));
 }
+/** Report the task on screen to the page, which owns browser history. */
+function leaving(scope: Props['scope'], selected: string) {
+  return () => scope?.pin?.(selected);
+}
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory, scope}: Props) {
   const [selected, select] = useState(memory.selected);
@@ -114,7 +123,7 @@ function useControls({data, sessions, memory, scope}: Props) {
   }, [anchor]);
   return {
     pickers,
-    controls: {index, selected, jump, heatmap},
+    controls: {index, selected, jump, heatmap, leave: leaving(scope, selected)},
     query,
     mode,
     choose,

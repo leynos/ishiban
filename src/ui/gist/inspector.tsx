@@ -93,7 +93,7 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
             </a>
           )}
         </div>
-        <HeatInspector result={controls.heatmap?.result} selected={selected} />
+        <HeatInspector result={controls.heatmap?.result} selected={selected} onLeave={controls.leave} />
         {index.facts(node).map((f) => (
           <section className="insp-section" key={f.label}>
             <h3>

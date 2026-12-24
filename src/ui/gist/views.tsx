@@ -1,5 +1,6 @@
 /** @file Switch between the hierarchical ledger, dependency diagram and canonical source. */
-import {HeatControls, mark} from './heatmap';
+import {HeatControls} from './heatmap';
+import {mark} from './use-heatmap';
 import {TaskMenu} from './task-actions';
 import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';

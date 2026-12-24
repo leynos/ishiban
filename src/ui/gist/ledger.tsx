@@ -1,5 +1,5 @@
 /** @file Render the nested phase, step, task and detail ledger. */
-import {mark, type Heatmap} from './heatmap';
+import {mark, type Heatmap} from './use-heatmap';
 import {TaskMenu, TaskMenuButton} from './task-actions';
 import {PhrasingTable, SemanticTable} from './entry-table';
 import type {Anchor, Data, Detail, Entry, Filter, Index, Link, Phase, Status, Step, Task} from './model';
@@ -10,6 +10,8 @@ export interface Controls {
   index: Index;
   selected: string;
   jump: (anchor: string) => void;
+  /** Record the selection in history before a native link replaces it. */
+  leave?: () => void;
 }
 interface Filters {
   query: string;
