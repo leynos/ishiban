@@ -2,6 +2,7 @@
 
 import re
 import shlex
+import tracemalloc
 import typing as typ
 
 import msgspec
@@ -263,9 +264,17 @@ def test_invalid_task_number_is_rejected(number: str) -> None:
         facts("team/project", task)
 
 
-def test_unknown_filter_is_rejected_in_an_unused_branch() -> None:
-    """A template must not hide a bad filter until its condition holds."""
-    source = "{% if task.checked %}{{ branch | unknown }}{% endif %}"
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            "{% if task.checked %}{{ branch | unknown }}{% endif %}", id="unused-branch"
+        ),
+        pytest.param("{{ branch | _concat }}", id="internal"),
+    ],
+)
+def test_undocumented_filter_is_rejected(source: str) -> None:
+    """A template must not hide a bad filter or call the renderer's own."""
     with pytest.raises(ValueError, match="documented template filters"):
         render("team/project", _preview(source))
 
@@ -281,6 +290,37 @@ def test_shell_quote_stops_before_exponential_growth() -> None:
     source = "{{ note " + "| shq " * 40 + "}}"
     with pytest.raises(ValueError, match="too long"):
         render("team/project", _preview(source, options='note: "it\'s"'))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("{{ " + " ~ ".join(["task.block"] * 40) + " }}", id="output"),
+        pytest.param(
+            "{% if " + " ~ ".join(["task.block"] * 40) + " %}x{% endif %}",
+            id="condition",
+        ),
+    ],
+)
+def test_concatenation_stops_before_building_oversized_text(source: str) -> None:
+    """Joining long facts must not allocate far more than a prompt can hold."""
+    long = msgspec.convert({**_FACTS, "block": "x" * 500_000}, type=Task)
+    request = _preview(source, task=long)
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError, match="Concatenated text is too long"):
+            render("team/project", request)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 5_000_000, "Refuse the text without building all 20 MB of it."
+
+
+def test_short_concatenation_keeps_its_text() -> None:
+    """Joining converts each value to text, with or without a filter after it."""
+    source = "{{ 'Plan ' ~ task.number ~ 1 }} {{ ('a' ~ branch) | shq }}"
+    rendered = render("team/project", _preview(source, branch="b"))
+    assert rendered["prompt"] == "Plan 2.2.11 'ab'\n", "Join values in order."
 
 
 def test_document_header_ignores_line_endings() -> None:
