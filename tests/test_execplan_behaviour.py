@@ -10,8 +10,8 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from simulated_github import simulated_app, simulated_transport
 
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_repositories import record_graphql_quota
 from ishiban.studio_execplan import ExecPlans
-from ishiban.studio_github_readers import record_graphql_quota
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
