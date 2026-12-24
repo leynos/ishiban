@@ -64,6 +64,70 @@ async def test_a_failure_still_reaches_its_waiter(tmp_path: pathlib.Path) -> Non
         await flights.run(_KEY, failing)
 
 
+async def _two_waiters(
+    flights: SyncFlights, release: asyncio.Event
+) -> tuple[mock.AsyncMock, list[asyncio.Task[SyncOutcome]]]:
+    """Let two requests join one sync that waits for ``release``.
+
+    Returns
+    -------
+    tuple
+        Runner that counts its calls, and the waiting requests.
+    """
+
+    async def _hold() -> SyncOutcome:
+        """Finish only once released.
+
+        Returns
+        -------
+        SyncOutcome
+            Shared outcome.
+        """
+        started.set()
+        await release.wait()
+        return _REFRESHED
+
+    started = asyncio.Event()
+    runner = mock.AsyncMock(side_effect=_hold)
+    waiters = [asyncio.create_task(flights.run(_KEY, runner)) for _ in range(2)]
+    await started.wait()
+    return runner, waiters
+
+
+@pytest.mark.asyncio
+async def test_one_cancelled_request_leaves_the_sync_to_the_other(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Closing one browser tab must not fail the read of another."""
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    release = asyncio.Event()
+    try:
+        runner, (leaving, staying) = await _two_waiters(SyncFlights(cache), release)
+        leaving.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leaving
+        assert not staying.done(), "Keep the shared sync running."
+        release.set()
+        outcome = await staying
+        assert outcome.freshness == "refreshed", "Deliver the shared result."
+        assert runner.await_count == 1, "Read upstream once."
+    finally:
+        await cache.close()
+
+
+@pytest.mark.asyncio
+async def test_close_interrupts_each_waiting_request(tmp_path: pathlib.Path) -> None:
+    """A stopped sync must not look like a cancelled request."""
+    flights = SyncFlights(RemoteCacheStore(tmp_path))
+    _, waiters = await _two_waiters(flights, asyncio.Event())
+    await flights.close()
+    results = await asyncio.gather(*waiters, return_exceptions=True)
+    assert [type(result) for result in results] == [InterruptedError] * 2, (
+        "Let each request go on without its sync."
+    )
+
+
 @pytest.mark.asyncio
 async def test_no_sync_starts_between_close_and_reopen(tmp_path: pathlib.Path) -> None:
     """A read that resumes during a rebuild must not fill the discarded cache."""
