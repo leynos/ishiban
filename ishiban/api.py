@@ -48,6 +48,7 @@ from ishiban.pull_request_details import PullRequestTitles
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
+from ishiban.session_conversations import SessionConversations
 from ishiban.session_history import SessionHistoryReader
 from ishiban.session_history_api import SessionHistoryResource
 from ishiban.session_reads import ReadCapabilities
@@ -280,10 +281,12 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     app.add_route("/api/v1/sessions/{session_id}/agent", agent_resource)
     app.add_route("/api/v1/session-agent", agent_resource)
     history = SessionHistoryReader(readers)
-    history_resource = SessionHistoryResource(
+    conversations = SessionConversations(
         history, store.turn_evidence, events=readers.events
     )
-    app.add_route("/api/v1/studio/history", history_resource)
+    app.add_route(
+        "/api/v1/studio/history", SessionHistoryResource(history, conversations)
+    )
 
 
 def _mount_pull_requests(

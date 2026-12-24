@@ -363,13 +363,13 @@ reason = "Falcon invokes registered middleware methods dynamically at ASGI start
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
-full_name = ["ishiban.session_history_api._visible_turn_ids"]
-reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. Its turn-evidence join collects the visible turn IDs here."
+full_name = ["ishiban.session_history_api._published"]
+reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. It maps each unsuccessful read to a status here."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.session_history_api.SessionHistoryResource._evidence", "ishiban.session_history.SessionHistoryReader.forget"]
-reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. It joins turn evidence and forgets a refreshed selection through these methods."
+full_name = ["ishiban.session_history.SessionHistoryReader.forget"]
+reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. It forgets a refreshed selection through this method."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
