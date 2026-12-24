@@ -3,17 +3,20 @@ import {afterEach, expect, it} from 'bun:test';
 import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Workspace, type PageState} from '../src/ui/gist/workspace';
-import {roadmapWithTasks} from './gist-roadmap-fixtures';
+import {roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
 afterEach(cleanup);
 
-/** Show one done, one ready and one blocked task. */
-function mount() {
-  const data = roadmapWithTasks([
+/** Build one done, one ready and one blocked task. */
+function threeTasks() {
+  return roadmapWithTasks([
     {number: '2.1', title: 'Finished foundation', state: 'done', requires: []},
     {number: '2.2', title: 'Ready integration', state: 'open', requires: ['2.1']},
     {number: '2.3', title: 'Blocked rollout', state: 'open', requires: ['2.2']}
   ]);
+}
+/** Show a roadmap with no linked repositories or sessions. */
+function mount(data = threeTasks()) {
   const memory: PageState = {selected: '2.1', drafts: new Map(), scroll: 0};
   render(
     <Workspace
@@ -63,6 +66,17 @@ it('draws the same completed share for the roadmap and its phase', () => {
   const bars = [...rail.querySelectorAll<HTMLElement>('.progress-fill')];
   expect(bars.map((bar) => bar.style.width)).toEqual(['33%', '33%']);
   expect(within(rail).getByText('1/3')).toBeTruthy();
+});
+
+it('counts an unresolved external prerequisite as unverified without changing progress', () => {
+  const selector = {project: 'Tools', start: '2.1', end: null};
+  mount(withExternalRequires(threeTasks(), (task) => (task.number === '2.2' ? [selector] : [])));
+  expect(statusTotals()).toEqual(['1 done', '0 in flight', '1 blocked', '0 ready', '1 unverified']);
+  const row = screen.getByRole('checkbox', {name: 'Task 2.2 complete'}).closest<HTMLElement>('.task-row');
+  if (!row) throw new Error('The ledger must show task 2.2 in a row');
+  expect(within(row).getByText('Unverified')).toBeTruthy();
+  expect(screen.getAllByText('1/3 · 33%').length).toBeGreaterThan(0);
+  expect(screen.getByText('1/3 tasks')).toBeTruthy();
 });
 
 it('combines a query with a filter and explains an empty ledger', async () => {

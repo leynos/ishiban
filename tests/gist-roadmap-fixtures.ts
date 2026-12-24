@@ -59,6 +59,28 @@ export function roadmapDetail(number: string, state: 'open' | 'done', details: T
 }
 
 /**
+ * Turn a fixture into a version 4 export with project-qualified prerequisites.
+ * @param data Roadmap without external prerequisites.
+ * @param selectors Prerequisites of one task.
+ * @returns A schema-checked version 4 roadmap.
+ * @example
+ * withExternalRequires(roadmapWithTasks([]), () => []);
+ */
+export function withExternalRequires(
+  data: Data,
+  selectors: (task: Task) => NonNullable<Task['external_requires']>
+): Data {
+  const phases = data.phases.map((phase) => ({
+    ...phase,
+    steps: phase.steps.map((step) => ({
+      ...step,
+      tasks: step.tasks.map((task) => ({...task, external_requires: selectors(task)}))
+    }))
+  }));
+  return Schema.decodeUnknownSync(ExportSchema)({format_version: 4, phases});
+}
+
+/**
  * Select one anchor over the same index the roadmap page builds.
  * @param data Schema-checked roadmap.
  * @param selected Anchor the views treat as selected.

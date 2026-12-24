@@ -1,12 +1,11 @@
 /** @file Verify upstream selection, source isolation and open tasks across the two roadmap views. */
 import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, fireEvent, render, screen} from '@testing-library/react';
-import {Schema} from 'effect';
 import {resolve} from '../src/ui/gist/external';
-import {ExportSchema, indexRoadmap} from '../src/ui/gist/model';
+import {indexRoadmap} from '../src/ui/gist/model';
 import {binding, matchesFrame} from '../src/ui/gist/revision-rules';
 import {Workspace} from '../src/ui/gist/workspace';
-import {roadmapDetail, roadmapWithTasks} from './gist-roadmap-fixtures';
+import {roadmapDetail, roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -26,15 +25,7 @@ const task = {title: 'Publish', number: '2.1.9', state: 'open' as const, require
 
 /** Keep the local and foreign task numbers identical to expose accidental local edges. */
 function local() {
-  const base = roadmapWithTasks([task], '2.1');
-  const phases = base.phases.map((p) => ({
-    ...p,
-    steps: p.steps.map((s) => ({
-      ...s,
-      tasks: s.tasks.map((t) => ({...t, external_requires: [selector, {...selector, project: 'Tools'}]}))
-    }))
-  }));
-  return Schema.decodeUnknownSync(ExportSchema)({format_version: 4, phases});
+  return withExternalRequires(roadmapWithTasks([task], '2.1'), () => [selector, {...selector, project: 'Tools'}]);
 }
 
 it('resolves sections and ranges by source position without guessing missing endpoints', () => {
@@ -115,8 +106,19 @@ it('keeps upstream details out of progress totals', () => {
   expect(detailed().overall).toEqual({done: 2, total: 3, percent: 67});
 });
 
+it.each(['open', 'done'] as const)('leaves local progress alone when the upstream task is %s', (state) => {
+  const upstream = indexRoadmap(roadmapWithTasks([{...task, state}], '2.1'), new Map());
+  const external = new Map([
+    [project, upstream],
+    ['Tools', upstream]
+  ]);
+  const index = indexRoadmap(local(), new Map(), external);
+  expect(index.overall).toEqual({done: 0, total: 1, percent: 0});
+  expect(index.complete(task.number)).toBe(false);
+});
+
 /** Respond with a different completion state on the release. */
-function showRoadmap(workspaceId = 'ws') {
+function showRoadmap(change: Record<string, string> = {}) {
   const read = mock(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
     const repository = url.searchParams.get('repo');
@@ -124,13 +126,14 @@ function showRoadmap(workspaceId = 'ws') {
     const done = revision === 'release' || repository === 'team/tools';
     const data = roadmapWithTasks([{...task, title: 'Upstream work', state: done ? 'done' : 'open'}], '2.1');
     return Response.json({
-      workspaceId,
+      workspaceId: 'ws',
       repository,
       revision,
       refName: revision === 'release' ? 'v1' : 'main',
       commitOid: 'a'.repeat(40),
       path: 'docs/roadmap.md',
-      export: data
+      export: data,
+      ...change
     });
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
@@ -162,8 +165,13 @@ it('shares the selected tag between graph and ledger and leaves the second repos
   expect(read).toHaveBeenCalledTimes(3);
 });
 
-it('ignores foreign workspace evidence', async () => {
-  showRoadmap('other');
-  await screen.findAllByText('Roadmap unavailable');
+it.each<[string, Record<string, string>]>([
+  ['another workspace', {workspaceId: 'other'}],
+  ['a branch other than main for main', {refName: 'feature'}],
+  ['another revision', {revision: 'release'}],
+  ['a malformed commit', {commitOid: 'abc123'}]
+])('treats a response for %s as unavailable', async (_reason, change) => {
+  showRoadmap(change);
+  expect(await screen.findAllByText('Roadmap unavailable')).toHaveLength(2);
   expect(screen.getAllByText('OrthoConfig 2.1 · unverified')).toHaveLength(2);
 });
