@@ -614,8 +614,8 @@ operator tell the causes apart:
 - `Roadmap exporter unavailable category=unreadable`
   (`ishiban.roadmap_exporter`);
 - `Roadmap summary unavailable category=malformed_export`
-  (`ishiban.studio_payloads`), when a stored export does not decode and the
-  roadmap picker therefore shows no totals or ready tasks;
+  (`ishiban.studio_github_readers`), when a stored export does not decode and
+  the roadmap picker therefore shows no totals or ready tasks;
 - `Roadmap export not saved reason=access`
   (`ishiban.storage.remote_cache_roadmaps`), when the App cannot read the
   repository by the time the result is stored, usually because access ended
@@ -740,6 +740,14 @@ its own messages (`ishiban.studio_roadmap`):
 Each GitHub answer also stores the remaining quota, so a listing can fail in
 storage. A damaged cache is not reported here: it fails the whole read, which
 rebuilds the cache. Document names and paths stay out of these records.
+
+### 2026-12-24: Owner of the malformed export warning
+
+[ADR 0021](adr-0021-studio-dependency-boundaries.md) moves response formatting
+out of the cache reader. `ishiban.studio_payloads` now logs
+`Roadmap summary unavailable category=malformed_export`. The amendment on
+roadmap read, export and prompt diagnostics names the logger before that move.
+The message and its meaning are unchanged.
 
 ### 2026-12-25: Event log reads
 
