@@ -107,7 +107,16 @@ async def refresh_catalogue(
     """
     if worker.scope.is_primary and not worker.background_tasks.is_hydrated:
         worker.background_tasks.hydrate_from_sources(await worker.load_background())
-    page = initial or await worker.ports.catalogue.discover()
+    if initial is not None:
+        page = initial
+    elif health.blocked is not None:
+        read_offline = worker.ports.offline_catalogue
+        if read_offline is None:
+            # An online read during the backoff would renew the refusal.
+            return ReconciliationOutcome.INCOMPLETE
+        page = await read_offline()
+    else:
+        page = await worker.ports.catalogue.discover()
     page.require_workspace(worker.scope.workspace_id)
     return await reconcile_catalogue(worker, health.publication_page(page))
 

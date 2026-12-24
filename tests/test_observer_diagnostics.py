@@ -35,7 +35,7 @@ RATE_LIMITED = json.dumps({
     "type": "error",
     "error": 'Streams sync failed: server_error ({"requestId":"r-1","status":429})',
 }).encode()
-HEADLINE = "Lody observer error: Streams sync failed: server_error"
+HEADLINE = "Lody observer error: Streams sync failed: server_error (HTTP 429)"
 
 
 class _HealthLog:
@@ -84,7 +84,114 @@ def _recorder(log: _HealthLog, *readings: float) -> ObserverErrorRecorder:
 def test_summary_keeps_only_the_headline() -> None:
     """Request identifiers in Lody's context never reach collector health."""
     summary = observer_error_summary(RATE_LIMITED)
-    assert summary == HEADLINE, "Only the text before the context is kept."
+    assert summary == HEADLINE, "Only headline and safe HTTP status are kept."
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        pytest.param(
+            {
+                "code": "internal",
+                "requestId": "req-secret-1",
+                "roomId": "room-secret-2",
+                "sessionId": "sess-secret-3",
+                "url": "https://internal.example.test/ws",
+                "streamsContext": {
+                    "originalCode": "rate_limited",
+                    "status": 429,
+                    "message": "space egress rate limited",
+                },
+            },
+            "Lody observer error: Streams sync failed: server_error "
+            "(HTTP 429, rate_limited)",
+            id="nested-429-rate-limited",
+        ),
+        pytest.param(
+            {"streamsContext": {"status": 503, "originalCode": "server_error"}},
+            "Lody observer error: Streams sync failed: server_error "
+            "(HTTP 503, server_error)",
+            id="nested-503-server-error",
+        ),
+        pytest.param(
+            {
+                "streamsContext": {
+                    "status": 502,
+                    "originalCode": "leaked_arbitrary_token_xyz",
+                }
+            },
+            "Lody observer error: Streams sync failed: server_error (HTTP 502)",
+            id="unrecognized-code-discarded",
+        ),
+        pytest.param(
+            {"status": 429, "originalCode": "https://secret.example"},
+            "Lody observer error: Streams sync failed: server_error (HTTP 429)",
+            id="url-code-discarded",
+        ),
+        pytest.param(
+            {"status": True, "originalCode": "rate_limited"},
+            "Lody observer error: Streams sync failed: server_error",
+            id="bool-status-discards-its-valid-code",
+        ),
+        pytest.param(
+            {
+                "status": 429,
+                "originalCode": "rate_limited",
+                "streamsContext": {"status": 999, "originalCode": "unknown_code"},
+            },
+            (
+                "Lody observer error: Streams sync failed: server_error "
+                "(HTTP 429, rate_limited)"
+            ),
+            id="invalid-nested-falls-back-to-valid-top-level",
+        ),
+        pytest.param(
+            {
+                "status": 500,
+                "originalCode": "server_error",
+                "streamsContext": {"status": 429, "originalCode": "rate_limited"},
+            },
+            (
+                "Lody observer error: Streams sync failed: server_error "
+                "(HTTP 429, rate_limited)"
+            ),
+            id="valid-nested-wins-over-valid-top-level",
+        ),
+    ],
+)
+def test_summary_extracts_only_safe_classification(
+    context: dict[str, object], expected: str
+) -> None:
+    """HTTP status and allowlisted codes stay; IDs, URLs and free text drop."""
+    line = json.dumps({
+        "type": "error",
+        "error": f"Streams sync failed: server_error ({json.dumps(context)})",
+    }).encode()
+    assert observer_error_summary(line) == expected, (
+        "Summary must match the exact allowlisted classification."
+    )
+
+
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        " ({not json})",
+        " (plain text with requestId=secret)",
+        " (" + json.dumps({"status": "429"}) + ")",
+        " (" + json.dumps({"status": 999, "originalCode": "unknown_code"}) + ")",
+        " (unclosed",
+    ],
+)
+def test_summary_falls_back_on_malformed_context(suffix: str) -> None:
+    """Malformed or non-matching context keeps only the safe bare headline."""
+    line = json.dumps({
+        "type": "error",
+        "error": f"Streams sync failed: server_error{suffix}",
+    }).encode()
+    assert (
+        observer_error_summary(line)
+        == "Lody observer error: Streams sync failed: server_error"
+    ), "Malformed context must fall back cleanly to the bare headline."
 
 
 @pytest.mark.parametrize(
@@ -116,6 +223,16 @@ def test_summary_is_bounded(message: str) -> None:
     summary = observer_error_summary(line)
     assert summary is not None, "Every unversioned error line is a diagnostic."
     assert len(summary) <= len("Lody observer error: ") + 200, "Summary is bounded."
+
+
+def test_long_headline_makes_room_for_the_classification() -> None:
+    """Shorten the headline, not the status and code that explain it."""
+    context = json.dumps({"status": 429, "originalCode": "rate_limited"})
+    line = json.dumps({"type": "error", "error": f"{'x' * 300} ({context})"}).encode()
+    suffix = " (HTTP 429, rate_limited)"
+    assert observer_error_summary(line) == (
+        f"Lody observer error: {'x' * (200 - len(suffix))}{suffix}"
+    ), "The bounded summary must end with the whole classification."
 
 
 @pytest.mark.asyncio
@@ -164,8 +281,9 @@ async def test_exit_after_a_lody_error_names_the_refusal() -> None:
     refused = recorder.exit_error(ObserverKind.LODY)
     assert isinstance(refused, UpstreamObserverError), "Backoff must see the refusal."
     assert str(refused) == (
-        "Lody observer error: Streams sync failed: server_error; observer exited."
-    ), "Collector health names Lody's headline, not the request detail."
+        "Lody observer error: Streams sync failed: server_error (HTTP 429); "
+        "observer exited."
+    ), "Collector health names Lody's headline and safe HTTP status."
 
 
 def test_decode_distinguishes_a_missing_version_from_null() -> None:

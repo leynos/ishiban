@@ -73,14 +73,122 @@ class _Diagnostic(msgspec.Struct, frozen=True):
     version: int | msgspec.UnsetType | None = msgspec.UNSET
 
 
-def observer_error_summary(line: bytes) -> str | None:
-    """Return a bounded summary of a Lody error line, or None otherwise.
+class _StreamsContext(msgspec.Struct, frozen=True):
+    """Safe nested Streams error classification fields emitted by Lody."""
 
-    Only the headline before Lody's parenthesized context is kept, so request
-    identifiers and room names stay out of collector health.
+    status: int | None = None
+    original_code: str | None = msgspec.field(default=None, name="originalCode")
+
+
+class _ErrorContext(msgspec.Struct, frozen=True):
+    """Allowlisted subset of Lody's parenthesized JSON error context."""
+
+    status: int | None = None
+    original_code: str | None = msgspec.field(default=None, name="originalCode")
+    streams_context: _StreamsContext | None = msgspec.field(
+        default=None, name="streamsContext"
+    )
+
+
+_MIN_HTTP_STATUS = 100
+_MAX_HTTP_STATUS = 599
+_RECOGNIZED_CODES = frozenset({
+    "rate_limited",
+    "server_error",
+    "unavailable",
+    "timeout",
+    "unauthorized",
+    "forbidden",
+    "not_found",
+    "conflict",
+    "bad_request",
+    "internal",
+})
+
+
+def _is_http_status(value: int | None) -> typ.TypeGuard[int]:
+    """Return True only for an HTTP status code.
+
+    ``_ErrorContext`` has already refused every other type, booleans included.
+
+    Returns
+    -------
+    bool
+        Whether ``value`` is between 100 and 599.
+    """
+    return value is not None and _MIN_HTTP_STATUS <= value <= _MAX_HTTP_STATUS
+
+
+def _decode_error_context(raw_error: str) -> _ErrorContext | None:
+    """Decode Lody's bounded parenthesized JSON error context, if present.
+
+    Returns
+    -------
+    _ErrorContext or None
+        Allowlisted fields when valid JSON sits in trailing parentheses.
+    """
+    if " (" not in raw_error:
+        return None
+    candidate = raw_error.split(" (", 1)[1].rstrip()
+    if not candidate.endswith(")") or len(candidate) > MAX_LINE_BYTES:
+        return None
+    try:
+        return msgspec.json.decode(candidate[:-1], type=_ErrorContext)
+    except msgspec.DecodeError:
+        return None
+
+
+def _safe_context_suffix(raw_error: str) -> str:
+    """Extract only HTTP status and recognized code from parenthesized JSON.
+
+    Arbitrary strings, request IDs, room IDs, session IDs, URLs, and malformed
+    or oversized payloads are discarded so the caller falls back to the bare
+    headline.
+
+    Returns
+    -------
+    str
+        Formatted suffix such as ``" (HTTP 429, rate_limited)"``, or ``""``.
+    """
+    context = _decode_error_context(raw_error)
+    if context is None:
+        return ""
+    nested = context.streams_context
+    raw_status = (
+        nested.status
+        if nested is not None and _is_http_status(nested.status)
+        else context.status
+    )
+    raw_code = (
+        nested.original_code
+        if nested is not None
+        and isinstance(nested.original_code, str)
+        and nested.original_code in _RECOGNIZED_CODES
+        else context.original_code
+    )
+    parts: list[str] = []
+    if _is_http_status(raw_status):
+        parts.append(f"HTTP {raw_status}")
+    if isinstance(raw_code, str) and raw_code in _RECOGNIZED_CODES:
+        parts.append(raw_code)
+    return f" ({', '.join(parts)})" if parts else ""
+
+
+def observer_error_summary(line: bytes) -> str | None:
+    r"""Return a bounded summary of a Lody error line, or None otherwise.
+
+    Only the headline and allowlisted HTTP status / recognized error code from
+    Lody's parenthesized context are kept, so request identifiers, room names,
+    session IDs, URLs, and arbitrary upstream text stay out of collector health.
 
     >>> observer_error_summary(b'{"type":"error","error":"Sync failed: busy ({})"}')
     'Lody observer error: Sync failed: busy'
+    >>> observer_error_summary(
+    ...     b'{"type":"error","error":"Streams sync failed: server_error '
+    ...     b'({\\"requestId\\":\\"r-1\\",\\"streamsContext\\":'
+    ...     b'{\\"status\\":429,\\"originalCode\\":\\"rate_limited\\"}})"}'
+    ... )
+    'Lody observer error: Streams sync failed: server_error (HTTP 429, rate_limited)'
     >>> observer_error_summary(b'{"version":1,"type":"error","error":"x"}') is None
     True
     >>> observer_error_summary(b'{"version":null,"type":"error","error":"x"}') is None
@@ -99,8 +207,10 @@ def observer_error_summary(line: bytes) -> str | None:
         return None
     if diagnostic.type != "error" or diagnostic.version is not msgspec.UNSET:
         return None
-    headline = diagnostic.error.split(" (", 1)[0].strip()[:MAX_HEADLINE]
-    return f"Lody observer error: {headline or 'unspecified'}"
+    suffix = _safe_context_suffix(diagnostic.error)
+    limit = max(0, MAX_HEADLINE - len(suffix))
+    headline = diagnostic.error.split(" (", 1)[0].strip()[:limit].rstrip()
+    return f"Lody observer error: {headline or 'unspecified'}{suffix}"
 
 
 def source_loss_summary(error: Exception, kind: ObserverKind) -> str:

@@ -41,7 +41,7 @@ RATE_LIMITED = json.dumps({
     "type": "error",
     "error": 'Streams sync failed: server_error ({"status":429})',
 })
-HEADLINE = "Lody observer error: Streams sync failed: server_error"
+HEADLINE = "Lody observer error: Streams sync failed: server_error (HTTP 429)"
 
 
 def _diagnostic() -> bytes:

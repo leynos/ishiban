@@ -507,13 +507,14 @@ Lody's unversioned diagnostic records, such as
 `{"type": "error", "error": "Streams sync failed: …"}`, are not stream records:
 they carry no version, stream ID or sequence, and the observer keeps running
 and retries the failing session room itself. The collector therefore logs each
-one and keeps following. At most once a minute it records the headline before
-Lody's parenthesized context as the latest source error, keeping the current
-health state, so request and room identifiers stay out of collector health.
-Ending the generation instead would re-join every session room. With thousands
-of sessions, that burst provoked Streams `429` rate limits and the next
-diagnostic, so the collector never reached live following. A record with a
-version, or any other malformed record, still ends the generation.
+one and keeps following. At most once a minute it records the headline, with
+any HTTP status and allowlisted error code from Lody's parenthesized context,
+as the latest source error. It keeps the current health state. Request and room
+identifiers stay out of collector health. Ending the generation instead would
+re-join every session room. With thousands of sessions, that burst provoked
+Streams `429` rate limits and the next diagnostic, so the collector never
+reached live following. A record with a version, or any other malformed record,
+still ends the generation.
 
 Lody 0.118 can still end the observer itself shortly after such a record, when
 the Streams service rate-limits room bootstrap. `ObserverErrorRecorder` keeps
@@ -532,7 +533,9 @@ capacity to check activity and recency. The
 retained owners without an attached observer.
 
 During refusal the collector retains the previous complete membership, suspends
-per-session reads, and keeps the `disconnected` phase and refusal message. The
+per-session reads, and keeps the `disconnected` phase and refusal message. It
+polls the catalogue only through the source's offline port, which for Lody
+reads the local cache. It skips the poll for a source without that port. The
 next `ready` generation resumes the ordinary bounded readers. Other providers
 continue independently.
 

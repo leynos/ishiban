@@ -185,6 +185,24 @@ class SessionCatalog(typ.Protocol):
         ...
 
 
+class OfflineCatalogue(typ.Protocol):
+    """Read the source's own cache without contacting its provider."""
+
+    async def __call__(self) -> CataloguePage:
+        """Return cached metadata, which never proves that a refusal has ended.
+
+        Raises
+        ------
+        ProtocolError
+            On invalid evidence, including a failed or unnamed catalogue.
+        OSError
+            When the cache cannot be read.
+        TimeoutError
+            When the read exceeds its deadline.
+        """
+        ...
+
+
 class SessionObservation(typ.Protocol):
     """Own a bounded stream with deterministic cancellation and teardown."""
 
@@ -209,7 +227,12 @@ class SessionObservation(typ.Protocol):
 
 @dc.dataclass(frozen=True, slots=True)
 class SourcePorts:
-    """Compose independent read capabilities for one source."""
+    """Compose independent read capabilities for one source.
+
+    A source without ``offline_catalogue`` gets no catalogue reads while its
+    provider refuses it. They never fall back to ``catalogue``.
+    """
 
     catalogue: SessionCatalog
     observation: SessionObservation
+    offline_catalogue: OfflineCatalogue | None = None

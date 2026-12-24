@@ -316,3 +316,12 @@ explicit group to the shared cache so that draining one generation cannot
 cancel another worker's reads. The
 [supervision contract](../developers-guide.md#source-supervision) lists the
 ports, counters and bounded diagnostics.
+
+## 2026-12-24 offline catalogue polling during refusal
+
+An online catalogue read during refusal backoff can renew the refusal. The
+bounded five-minute poll therefore reads only `SourcePorts.offline_catalogue`,
+which for Lody is its local cache. A source without that port gets no poll, and
+never an online one. Neither case counts as recovery: health stays
+`disconnected` and known sessions stay. Online reads resume when a new observer
+generation starts after the backoff.

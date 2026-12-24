@@ -1,6 +1,6 @@
 """Translate the bounded Lody CLI into Ishiban's read-only source ports.
 
-``LodySource.ports()`` supplies one implementation for both roles in
+``LodySource.ports()`` supplies one implementation for every role in
 ``SourcePorts``. Each attachment reads ``lody_observer.observer_lines``,
 recognizes diagnostics with ``observer_diagnostics.observer_error_summary``
 and validates events with ``protocol.decode_event``. Sequence tracking stays
@@ -52,6 +52,28 @@ async def _translated(
         )
 
 
+async def _validated(read: cabc.Awaitable[CataloguePage]) -> CataloguePage:
+    """Require a decoded, successful page from one Lody catalogue read.
+
+    Returns
+    -------
+    CataloguePage
+        The page, for example one without any sessions.
+
+    Raises
+    ------
+    observation.ProtocolError
+        If decoding fails or the response is unsuccessful or unnamed.
+    """
+    try:
+        page = await read
+    except msgspec.DecodeError as error:
+        message = "Catalogue response is malformed."
+        raise observation.ProtocolError(message) from error
+    page.require_success()
+    return page
+
+
 @dc.dataclass(frozen=True, slots=True)
 class LodySource:
     """Bind the selector and executable before invoking collector use cases."""
@@ -66,19 +88,20 @@ class LodySource:
         -------
         CataloguePage
             Successful, validated catalogue metadata.
-
-        Raises
-        ------
-        observation.ProtocolError
-            If decoding fails or the response is unsuccessful or unnamed.
         """
-        try:
-            page = await read_catalogue(self.workspace, self.executable)
-        except msgspec.DecodeError as error:
-            message = "Catalogue response is malformed."
-            raise observation.ProtocolError(message) from error
-        page.require_success()
-        return page
+        return await _validated(read_catalogue(self.workspace, self.executable))
+
+    async def discover_offline(self) -> CataloguePage:
+        """Read only Lody's local cache, for example while Lody refuses reads.
+
+        Returns
+        -------
+        CataloguePage
+            Successful, validated catalogue metadata from the cache.
+        """
+        return await _validated(
+            read_catalogue(self.workspace, self.executable, offline=True)
+        )
 
     @contextlib.asynccontextmanager
     async def observe(
@@ -111,4 +134,4 @@ class LodySource:
         observation.SourcePorts
             The catalogue and stream share one configured selector.
         """
-        return observation.SourcePorts(self, self.observe)
+        return observation.SourcePorts(self, self.observe, self.discover_offline)
