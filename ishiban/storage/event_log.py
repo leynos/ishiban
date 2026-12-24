@@ -11,7 +11,7 @@ from ishiban.event_log import Evidence, LogEntry, LogUnavailableError, Observati
 from ishiban.storage.database import create_engine, sidecar_database_url
 from ishiban.storage.log_search import document, expression
 from ishiban.storage.models import source_events
-from ishiban.storage.serialization import decode_object, string_field
+from ishiban.storage.serialization import string_field
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -60,8 +60,11 @@ class _Projection(msgspec.Struct, rename="camel"):
     config: str = msgspec.field(name="_agentConfigId", default="")
     message: str = msgspec.field(name="_latestUserMsgId", default="")
 
-    def observation(self, event: str, payload: str) -> Observation:
+    def observation(self, event: str) -> Observation:
         """Translate a journal row, for example a named finish.
+
+        A turn event always leaves its own turn as the latest one. The payload
+        is no substitute, because each source keeps its original evidence.
 
         Returns
         -------
@@ -75,13 +78,12 @@ class _Projection(msgspec.Struct, rename="camel"):
             self.message,
             string_field(turn, "userTurnId") if active else "",
         )
-        data = decode_object(payload) if event.startswith("turn.") else {}
         return Observation(
             event,
             evidence,
-            string_field(data, "userTurnId")[:256],
-            string_field(data, "outcome"),
-            string_field(data, "error")[:4096],
+            string_field(turn, "userTurnId")[:256],
+            string_field(turn, "state"),
+            string_field(turn, "error")[:4096],
         )
 
 
@@ -222,7 +224,6 @@ class LogMirror:
                         columns.event_type,
                         columns.received_at,
                         columns.projection_json,
-                        columns.payload_json,
                     )
                     .where(columns.workspace_id == self._workspace, columns.id > cursor)
                     .order_by(columns.id)
@@ -284,7 +285,7 @@ class _Batch:
         }:
             return
         facts = msgspec.json.decode(row.projection_json, type=_Projection)
-        observation = facts.observation(row.event_type, row.payload_json)
+        observation = facts.observation(row.event_type)
         changes = observation.changes(self.states.get(session))
         self.states[session] = observation.evidence
         repo = facts.repo_full_name or ""

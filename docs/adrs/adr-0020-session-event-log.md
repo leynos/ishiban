@@ -22,12 +22,14 @@ current, and retry storage failures after ten seconds. A page reads only
 committed index data. Initial backfill can therefore show partial results. The
 journal remains authoritative.
 
-Order observations by journal ID and a within-row ordinal. Retain a failed
-finish and its error separately. First observation stands for creation, and a
-transition to archived records an archive. A started turn supplies evidence of
-a send. A change of known latest user message during the same running turn
-suggests steering. These are observations, not a command audit. An unmatched
-finish supplies no evidence of a send. Never fetch transcripts for the log.
+Order observations by journal ID and a within-row ordinal. Read turn facts from
+the row's projection, which has the same form for every source, and not from
+its payload, which can hold opaque evidence. Retain a failed finish and its
+error separately. First observation stands for creation, and a transition to
+archived records an archive. A started turn supplies evidence of a send. A
+change of known latest user message during the same running turn suggests
+steering. These are observations, not a command audit. An unmatched finish
+supplies no evidence of a send. Never fetch transcripts for the log.
 
 Capture the configuration and user message identifiers privately from the
 existing catalogue. Use the event's repository and configuration when known,
