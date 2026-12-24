@@ -3,6 +3,7 @@
 import asyncio
 import json
 import typing as typ
+from unittest import mock
 
 import msgspec
 import pytest
@@ -16,8 +17,9 @@ from session_history_support import (
     visible_history,
 )
 
-from ishiban import session_history
+from ishiban import lody, session_history
 from ishiban.api import create_app
+from ishiban.history_facts import SessionHistory
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.protocol import ProtocolError
 from ishiban.session_read_results import ReadStatus
@@ -26,8 +28,6 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox import CmdMox
-
-    from ishiban.history_facts import SessionHistory
 
 
 def _history(invocation: Invocation) -> Response:
@@ -328,7 +328,7 @@ async def test_one_deadline_covers_queueing(
             ]
             try:
                 await both_held.wait()
-                monkeypatch.setattr(session_history, "DEADLINE_SECONDS", 0.05)
+                monkeypatch.setattr(reader, "_deadline_seconds", 0.05)
                 queued = await reader.read("child", revision)
                 assert (queued.status, queued.reason) == (
                     ReadStatus.UNAVAILABLE,
@@ -343,6 +343,42 @@ async def test_one_deadline_covers_queueing(
             held = await asyncio.gather(*holders)
     assert {result.status for result in held} == {ReadStatus.EMPTY}, (
         "The queued deadline must not disturb the reads that hold the slots."
+    )
+
+
+@pytest.mark.asyncio
+async def test_default_runner_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Production reads pass fixed output, time and framing limits to the CLI."""
+    reply = {
+        "ok": True,
+        "workspaceId": "w1",
+        "sessionId": "child",
+        "returned": 0,
+        "entries": [],
+        "hasMore": False,
+    }
+    read = mock.AsyncMock(return_value=json.dumps(reply).encode())
+    monkeypatch.setattr(lody, "read_json_value", read)
+    history = await LodyHistoryReader("w1", "w1").read("child", 1)
+    assert history == SessionHistory("child", None, ()), "Decode the bounded reply."
+    read.assert_awaited_once_with(
+        (
+            "lody",
+            "session",
+            "history",
+            "child",
+            "--workspace",
+            "w1",
+            "--limit",
+            "250",
+            "--json",
+        ),
+        lody.JsonReadOptions(
+            max_bytes=4 * 1024 * 1024,
+            deadline_seconds=30.0,
+            allow_transport_logs=True,
+            allow_array=False,
+        ),
     )
 
 

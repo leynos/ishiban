@@ -45,6 +45,21 @@ class SessionHistory(msgspec.Struct, frozen=True):
     has_more: bool = False
 
 
+type EvidenceLimit = typ.Literal["empty_scope", "oversize", "incomplete", "ambiguous"]
+
+
+class TurnEvidence(typ.NamedTuple):
+    """Join retained turn facts to a conversation by exact turn ID.
+
+    ``undecorated`` lists the IDs that must show no facts, for example one that
+    two turns supply. ``limit`` says why a lookup could not cover every ID.
+    """
+
+    facts: dict[str, dict[str, object]]
+    undecorated: list[str]
+    limit: EvidenceLimit | None = None
+
+
 def is_valid_history(history: SessionHistory, external_id: str) -> bool:
     """Check one response's identity, counts and text size.
 
