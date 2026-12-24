@@ -8,7 +8,12 @@ import pytest
 from diagnostic_assertions import assert_warning_contract
 from falcon import testing
 from read_count_assertions import counted_reads
-from session_history_support import child_reader, request_history, visible_history
+from session_history_support import (
+    child_reader,
+    child_reads,
+    request_history,
+    visible_history,
+)
 from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot, opened_store
 
@@ -169,7 +174,7 @@ async def test_storage_faults_are_reported_once(
 
 @pytest.mark.asyncio
 async def test_missed_deadline_is_reported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A read that cannot finish in time is counted as unavailable and late."""
 
@@ -185,9 +190,9 @@ async def test_missed_deadline_is_reported(
         return visible_history("child")
 
     async with opened_store(tmp_path) as store:
-        reader, revision = await child_reader(store, stall, events=READ_EVENTS)
-        # The owner read keeps its own deadline, so only the outer one expires.
-        monkeypatch.setattr(reader, "_deadline_seconds", 0.05)
+        reads, revision = await child_reads(store, stall, events=READ_EVENTS)
+        # The owner read starts its equal deadline later, so the outer one wins.
+        reader = SessionHistoryReader(reads, deadline_seconds=0.05)
         caplog.clear()
         with counted_reads(
             "session_history.cache_miss",

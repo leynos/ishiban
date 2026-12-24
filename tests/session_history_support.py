@@ -38,19 +38,18 @@ def visible_history(session_id: str, *texts: str) -> SessionHistory:
     return SessionHistory(session_id, len(entries), entries)
 
 
-async def child_reader(
+async def child_reads(
     store: Store,
     history: HistoryCallback | None = None,
     *,
     events: ReadEvents | None = None,
-    clock: cabc.Callable[[], float] = time.monotonic,
-) -> tuple[SessionHistoryReader, int]:
-    """Seed one session of the original provider and route its history.
+) -> tuple[SessionReads, int]:
+    """Seed one session of the original provider and route its reads.
 
     Returns
     -------
-    tuple[SessionHistoryReader, int]
-        The reader and the child's current journal revision.
+    tuple[SessionReads, int]
+        The owner reads and the child's current journal revision.
     """
     await seed_unknown_sessions(store, ["child"])
     ports = ReadCapabilities(history=history or LodyHistoryReader("w1", "w1").read)
@@ -59,7 +58,25 @@ async def child_reader(
         {(LEGACY_PROVIDER, "w1"): ports},
         events=events or ReadEvents(),
     )
-    return SessionHistoryReader(reads, clock=clock), await revision_of(store, "child")
+    return reads, await revision_of(store, "child")
+
+
+async def child_reader(
+    store: Store,
+    history: HistoryCallback | None = None,
+    *,
+    events: ReadEvents | None = None,
+    clock: cabc.Callable[[], float] = time.monotonic,
+) -> tuple[SessionHistoryReader, int]:
+    """Build a history reader over the seeded child of ``child_reads``.
+
+    Returns
+    -------
+    tuple[SessionHistoryReader, int]
+        The reader and the child's current journal revision.
+    """
+    reads, revision = await child_reads(store, history, events=events)
+    return SessionHistoryReader(reads, clock=clock), revision
 
 
 async def revision_of(store: Store, session_id: str) -> int:

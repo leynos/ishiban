@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from batch_activity_support import seed_unknown_sessions
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from read_count_assertions import counted_reads
 from sqlalchemy.ext.asyncio import create_async_engine
 from storage_support import opened_store
 
@@ -229,14 +230,15 @@ async def test_damaged_turn_facts_are_omitted(
 async def test_limited_lookups_name_their_limit(
     rows: str, wanted: frozenset[str], category: str
 ) -> None:
-    """Each limited lookup returns a fixed reason for its caller to report."""
+    """Storage returns a fixed reason and leaves the counting to its caller."""
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as connection:
             await _store_turns(
                 connection, [RetainedTurn(user, "z", "s1", 1) for user in rows]
             )
-            evidence = await read_turn_evidence(connection, SCOPE, wanted)
+            with counted_reads():
+                evidence = await read_turn_evidence(connection, SCOPE, wanted)
     finally:
         await engine.dispose()
     assert evidence.limit == category, "Name why some IDs stay undecorated."
