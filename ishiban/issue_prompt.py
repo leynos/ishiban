@@ -16,7 +16,7 @@ _SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>", re.IGNORECASE | re.
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _FENCE_RE = re.compile(
     r"^(?P<indent> {0,3})(?P<fence>(?P<char>[`~])(?P=char){2,}+)[^\n]*\n"
-    r"(?P<body>.*?)\n {0,3}(?P=fence)(?P=char)*[ \t]*$",
+    r"(?P<body>(?:.*?\n)??) {0,3}(?P=fence)(?P=char)*[ \t]*$",
     re.DOTALL | re.MULTILINE,
 )
 # A fence matches as one token, so a tag quoted inside it never counts.

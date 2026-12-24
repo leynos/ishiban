@@ -162,6 +162,18 @@ def test_quoted_details_tags_do_not_end_the_block(tag: str) -> None:
     ), "Keep the whole prompt."
 
 
+@pytest.mark.parametrize("fence", ["```", "~~~"])
+def test_an_empty_block_ends_at_its_own_fence(fence: str) -> None:
+    """An empty block before the prompt must not swallow the details tag."""
+    prompt = (
+        "<details><summary>All AI agent prompts combined</summary>\n\n"
+        f"{fence}\nShip it.\n{fence}\n</details>"
+    )
+    assert extract_combined_agent_prompt(f"{fence}\n{fence}\n\n{prompt}") == (
+        "Ship it."
+    ), "Close the empty block, then read the prompt."
+
+
 @settings(max_examples=40, deadline=None)
 @given(
     prefix=st.text(
