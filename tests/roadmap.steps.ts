@@ -3,9 +3,9 @@ import {afterAll, expect, spyOn} from 'bun:test';
 import {withState} from './cucumber.js';
 import {cleanup, render, screen, fireEvent, waitFor} from '@testing-library/react/pure';
 import {createElement} from 'react';
-import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 import {createDemoSnapshot} from '../src/demo';
+import {StudioPage} from './studio-page';
 
 const originalPage = globalThis.location.href;
 const original = globalThis.fetch;
@@ -44,7 +44,7 @@ Given('the workspace links three repositories with cached progress for the secon
   return {reads};
 });
 When('the operator opens the roadmap page', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'ws', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'ws', roadmap: true}));
   await screen.findByText('No numbered tasks.');
   return state;
 });
@@ -153,7 +153,7 @@ Given('a task link to the second entry with a running session', () => {
   return {reads};
 });
 When('the operator opens a linked task menu', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
   fireEvent.contextMenu(title);
   await screen.findByRole('menu');
@@ -207,7 +207,7 @@ Then('the repository filters hide and restore each status without more roadmap r
 });
 
 When('the operator copies via the keyboard menu with clipboard access denied', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
   fireEvent.keyDown(title, {key: 'F10', shiftKey: true});
   const item = await screen.findByRole('menuitem', {name: 'Copy entry with context'});
@@ -229,7 +229,7 @@ Then('the menu closes and a dismissible toast reports the failed copy', async (s
 });
 
 When('a pending ExecPlan check confirms there is no plan', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const button = await screen.findByRole('button', {name: 'Actions for task 2.0.2'});
   const pending = Promise.withResolvers<Response>();
   const fetch = globalThis.fetch;
@@ -257,7 +257,7 @@ Then('a subsequent lookup failure shows a warning', async (state) => {
 });
 
 When('the operator opens the graph task menu', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   fireEvent.click(await screen.findByText('Dependency Graph (DAG)'));
   const node = await screen.findByRole('link', {name: /2\.0\.2 Ship changes/});
   fireEvent.contextMenu(node);
@@ -266,7 +266,7 @@ When('the operator opens the graph task menu', async (state) => {
 });
 
 When('the operator selects another task twice and changes project', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const first = await screen.findByRole('button', {name: /2\.0\.1 First task/});
   fireEvent.click(first);
   fireEvent.click(first);
@@ -291,7 +291,7 @@ Then('Back and Forward retrace each distinct selection', async (state) => {
 });
 
 When('the operator visits another project and saves graph and filter choices', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   await screen.findByRole('button', {name: /Ship changes/});
   fireEvent.change(screen.getByLabelText('Repository'), {target: {value: 'org/next'}});
   await waitFor(() => expect(state.reads).toContain('org/next'));
@@ -303,7 +303,7 @@ When('the operator visits another project and saves graph and filter choices', a
 });
 Then('a fresh visit restores the project and view settings', async (state) => {
   globalThis.history.replaceState(null, '', '/studio/roadmap');
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   await screen.findByText('Dependency Graph (DAG)');
   expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('org/next');
   for (const name of ['Dependency Graph (DAG)', 'Blocked', 'ready']) {
@@ -314,7 +314,7 @@ Then('a fresh visit restores the project and view settings', async (state) => {
 });
 Then('an explicit project link overrides the remembered project', async (state) => {
   globalThis.history.replaceState(null, '', '#org/busy/2.0.2');
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   await screen.findByText('Dependency Graph (DAG)');
   expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('org/busy');
   return state;
