@@ -238,10 +238,8 @@ class StudioService:
         ws_id = self._config.workspace_id
         outcomes = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
-        payload = {
-            "workspaceId": ws_id,
-            "repositories": [repository_payload(record) for record in repos],
-        }
+        rows = [repository_payload(record) for record in repos]
+        payload = {"workspaceId": ws_id, "repositories": rows}
         return studio_response(payload, outcomes, is_empty=not repos)
 
     async def get_roadmap(
@@ -342,18 +340,14 @@ class StudioService:
         )
         cached = await list_cached_issues(self.cache, repository=repo_key)
         listed = linked.listable(cached)
-        return studio_response(
-            {
-                "repository": repo_key,
-                "issues": [
-                    issue_payload(r)
-                    for r in listed
-                    if matches_issue_filters(r, filters)
-                ],
-            },
-            (outcome, *linked.failures),
-            is_empty=not listed,
-        )
+        issues = [
+            issue_payload(record)
+            for record in listed
+            if matches_issue_filters(record, filters)
+        ]
+        payload = {"repository": repo_key, "issues": issues}
+        outcomes = (outcome, *linked.failures)
+        return studio_response(payload, outcomes, is_empty=not listed)
 
     @recovers_cache
     async def get_issue_detail(
@@ -384,11 +378,8 @@ class StudioService:
             return missing_issue_response(outcome, linked.failures)
         now = self.cache.clock.now_iso()
         await touch_issue_access(self.cache, repo_key, issue_number, now)
-        return studio_response(
-            {"issue": issue_detail_payload(cached)},
-            (outcome, *linked.failures),
-            is_empty=False,
-        )
+        payload = {"issue": issue_detail_payload(cached)}
+        return studio_response(payload, (outcome, *linked.failures), is_empty=False)
 
     @recovers_cache
     async def get_lody_catalogues(

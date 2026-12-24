@@ -7,7 +7,6 @@ binds a :class:`GitHubRoadmaps` to one refresh, for example of a/b.
 import dataclasses as dc
 import typing as typ
 
-
 from ishiban.roadmap_resolution import RoadmapSource
 from ishiban.storage.remote_cache_repositories import record_graphql_quota
 from ishiban.studio_roadmap_github import (
