@@ -7,6 +7,7 @@ the catalogue at each point of a sweep.
 
 import asyncio
 import contextlib
+import logging
 import typing as typ
 from unittest import mock
 
@@ -17,6 +18,7 @@ from stale_active_reader_support import (
     idle_row,
     seed_stale_sessions,
     stub_reader_factory,
+    sweep_summaries,
 )
 
 from ishiban.stale_active_reconciler import (
@@ -107,13 +109,15 @@ async def test_a_new_catalogue_starts_the_next_sweep_early(
 @pytest.mark.asyncio
 async def test_a_superseded_sweep_stops_reading_and_never_commits(
     tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
     change: cabc.Callable[[StaleActiveReconciler], None],
     change_at: int,
 ) -> None:
     """Change the catalogue during each read of a sweep in turn.
 
     One read per other worker can already be past the first check. Every later
-    candidate must be skipped, and no result may reach the store.
+    candidate must be skipped, and no result may reach the store. The summary
+    must count every candidate that the sweep did not commit.
     """
     reads: list[str] = []
     late_reads: list[str] = []
@@ -159,8 +163,14 @@ async def test_a_superseded_sweep_stops_reading_and_never_commits(
                 late_commits.append(observation)
             return await commit(observation)
 
-        with mock.patch.object(store, "reconcile_stale_observation", new=guarded):
-            await reconciler.reconcile_once(generation)
+        with (
+            mock.patch.object(store, "reconcile_stale_observation", new=guarded),
+            caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
+        ):
+            committed = await reconciler.reconcile_once(generation)
     assert is_changed, "The chosen read must happen."
     assert len(late_reads) < STALE_ACTIVE_CONCURRENCY, "Skip the later candidates."
     assert not late_commits, "Commit nothing from the superseded catalogue."
+    (summary,) = sweep_summaries(caplog)
+    superseded = len(_SESSIONS) - committed
+    assert f"catalogue_changed={superseded} " in summary, "Count each refusal."
