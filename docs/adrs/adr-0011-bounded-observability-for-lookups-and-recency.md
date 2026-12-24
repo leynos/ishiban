@@ -537,6 +537,9 @@ register these allowlisted messages:
 - `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage`
   (`ishiban.studio_service`).
 
+Each failed sync logs one of these once, however many requests share it, and
+even if all of them have left.
+
 The cache also reports rows that it deletes before they expire. These warnings
 carry a fixed reason and at most a row count, never a repository, an App ID or
 a host:

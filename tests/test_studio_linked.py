@@ -5,12 +5,14 @@ from unittest import mock
 
 import pytest
 from falcon import testing
-from studio_support import stub_lody_catalogues, studio_service
+from studio_support import linked_reader, stub_lody_catalogues, studio_service
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import SyncWatermark
+from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_github import StudioGitHubSync
+from ishiban.studio_github_readers import IssueQueryFilters
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 
 if typ.TYPE_CHECKING:
@@ -19,9 +21,17 @@ if typ.TYPE_CHECKING:
     from cmd_mox import CmdMox
     from falcon.testing import Result
 
+    from ishiban.studio_service import StudioService
+
 _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
 _FAILED = SyncOutcome(freshness="stale", error_category="cli")
+
+
+async def _expire_links(service: StudioService) -> None:
+    """Let the next request refresh the repository list."""
+    expired = SyncWatermark("github_repositories", _WS, _NOW, _NOW, "ok")
+    await service.cache.write_watermark(expired)
 
 
 async def _read(
@@ -41,8 +51,7 @@ async def _read(
     async with testing.ASGIConductor(create_app(store, config)) as client:
         if is_warm:
             await client.get("/api/v1/studio/issues?repo=leynos/ishiban")
-            expired = SyncWatermark("github_repositories", _WS, _NOW, _NOW, "ok")
-            await service.cache.write_watermark(expired)
+            await _expire_links(service)
         failing = mock.AsyncMock(return_value=_FAILED)
         with mock.patch.object(reader, "sync_workspace_repositories", failing):
             return await client.get(f"/api/v1/studio/{path}")
@@ -92,4 +101,45 @@ async def test_absent_issue_still_reports_unreadable_links(
     assert reply.status_code == 404, "Trust GitHub about its own issue."
     assert (reply.json["freshness"], reply.json["errorCategory"]) == ("stale", "cli"), (
         "Carry the failed repository refresh."
+    )
+
+
+@pytest.mark.asyncio
+async def test_issues_of_other_workspaces_do_not_hide_a_failed_read(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The cache holds an issue, but none that this workspace may list."""
+    reader = linked_reader("leynos/ishiban")
+    service = studio_service(tmp_path / "cache", reader)
+    try:
+        await service.get_issues(repository="leynos/ishiban")
+        await replace_workspace_repositories(service.cache, _WS, [], _NOW)
+        await _expire_links(service)
+        failing = mock.AsyncMock(return_value=_FAILED)
+        with mock.patch.object(reader, "sync_workspace_repositories", failing):
+            reply = await service.get_issues()
+    finally:
+        await service.close()
+    assert reply.result == "unavailable", "Do not report another workspace's issues."
+    assert reply.payload["errorCategory"] == "cli", "Name the failed read."
+
+
+@pytest.mark.asyncio
+async def test_a_search_without_matches_is_still_an_answer(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Filters decide what to show, not whether the read worked."""
+    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
+    filters = IssueQueryFilters(query="no such issue")
+    try:
+        await service.get_issues(repository="leynos/ishiban")
+        failing = mock.AsyncMock(return_value=_FAILED)
+        with mock.patch.object(service, "_refresh_github", failing):
+            reply = await service.get_issues(
+                repository="leynos/ishiban", filters=filters
+            )
+    finally:
+        await service.close()
+    assert (reply.result, reply.payload["issues"]) == ("found", []), (
+        "An empty search over cached issues is a result."
     )

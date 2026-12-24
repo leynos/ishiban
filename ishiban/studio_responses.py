@@ -136,6 +136,19 @@ class LinkedRepositories:
     links: SyncOutcome | None
     access: SyncOutcome | None
 
+    def listable(self, rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        """Keep the cached rows that this workspace may list.
+
+        Judge availability by these rows. The cache also holds issues of other
+        workspaces, which must not make a failed read look answered.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            Rows of the linked repositories, in their given order.
+        """
+        return [row for row in rows if row["repository"] in self.names]
+
     @property
     def failures(self) -> tuple[SyncOutcome, ...]:
         """Failed refreshes, without the sync times of data that they describe."""

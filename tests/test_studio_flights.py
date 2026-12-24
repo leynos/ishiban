@@ -5,6 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from studio_support import linked_reader, studio_service
 
 from ishiban.storage.remote_cache import RemoteCacheStore
@@ -62,6 +63,44 @@ async def test_a_failure_still_reaches_its_waiter(tmp_path: pathlib.Path) -> Non
     failing = mock.AsyncMock(side_effect=OSError("disk"))
     with pytest.raises(OSError, match="disk"):
         await flights.run(_KEY, failing)
+
+
+@pytest.mark.asyncio
+async def test_a_failure_is_logged_once_after_its_request_left(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nobody waits for the result, but operators still learn of the failure."""
+    reader = linked_reader("leynos/ishiban")
+    service = studio_service(tmp_path / "cache", reader)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def _fail(*_args: object) -> SyncOutcome:
+        """Hold the sync open, then report a missing CLI.
+
+        Returns
+        -------
+        SyncOutcome
+            Redacted failure.
+        """
+        started.set()
+        await release.wait()
+        return SyncOutcome(freshness="stale", error_category="cli")
+
+    try:
+        with mock.patch.object(reader, "sync_dispatch_catalogues", _fail):
+            waiter = asyncio.create_task(service.get_lody_catalogues())
+            await started.wait()
+            waiter.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+            assert not caplog.records, "The sync has not failed yet."
+            running = asyncio.all_tasks() - {asyncio.current_task()}
+            release.set()
+            await asyncio.wait(running, timeout=10)
+    finally:
+        await service.close()
+    message = "Studio Lody catalogue unavailable category=cli"
+    assert_warning_contract(caplog, [("ishiban.studio_service", message)])
 
 
 async def _two_waiters(

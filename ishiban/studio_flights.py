@@ -4,8 +4,13 @@ import asyncio
 import dataclasses as dc
 import typing as typ
 
+from sqlalchemy import exc as sa_exc
+
+from ishiban.storage.remote_cache import is_cache_damage
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import logging
 
     from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.studio_lody import SyncOutcome
@@ -19,6 +24,28 @@ def _observe(task: asyncio.Task[SyncOutcome]) -> None:
     """
     if not task.cancelled():
         task.exception()
+
+
+def log_failed_sync(
+    logger: logging.Logger, log_prefix: str, task: asyncio.Task[SyncOutcome]
+) -> None:
+    """Log one finished sync's failure, whether or not a request still waits.
+
+    The caller supplies its own logger, because ADR 0011 assigns each message to
+    one owner. For example, ``Studio GitHub sync unavailable category=deadline``.
+    A damaged cache is reported by the read that rebuilds it.
+    """
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is None:
+        category = task.result().error_category
+    elif isinstance(error, sa_exc.SQLAlchemyError | OSError):
+        category = None if is_cache_damage(error) else "storage"
+    else:
+        category = None
+    if category is not None:
+        logger.warning("%s category=%s", log_prefix, category)
 
 
 class SyncFlights:
@@ -39,8 +66,12 @@ class SyncFlights:
         self,
         key: tuple[str, str],
         runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
+        on_end: cabc.Callable[[asyncio.Task[SyncOutcome]], None] = _observe,
     ) -> SyncOutcome:
         """Join the sync for a key such as ``("lody_machines", "ws-1")``.
+
+        ``on_end`` runs once for a sync that this call starts. It must read the
+        task's error, as the default does, and must not raise.
 
         Returns
         -------
@@ -61,7 +92,7 @@ class SyncFlights:
         task = self._running.get(key)
         if task is None:
             task = asyncio.create_task(self._fly(key, runner))
-            task.add_done_callback(_observe)
+            task.add_done_callback(on_end)
             self._running[key] = task
         try:
             return await asyncio.shield(task)

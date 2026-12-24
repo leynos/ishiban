@@ -2551,8 +2551,15 @@ The Studio service owns its clients and cache for one API worker. See the
   `after_iso(seconds)` instead of the system time, so tests can fix the time.
 - `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
   one App on one host, and drops all GitHub rows when either changes.
+- `put_watermark` writes a watermark in the caller's transaction. Use it with
+  the rows that the watermark describes. `renew_watermark` answers a 304, and
+  returns False when the ETag has gone and the caller must read in full.
 - `SyncFlights` shares one running sync between requests. A request that waits
-  when the cache closes receives an `InterruptedError`.
+  when the cache closes receives an `InterruptedError`. Its `on_end` callback
+  runs once when the sync finishes, even if every request has left.
+  `StudioService` passes `log_failed_sync` there, with its own logger.
+- `LinkedRepositories.listable` selects the cached rows that a workspace may
+  list. Judge availability by those rows, not by everything in the cache.
 - Apply `recovers_cache` to each public read. When SQLite reports a damaged
   file, it rebuilds the cache once and reads again. It also repeats a read
   whose cache another request replaced. A lock never discards the cache.

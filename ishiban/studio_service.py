@@ -7,6 +7,7 @@ without mutating ``observatory.sqlite3`` or spawning write operations.
 
 import asyncio
 import dataclasses as dc
+import functools
 import logging
 import typing as typ
 
@@ -18,7 +19,7 @@ from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
-from ishiban.studio_flights import SyncFlights
+from ishiban.studio_flights import SyncFlights, log_failed_sync
 from ishiban.studio_github import (
     StudioGitHubSync,
     parse_repo_slug,
@@ -225,14 +226,16 @@ class StudioService:
             For the same damage reported outside SQLAlchemy.
         """
         try:
-            outcome = await self._flights.run(key, runner)
+            return await self._flights.run(
+                key, runner, functools.partial(log_failed_sync, LOGGER, log_prefix)
+            )
+        except InterruptedError:
+            # The cache closed first, so no finished sync reports this.
+            LOGGER.warning("%s category=storage", log_prefix)
         except (sa_exc.SQLAlchemyError, OSError) as error:
             if is_cache_damage(error):
                 raise
-            outcome = SyncOutcome(freshness="stale", error_category="storage")
-        if outcome.error_category is not None:
-            LOGGER.warning("%s category=%s", log_prefix, outcome.error_category)
-        return outcome
+        return SyncOutcome(freshness="stale", error_category="storage")
 
     async def _refresh_lody(
         self,
@@ -328,19 +331,15 @@ class StudioService:
                 force=force_refresh,
             )
         )
-        all_cached = await list_cached_issues(self.cache, repository=repo_key)
+        cached = await list_cached_issues(self.cache, repository=repo_key)
+        listable = linked.listable(cached)
         return studio_response(
             {
                 "repository": repo_key,
-                "issues": [
-                    r
-                    for r in all_cached
-                    if r["repository"] in linked.names
-                    and matches_issue_filters(r, filters)
-                ],
+                "issues": [r for r in listable if matches_issue_filters(r, filters)],
             },
             (outcome, *linked.failures),
-            is_empty=not all_cached,
+            is_empty=not listable,
         )
 
     @recovers_cache
