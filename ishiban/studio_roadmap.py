@@ -141,8 +141,9 @@ class Roadmaps:
                 if is_cache_damage(error):
                     raise
                 LOGGER.warning(
-                    "Studio roadmap read unavailable category=%s",
+                    "Studio roadmap read unavailable category=%s revision=%s",
                     failure_category(error),
+                    revision.value,
                 )
                 return RoadmapRead("unavailable")
             return self._finish(pending, resolved, revision)
