@@ -20,7 +20,6 @@ from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.stale_active_reconciler import (
     StaleActiveOptions,
     StaleActiveReconciler,
-    TargetedReader,
 )
 
 if typ.TYPE_CHECKING:
@@ -28,6 +27,8 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox import CmdMox
+
+    from ishiban.stale_active_read import TargetedReader
 
 
 async def _seed_stale_running_session(

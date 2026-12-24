@@ -18,6 +18,7 @@ if typ.TYPE_CHECKING:
 
     from cmd_mox import CmdMox
 
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
     from tests.storage_contracts import Projection
 
@@ -142,8 +143,7 @@ async def _sweep_fresh_idle_catalogue(
 async def _reconnected_reconciler(
     tmp_path: pathlib.Path,
     *,
-    reader_factory: cabc.Callable[[], stale_active_reconciler.TargetedReader]
-    | None = None,
+    reader_factory: cabc.Callable[[], TargetedReader] | None = None,
 ) -> cabc.AsyncIterator[
     tuple[Store, stale_active_reconciler.StaleActiveReconciler, _SweepPause, int, int]
 ]:
