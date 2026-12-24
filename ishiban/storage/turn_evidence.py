@@ -17,7 +17,7 @@ from ishiban.history_facts import TurnEvidence
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.models import turns
 from ishiban.storage.serialization import decode_object
-from ishiban.storage.turn_fields import encode_turn_fields
+from ishiban.turn_fields import MAX_TURN_ERROR_CHARS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -63,7 +63,7 @@ async def read_turn_evidence(
     Returns
     -------
     TurnEvidence
-        Bounded public facts, the author IDs without any and the limit met.
+        Bounded turn facts, the author IDs without any and the limit met.
     """
     wanted = {turn_id for turn_id in turn_ids if turn_id}
     if not wanted:
@@ -83,15 +83,15 @@ async def read_turn_evidence(
 
 def _unambiguous_turn_matches(
     rows: cabc.Sequence[RowMapping], wanted: set[str]
-) -> tuple[dict[str, dict[str, object]], list[str]]:
+) -> tuple[dict[str, domain.Turn], list[str]]:
     """Keep exact turn IDs only when one retained row supplies each ID.
 
     Returns
     -------
-    tuple[dict[str, dict[str, object]], list[str]]
-        Public facts and sorted IDs that matched multiple retained rows.
+    tuple[dict[str, domain.Turn], list[str]]
+        Turn facts and sorted IDs that matched multiple retained rows.
     """
-    matches: dict[str, dict[str, object]] = {}
+    matches: dict[str, domain.Turn] = {}
     ambiguous: set[str] = set()
     for row in rows:
         facts = _retained_turn_facts(row)
@@ -137,24 +137,25 @@ def _turn_evidence_statement(
     )
 
 
-def _retained_turn_facts(row: RowMapping) -> dict[str, object]:
-    """Expose only bounded public facts from one retained turn row.
+def _retained_turn_facts(row: RowMapping) -> domain.Turn:
+    """Keep only bounded turn facts from one retained turn row.
 
     Returns
     -------
-    dict[str, object]
-        Public turn facts without transcript or provider-private fields.
+    domain.Turn
+        Turn facts without transcript or provider-private fields. A duration
+        that is not an integer is absent.
     """
     error = decode_object(row.projection_json).get("error")
-    return encode_turn_fields(
-        domain.Turn(
-            user_turn_id=row.user_turn_id,
-            state=row.state,
-            assistant_turn_id=row.assistant_turn_id,
-            duration_ms=row.duration_ms,
-            error=error if isinstance(error, str) else None,
-        ),
-        include_empty_error=True,
+    duration = row.duration_ms
+    return domain.Turn(
+        user_turn_id=row.user_turn_id,
+        state=row.state,
+        assistant_turn_id=row.assistant_turn_id,
+        duration_ms=duration if isinstance(duration, int) else None,
+        # The adapter truncates what it publishes. This also bounds what a
+        # lookup of up to 250 IDs holds if a damaged row stores longer text.
+        error=error[:MAX_TURN_ERROR_CHARS] if isinstance(error, str) else None,
     )
 
 
@@ -172,12 +173,12 @@ class StoreTurnEvidence:
         """Read bounded historical turn facts for exact selected author IDs.
 
         For example, ``await store.turn_evidence.read("s1", 4, frozenset({"t1"}))``
-        returns the public facts for turn ``t1`` at revision 4.
+        returns the facts for turn ``t1`` at revision 4.
 
         Returns
         -------
         TurnEvidence
-            Matching public turn facts, without message text.
+            Matching turn facts, without message text.
             ``storage_call`` reports an unreadable journal as
             ``StorageUnavailableError``.
         """

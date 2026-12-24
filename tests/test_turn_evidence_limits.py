@@ -18,6 +18,7 @@ from storage_support import opened_store
 
 from ishiban.storage.models import turns
 from ishiban.storage.turn_evidence import TurnEvidenceScope, read_turn_evidence
+from ishiban.turn_fields import encode_turn_fields
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -181,7 +182,7 @@ async def test_only_uniquely_matched_ids_carry_facts(
             facts, blocked, _ = await read_turn_evidence(connection, SCOPE, wanted)
     finally:
         await engine.dispose()
-    users = {turn_id: fact["userTurnId"] for turn_id, fact in facts.items()}
+    users = {turn_id: fact.user_turn_id for turn_id, fact in facts.items()}
     assert (users, blocked) == _expected_owners(rows, wanted), (
         "Attach one turn's facts and report each ID that several turns supply."
     )
@@ -209,7 +210,11 @@ async def test_damaged_turn_facts_are_omitted(
         facts, blocked, limit = await store.turn_evidence.read(
             "s1", 99, frozenset({"t1"})
         )
-    assert facts == {"t1": {"userTurnId": "t1", "state": "failed"}}, (
+    published = {
+        turn_id: encode_turn_fields(turn, include_empty_error=True)
+        for turn_id, turn in facts.items()
+    }
+    assert published == {"t1": {"userTurnId": "t1", "state": "failed"}}, (
         "Publish only the facts that the browser can accept."
     )
     assert (blocked, limit) == ([], None), (

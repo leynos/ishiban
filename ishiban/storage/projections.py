@@ -8,7 +8,7 @@ from ishiban import domain
 from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 from ishiban.storage import projection_evidence as evidence
-from ishiban.storage.turn_fields import encode_turn_fields
+from ishiban.turn_fields import encode_turn_fields
 
 type SessionProjection = dict[str, object]
 

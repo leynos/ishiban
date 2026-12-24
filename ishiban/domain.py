@@ -32,7 +32,7 @@ TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
 type TaskStatus = typ.Literal["blocked", "prioritized"]
 
 
-class Turn(ms.Struct, rename="camel"):
+class Turn(ms.Struct, frozen=True, rename="camel"):
     """Describe the latest known state for one stable user-turn identity."""
 
     user_turn_id: str

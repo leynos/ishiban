@@ -26,6 +26,7 @@ prefixes = [
   "ishiban.source_health",
   "ishiban.source_policy",
   "ishiban.task_annotation_policy",
+  "ishiban.turn_fields",
   "ishiban.workflow",
 ]
 allowed = ["policy", "domain"]

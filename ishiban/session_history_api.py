@@ -13,6 +13,7 @@ import msgspec
 from ishiban.domain import StorageUnavailableError
 from ishiban.inspector_api import requested_session_id
 from ishiban.session_read_results import ReadStatus
+from ishiban.turn_fields import encode_turn_fields
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -124,7 +125,10 @@ class SessionHistoryResource:
             "total": history.total,
             "hasMore": history.has_more,
             "entries": msgspec.to_builtins(history.entries),
-            "turnEvidence": evidence.facts,
+            "turnEvidence": {
+                turn_id: encode_turn_fields(turn, include_empty_error=True)
+                for turn_id, turn in evidence.facts.items()
+            },
             "ambiguousTurnIds": evidence.undecorated,
         }
 
