@@ -605,6 +605,8 @@ allowed = [
   "studio_providers",
   "log_facts",
   "roadmap_facts",
+  # The roadmap worker logs the same failure labels as the service it drives.
+  "roadmap_service",
   "policy",
   "github",
   "storage",
