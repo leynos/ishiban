@@ -95,6 +95,7 @@ class StudioService:
                 await self.cache.initialize()
                 if self._transport is not None:
                     await self._bind_identity(self._transport)
+                self._flights.reopen()
                 self._initialized = True
 
     async def rebuild_cache(self, damaged: AsyncEngine) -> None:
@@ -220,14 +221,14 @@ class StudioService:
         ------
         SQLAlchemyError
             When the cache file is damaged, so that the read can rebuild it.
+        OSError
+            For the same damage reported outside SQLAlchemy.
         """
         try:
             outcome = await self._flights.run(key, runner)
-        except sa_exc.SQLAlchemyError as error:
+        except (sa_exc.SQLAlchemyError, OSError) as error:
             if is_cache_damage(error):
                 raise
-            outcome = SyncOutcome(freshness="stale", error_category="storage")
-        except OSError:
             outcome = SyncOutcome(freshness="stale", error_category="storage")
         if outcome.error_category is not None:
             LOGGER.warning("%s category=%s", log_prefix, outcome.error_category)
@@ -369,9 +370,8 @@ class StudioService:
             cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         if cached is None:
             return missing_issue_response(outcome, linked.failures)
-        await touch_issue_access(
-            self.cache, repo_key, issue_number, self.cache.clock.now_iso()
-        )
+        now = self.cache.clock.now_iso()
+        await touch_issue_access(self.cache, repo_key, issue_number, now)
         return studio_response(
             {"issue": cached}, (outcome, *linked.failures), is_empty=False
         )

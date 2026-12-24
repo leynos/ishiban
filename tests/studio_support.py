@@ -2,7 +2,6 @@
 
 import json
 import typing as typ
-from unittest import mock
 
 import httpx2
 from test_github_pr_support import (
@@ -154,6 +153,28 @@ def studio_transport(
     return app_transport(installs, _api)
 
 
+class _LinkedReader(StudioLodyReader):
+    """Answer the repository list from memory instead of running Lody."""
+
+    def __init__(self, links: tuple[CachedWorkspaceRepoLink, ...]) -> None:
+        """Hold the links that every workspace reports."""
+        super().__init__()
+        self._links = links
+
+    async def list_repositories(
+        self, workspace_id: str, workspace_selector: str
+    ) -> tuple[CachedWorkspaceRepoLink, ...]:
+        """Return the scripted links for any workspace.
+
+        Returns
+        -------
+        tuple[CachedWorkspaceRepoLink, ...]
+            Links given at construction.
+        """
+        _ = workspace_id, workspace_selector
+        return self._links
+
+
 def linked_reader(*repositories: str, is_private: bool = False) -> StudioLodyReader:
     """Link repositories such as ``leynos/ishiban`` without running Lody.
 
@@ -162,15 +183,12 @@ def linked_reader(*repositories: str, is_private: bool = False) -> StudioLodyRea
     StudioLodyReader
         Reader whose repository list never leaves the process.
     """
-    reader = StudioLodyReader()
-    links = tuple(
-        CachedWorkspaceRepoLink(name, number, is_private=is_private)
-        for number, name in enumerate(repositories, start=1)
+    return _LinkedReader(
+        tuple(
+            CachedWorkspaceRepoLink(name, number, is_private=is_private)
+            for number, name in enumerate(repositories, start=1)
+        )
     )
-    answer = mock.AsyncMock(return_value=links)
-    # Each test discards its reader, so nothing needs the original method back.
-    mock.patch.object(reader, "list_repositories", answer).start()
-    return reader
 
 
 def studio_service(

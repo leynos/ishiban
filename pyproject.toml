@@ -525,7 +525,8 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # synthetic SQLite cause in tests and read through a string-keyed getattr in
 # storage/database.py, so Vulture cannot see the reader when scanning tests
 # alone. The diagnostics bridge is an autouse pytest fixture, so nothing
-# references it by name.
+# references it by name. The scripted Studio reader overrides
+# `list_repositories`, which only StudioLodyReader calls.
 ignore_names = [
     "test_*",
     "pytestmark",
@@ -533,6 +534,7 @@ ignore_names = [
     "linkname",
     "sqlite_errorcode",
     "_bridge_ishiban_diagnostics",
+    "list_repositories",
 ]
 # pytest-bdd discovers step implementations through their decorators, and
 # Hypothesis discovers state-machine rules and invariants the same way.

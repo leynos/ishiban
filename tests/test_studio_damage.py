@@ -11,6 +11,7 @@ from sqlalchemy.exc import DatabaseError, OperationalError
 from studio_support import linked_reader, studio_service
 
 from ishiban import studio_service as service_module
+from ishiban.studio_responses import StudioResponse
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -119,9 +120,8 @@ async def test_only_damage_discards_the_cache(
             outcome = await asyncio.gather(
                 service.get_issues(repository=_REPO), return_exceptions=True
             )
-        assert isinstance(outcome[0], DatabaseError) is not is_rebuilt, (
-            "Retry only after damage."
-        )
+        expected = StudioResponse if is_rebuilt else DatabaseError
+        assert isinstance(outcome[0], expected), "Retry only after damage."
         assert _resets(caplog) == int(is_rebuilt), "Keep the cache through a lock."
         assert await _issue_count(service) == 1, "Studio stays readable."
     finally:
