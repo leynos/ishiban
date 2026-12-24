@@ -4540,7 +4540,7 @@ that name and commit to the response as `refName` and `commitOid`.
 
 The reader has these parts:
 
-- `Roadmaps.recent` is a query over worker memory. It has no effects.
+- `Roadmaps.recent` is a query over the shared cache. It never calls GitHub.
 - `Roadmaps.refresh` is the command. It holds the reader's lock, builds
   `ResolutionPorts` and calls `ResolutionPorts.refresh`.
 - `roadmap_resolution.py` decides whether the stored export for this commit and
@@ -4549,7 +4549,9 @@ The reader has these parts:
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. The document is then served once and
-  no copy is kept.
+  no copy is kept. It also returns `False` when a later check has already
+  written the row. Only lost access logs a warning, because the collector and
+  the API may check one repository at the same time.
 - `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
   Each run has 10 seconds by default and may write up to 4 MiB; exceeding
   either limit fails the export, and the page shows the Markdown outline. An
