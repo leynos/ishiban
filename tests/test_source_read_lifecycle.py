@@ -283,18 +283,18 @@ async def test_refusal_poll_failure_retains_the_disconnection(tmp_path: Path) ->
     """Report failed discovery once while preserving the refusal in storage."""
     sink = mock.Mock(spec=RefreshSink)
     error = TimeoutError("private")
+    ports = dc.replace(
+        _Source("w1").ports(), offline_catalogue=mock.AsyncMock(side_effect=error)
+    )
     async with opened_store(tmp_path) as store:
         collector = Collector.primary(
             store,
             "selector",
-            options=CollectorOptions(github=False, source_ports=_Source("w1").ports()),
+            options=CollectorOptions(github=False, source_ports=ports),
         )
         collector.generation = await store.begin_generation()
         collector.scope.refresh.reports.sink = sink
-        with mock.patch.object(
-            _Source, "discover_offline", side_effect=error, create=True
-        ):
-            await collector._refresh_once(health=SourceHealth.blocked_by("throttled"))
+        await collector._refresh_once(health=SourceHealth.blocked_by("throttled"))
         sink.failure.assert_called_once_with("unavailable", error)
         state = typ.cast("dict[str, object]", (await store.snapshot())["collector"])
         assert state["state"] == "disconnected", "Keep the refused generation offline."

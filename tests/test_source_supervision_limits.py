@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
@@ -146,37 +147,31 @@ async def test_refusal_poll_deadline_survives_immediate_reconnects(
     """Simulate a cancelled wait at 60 and 180 seconds, then the next due poll."""
     sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
     source = _Source("w1")
+    ports = dc.replace(source.ports(), offline_catalogue=source.discover)
     async with opened_store(tmp_path) as store:
         collector = Collector.primary(
             store,
             "selector",
-            options=CollectorOptions(
-                github=False, source_ports=source.ports(), sleep=sleep
-            ),
+            options=CollectorOptions(github=False, source_ports=ports, sleep=sleep),
         )
         sink = mock.Mock(spec=RefreshSink)
         collector.scope.refresh.reports.sink = sink
         clock = mock.Mock()
         collector.scope.refresh.clock = clock
-        with mock.patch.object(
-            _Source, "discover_offline", source.discover, create=True
-        ):
-            for now in (0, 60, 180, 300):
-                source.entered.clear()
-                clock.return_value = now
-                collector.generation = await store.begin_generation()
-                health = SourceHealth.blocked_by("refused")
-                if now in {60, 180}:
-                    sleep.reset_mock()
-                    with pytest.raises(asyncio.CancelledError):
-                        await collector._refresh_once(health=health)
-                    sleep.assert_awaited_once_with(300 - now)
-                    assert not source.entered.is_set(), (
-                        "Do not poll before the deadline."
-                    )
-                else:
+        for now in (0, 60, 180, 300):
+            source.entered.clear()
+            clock.return_value = now
+            collector.generation = await store.begin_generation()
+            health = SourceHealth.blocked_by("refused")
+            if now in {60, 180}:
+                sleep.reset_mock()
+                with pytest.raises(asyncio.CancelledError):
                     await collector._refresh_once(health=health)
-                    assert source.entered.is_set(), "Poll on the deadline."
+                sleep.assert_awaited_once_with(300 - now)
+                assert not source.entered.is_set(), "Do not poll before the deadline."
+            else:
+                await collector._refresh_once(health=health)
+                assert source.entered.is_set(), "Poll on the deadline."
         assert (
             collector.scope.refresh.reports.diagnostics.outcome_counts()[
                 "source.refresh.deferred"

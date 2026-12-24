@@ -1,11 +1,11 @@
 """Verify quiet refusal backoff against a fake Lody CLI and scripted sources."""
 
 import asyncio
-import contextlib
 import json
 import pathlib
 import sys
 import typing as typ
+from unittest import mock
 
 import pytest
 import storage_support
@@ -16,7 +16,6 @@ from ishiban.collector_health import ReconciliationOutcome, SourceHealth
 from ishiban.observation import (
     CataloguePage,
     DiscoveredSession,
-    SourceDiagnostic,
     SourcePorts,
 )
 from ishiban.source_workers import refresh_catalogue
@@ -38,10 +37,7 @@ _RATE_LIMIT_ERROR = json.dumps({
 
 
 def _fixture_payloads() -> tuple[str, str, str]:
-    """Build online/offline catalogues and two-session observer events.
-
-    The offline catalogue omits ``session-2`` so the test proves previously
-    known sessions are retained across offline refusal polls.
+    """Omit ``session-2`` offline, to prove that known sessions are retained.
 
     Returns
     -------
@@ -93,6 +89,66 @@ def _fixture_payloads() -> tuple[str, str, str]:
     return online_catalogue, offline_catalogue, events
 
 
+# The commands the collector may run. The first observer ends with a refusal.
+_FAKE_LODY = r"""args = sys.argv[1:]
+with log.open('a', encoding='utf-8') as f:
+    f.write(json.dumps(args) + '\n')
+if args[:2] == ['session', 'list']:
+    payload = offline_catalogue if '--offline' in args else online_catalogue
+    print(payload, end='', flush=True)
+    raise SystemExit(0)
+if args[:2] == ['session', 'show']:
+    body = {
+        'ok': True,
+        'workspace': {'id': 'w1'},
+        'session': {'id': args[-1]},
+        'latestHistoryAt': None,
+    }
+    print(json.dumps(body), end='', flush=True)
+    raise SystemExit(0)
+if args[:2] == ['session', 'status']:
+    body = {
+        'ok': True,
+        'sessionId': args[-1],
+        'status': {'type': 'idle'},
+        'activeTurn': None,
+    }
+    print(json.dumps(body), end='', flush=True)
+    raise SystemExit(0)
+if args[:2] == ['session', 'observe'] and '--json' in args:
+    sid = args[-1]
+    body = {
+        'ok': True,
+        'version': 1,
+        'workspaceId': 'w1',
+        'session': {
+            'sessionId': sid,
+            'machineId': 'machine',
+            'title': 'Fixture',
+            'source': 'metadata',
+            'state': 'idle',
+            'freshness': 'synced',
+            'archived': False,
+            'activeTurns': [],
+        },
+    }
+    print(json.dumps(body), end='', flush=True)
+    raise SystemExit(0)
+if args[:2] == ['session', 'observe']:
+    count = int(state.read_text()) if state.exists() else 0
+    state.write_text(str(count + 1))
+    if count == 0:
+        payload = events.rstrip('\n') + '\n' + err + '\n'
+        print(payload, end='', flush=True)
+        raise SystemExit(0)
+    print(events, end='', flush=True)
+    import time
+    time.sleep(5)
+    raise SystemExit(0)
+raise SystemExit(2)
+"""
+
+
 def _recording_lody(
     directory: pathlib.Path,
 ) -> tuple[pathlib.Path, pathlib.Path]:
@@ -115,63 +171,7 @@ def _recording_lody(
         f"online_catalogue = {online_catalogue!r}\n"
         f"offline_catalogue = {offline_catalogue!r}\n"
         f"events = {events!r}\n"
-        f"err = {_RATE_LIMIT_ERROR!r}\n"
-        "args = sys.argv[1:]\n"
-        "with log.open('a', encoding='utf-8') as f:\n"
-        "    f.write(json.dumps(args) + '\\n')\n"
-        "if args[:2] == ['session', 'list']:\n"
-        "    payload = offline_catalogue if '--offline' in args else online_catalogue\n"
-        "    print(payload, end='', flush=True)\n"
-        "    raise SystemExit(0)\n"
-        "if args[:2] == ['session', 'show']:\n"
-        "    body = {\n"
-        "        'ok': True,\n"
-        "        'workspace': {'id': 'w1'},\n"
-        "        'session': {'id': args[-1]},\n"
-        "        'latestHistoryAt': None,\n"
-        "    }\n"
-        "    print(json.dumps(body), end='', flush=True)\n"
-        "    raise SystemExit(0)\n"
-        "if args[:2] == ['session', 'status']:\n"
-        "    body = {\n"
-        "        'ok': True,\n"
-        "        'sessionId': args[-1],\n"
-        "        'status': {'type': 'idle'},\n"
-        "        'activeTurn': None,\n"
-        "    }\n"
-        "    print(json.dumps(body), end='', flush=True)\n"
-        "    raise SystemExit(0)\n"
-        "if args[:2] == ['session', 'observe'] and '--json' in args:\n"
-        "    sid = args[-1]\n"
-        "    body = {\n"
-        "        'ok': True,\n"
-        "        'version': 1,\n"
-        "        'workspaceId': 'w1',\n"
-        "        'session': {\n"
-        "            'sessionId': sid,\n"
-        "            'machineId': 'machine',\n"
-        "            'title': 'Fixture',\n"
-        "            'source': 'metadata',\n"
-        "            'state': 'idle',\n"
-        "            'freshness': 'synced',\n"
-        "            'archived': False,\n"
-        "            'activeTurns': [],\n"
-        "        },\n"
-        "    }\n"
-        "    print(json.dumps(body), end='', flush=True)\n"
-        "    raise SystemExit(0)\n"
-        "if args[:2] == ['session', 'observe']:\n"
-        "    count = int(state.read_text()) if state.exists() else 0\n"
-        "    state.write_text(str(count + 1))\n"
-        "    if count == 0:\n"
-        "        payload = events.rstrip('\\n') + '\\n' + err + '\\n'\n"
-        "        print(payload, end='', flush=True)\n"
-        "        raise SystemExit(0)\n"
-        "    print(events, end='', flush=True)\n"
-        "    import time\n"
-        "    time.sleep(5)\n"
-        "    raise SystemExit(0)\n"
-        "raise SystemExit(2)\n"
+        f"err = {_RATE_LIMIT_ERROR!r}\n" + _FAKE_LODY
     )
     executable.chmod(0o700)
     return executable, argv_log
@@ -211,6 +211,42 @@ class _RefusalClock:
         await asyncio.Event().wait()
 
 
+def _calls_to(calls: list[list[str]], *commands: str) -> list[list[str]]:
+    """Select ``lody session`` calls, for example every ``list`` call.
+
+    Returns
+    -------
+    list[list[str]]
+        The matching argument lists, in call order.
+    """
+    return [c for c in calls if c[1] in commands]
+
+
+def _per_session_reads(calls: list[list[str]]) -> list[list[str]]:
+    """Select the online reads that target one session.
+
+    Returns
+    -------
+    list[list[str]]
+        One-shot reads, without the attached observer.
+    """
+    probes = [c for c in _calls_to(calls, "observe") if "--json" in c]
+    return probes + _calls_to(calls, "show", "status")
+
+
+def _has_recovered(calls: list[list[str]], health: cabc.Mapping[str, object]) -> bool:
+    """Require a following observer, an online catalogue and per-session reads.
+
+    Returns
+    -------
+    bool
+        Whether the generation after the refusal reads online again.
+    """
+    has_online_list = any("--offline" not in c for c in _calls_to(calls, "list"))
+    is_following = health["state"] == "following"
+    return has_online_list and is_following and bool(_per_session_reads(calls))
+
+
 def _assert_backoff_state(
     calls_during_backoff: list[list[str]], snap: cabc.Mapping[str, typ.Any]
 ) -> int:
@@ -221,16 +257,11 @@ def _assert_backoff_state(
     int
         Observer generation recorded during the refusal backoff window.
     """
-    list_calls = [c for c in calls_during_backoff if c[:2] == ["session", "list"]]
+    list_calls = _calls_to(calls_during_backoff, "list")
     assert list_calls == [
         ["session", "list", "--workspace", "leynos", "--all", "--offline", "--json"],
     ], f"Expected offline-only poll during refusal, got {list_calls!r}."
-    per_session = [
-        c
-        for c in calls_during_backoff
-        if (c[:2] == ["session", "observe"] and "--json" in c)
-        or c[:2] in (["session", "show"], ["session", "status"])
-    ]
+    per_session = _per_session_reads(calls_during_backoff)
     assert per_session == [], (
         f"No online per-session reads may run during refusal: {per_session!r}."
     )
@@ -241,11 +272,8 @@ def _assert_backoff_state(
     assert "(HTTP 429, rate_limited)" in str(health["lastError"]), (
         "Safe 429 rate_limited classification must reach collector health."
     )
-    assert "req-secret-9" not in str(health["lastError"]), (
-        "Request IDs must stay redacted."
-    )
-    assert "room-secret-4" not in str(health["lastError"]), (
-        "Room IDs must stay redacted."
+    assert "-secret-" not in str(health["lastError"]), (
+        "Request and room IDs must stay redacted."
     )
     session_ids = {session["sessionId"] for session in snap["sessions"]}
     assert session_ids == {"session", "session-2"}, (
@@ -282,34 +310,15 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
 
                 # Release the backoff wait so generation 2 resumes online reads.
                 clock.release_backoff.set()
-                while True:
-                    await asyncio.sleep(0.05)
-                    calls_after = _read_calls(argv_log)
-                    online_lists = [
-                        c
-                        for c in calls_after
-                        if c
-                        == [
-                            "session",
-                            "list",
-                            "--workspace",
-                            "leynos",
-                            "--all",
-                            "--json",
-                        ]
-                    ]
-                    per_session_reads = [
-                        c
-                        for c in calls_after
-                        if (
-                            (c[:2] == ["session", "observe"] and "--json" in c)
-                            or c[:2] in (["session", "show"], ["session", "status"])
-                        )
-                        and c[-1] in {"session", "session-2"}
-                    ]
-                    if online_lists and per_session_reads:
-                        break
                 snap_after = as_snapshot(await store.snapshot())
+                while not _has_recovered(
+                    _read_calls(argv_log), snap_after["collector"]
+                ):
+                    await asyncio.sleep(0.05)
+                    snap_after = as_snapshot(await store.snapshot())
+                assert snap_after["collector"]["lastError"] is None, (
+                    "Recovery must clear the refusal from collector health."
+                )
                 assert snap_after["collector"]["generation"] > gen_before, (
                     "Recovery must advance to a fresh observer generation."
                 )
@@ -318,7 +327,7 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
 
 
 class _OnlineOnlyCatalogue:
-    """Catalogue double without ``discover_offline`` to verify skip policy."""
+    """Count online reads, which a refused source must never receive."""
 
     def __init__(self, workspace_id: str) -> None:
         """Record online discovery calls."""
@@ -344,40 +353,14 @@ class _OnlineOnlyCatalogue:
 async def test_refusal_skips_catalogue_when_source_lacks_offline_port(
     tmp_path: pathlib.Path,
 ) -> None:
-    """A source without ``discover_offline`` skips polling instead of going online."""
+    """A source without an offline port skips polling instead of going online."""
     online_only = _OnlineOnlyCatalogue("w1")
-
-    @contextlib.asynccontextmanager
-    async def _idle_observe(
-        workspace_id: str,
-    ) -> cabc.AsyncIterator[cabc.AsyncIterator[SourceDiagnostic]]:
-        """Yield an idle observer stream.
-
-        Yields
-        ------
-        AsyncIterator[SourceDiagnostic]
-            Stream that emits one diagnostic and waits indefinitely.
-        """
-
-        async def _empty() -> cabc.AsyncIterator[SourceDiagnostic]:
-            """Wait forever after one harmless diagnostic.
-
-            Yields
-            ------
-            SourceDiagnostic
-                Harmless diagnostic bound to ``workspace_id``.
-            """
-            yield SourceDiagnostic(f"idle {workspace_id}")
-            await asyncio.Event().wait()
-
-        yield _empty()
-
     async with storage_support.opened_store(tmp_path) as store:
         primary = Collector.primary(
             store,
             "selector",
             options=CollectorOptions(
-                source_ports=SourcePorts(online_only, _idle_observe),
+                source_ports=SourcePorts(online_only, mock.Mock()),
                 github=False,
             ),
         )

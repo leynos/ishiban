@@ -121,6 +121,15 @@ for Lody. Supplying `source_ports` never enables Lody probes. Registered
 provider readers can run native sweeps and activity enrichment when auxiliary
 tasks are enabled. Stale-active repair remains Lody-only.
 
+Pass an `OfflineCatalogue` callable as `SourcePorts.offline_catalogue` when the
+source can read its own cache without contacting its provider.
+`refresh_catalogue` calls it only while `SourceHealth.blocked` holds a refusal.
+Without one, it returns `ReconciliationOutcome.INCOMPLETE` and never falls back
+to `SessionCatalog.discover()`, because an online read would renew the refusal.
+A cached page never counts as recovery. `LodySource.discover_offline`
+implements the port through `read_catalogue(..., offline=True)`, which adds
+`--offline` so that Lody does not sync over Streams.
+
 `SessionCatalog.discover()` returns a `CataloguePage`. Publish known rows from
 partial pages under the publication lock. Update known enrichment members for
 the committed prefix even if a later row fails on a complete page. The
@@ -1179,11 +1188,15 @@ owns recognition of Lody's unversioned `{"type":"error"}` observer records,
 such as a Streams `429`:
 
 - `observer_error_summary` is the pure parser. It accepts only a record with no
-  `version` field and bounds the headline, dropping Lody's parenthesized
-  request and room context, so `version`ed or malformed records still reach
-  `decode_event` and end the generation. An explicit `"version": null` decodes
-  through `msgspec.UNSET` as a present version and is rejected, so only a
-  genuinely absent version is a diagnostic.
+  `version` field, so `version`ed or malformed records still reach
+  `decode_event` and end the generation. From Lody's parenthesized JSON context
+  it keeps only an HTTP status from 100 to 599 and an allowlisted error code,
+  for example `(HTTP 429, rate_limited)`. A valid field in `streamsContext`
+  wins over the same field at the top level. Everything else in the context is
+  dropped, and malformed context leaves the headline alone. The headline is
+  shortened to keep the whole summary bounded. An explicit `"version": null`
+  decodes through `msgspec.UNSET` as a present version and is rejected, so only
+  a genuinely absent version is a diagnostic.
 - `LodySource` recognizes diagnostics before lifecycle decoding and yields
   plain headlines. `Collector._follow` calls
   `ObserverErrorRecorder.record_summary` to log each headline. At most once per

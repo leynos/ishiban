@@ -140,6 +140,18 @@ def test_summary_keeps_only_the_headline() -> None:
             ),
             id="invalid-nested-falls-back-to-valid-top-level",
         ),
+        pytest.param(
+            {
+                "status": 500,
+                "originalCode": "server_error",
+                "streamsContext": {"status": 429, "originalCode": "rate_limited"},
+            },
+            (
+                "Lody observer error: Streams sync failed: server_error "
+                "(HTTP 429, rate_limited)"
+            ),
+            id="valid-nested-wins-over-valid-top-level",
+        ),
     ],
 )
 def test_summary_extracts_only_safe_classification(
@@ -206,6 +218,50 @@ def test_summary_is_bounded(message: str) -> None:
     summary = observer_error_summary(line)
     assert summary is not None, "Every unversioned error line is a diagnostic."
     assert len(summary) <= len("Lody observer error: ") + 200, "Summary is bounded."
+
+
+def test_long_headline_makes_room_for_the_classification() -> None:
+    """Shorten the headline, not the status and code that explain it."""
+    context = json.dumps({"status": 429, "originalCode": "rate_limited"})
+    line = json.dumps({"type": "error", "error": f"{'x' * 300} ({context})"}).encode()
+    suffix = " (HTTP 429, rate_limited)"
+    assert observer_error_summary(line) == (
+        f"Lody observer error: {'x' * (200 - len(suffix))}{suffix}"
+    ), "The bounded summary must end with the whole classification."
+
+
+_STATUSES = st.one_of(
+    st.none(), st.integers(100, 599), st.integers(-9999, 99), st.integers(600, 9999)
+)
+_CODES = st.sampled_from([None, "rate_limited", "server_error", "timeout", "s3cret"])
+
+
+@given(
+    headline=st.text(alphabet="abc :", min_size=1, max_size=400),
+    statuses=st.tuples(_STATUSES, _STATUSES),
+    codes=st.tuples(_CODES, _CODES),
+)
+def test_classification_prefers_the_nested_field_and_leaks_nothing(
+    headline: str,
+    statuses: tuple[int | None, int | None],
+    codes: tuple[str | None, str | None],
+) -> None:
+    """Choose each field alone: nested when valid, then top level, then none."""
+    fields = [
+        {"status": status, "originalCode": code, "requestId": "S3CRET", "url": "S3CRET"}
+        for status, code in zip(statuses, codes, strict=True)
+    ]
+    context = json.dumps({**fields[1], "streamsContext": fields[0]})
+    line = json.dumps({"type": "error", "error": f"{headline} ({context})"}).encode()
+    status = next((s for s in statuses if s is not None and 100 <= s <= 599), None)
+    code = next((c for c in codes if c not in {None, "s3cret"}), None)
+    parts = [f"HTTP {status}"] if status is not None else []
+    parts += [code] if code is not None else []
+    suffix = f" ({', '.join(parts)})" if parts else ""
+    kept = headline.strip()[: 200 - len(suffix)].rstrip() or "unspecified"
+    assert observer_error_summary(line) == f"Lody observer error: {kept}{suffix}", (
+        "Report only the headline and the chosen classification."
+    )
 
 
 @pytest.mark.asyncio
