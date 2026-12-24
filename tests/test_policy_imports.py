@@ -44,7 +44,8 @@ _ALLOWED = {
     "roadmap_collection": _RECORDS,
     "roadmap_context": {"msgspec", "re", "unicodedata"},
     "roadmap_examples": frozenset(),
-    "roadmap_profile": _RECORDS | {"hashlib", "json", "msgspec", "pathlib", "re"},
+    "roadmap_profile": _RECORDS
+    | {"enum", "hashlib", "json", "msgspec", "pathlib", "re"},
     "roadmap_resolution": _RECORDS | {"enum", "fnmatch", "ishiban.roadmap_collection"},
     "roadmap_summary": {"collections.abc", "msgspec", "typing"},
     "session_identity": {"re"},

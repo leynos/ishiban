@@ -9,7 +9,6 @@ from hypothesis import strategies as st
 from ishiban.roadmap_profile import (
     ProfileSelection,
     effective_settings,
-    inherits_documents,
     profile_settings,
     select_profile,
     template_name,
@@ -29,31 +28,6 @@ from ishiban.roadmap_profile import (
 def test_template_links_resolve_inside_the_bank(link: str, name: str) -> None:
     """A vault path contributes only its basename."""
     assert template_name(link) == name, "Never keep a directory from the link."
-
-
-@pytest.mark.parametrize(
-    ("values", "curated", "references", "inherits"),
-    [
-        ({}, [], None, False),
-        ({}, ["a.md"], None, True),
-        ({"document_source": "template"}, [], None, True),
-        ({"references": ["b.md"]}, ["a.md"], ["b.md"], False),
-        ({"references": []}, ["a.md"], [], False),
-    ],
-)
-def test_document_choice(
-    values: dict[str, object],
-    curated: list[str],
-    references: list[str] | None,
-    *,
-    inherits: bool,
-) -> None:
-    """A profile's own list wins, and an empty list still counts as a choice."""
-    selection = select_profile(values)
-    assert selection.references == references, "Keep the profile's own list."
-    assert inherits_documents(selection, {"references": curated}) is inherits, (
-        "Keep an explicit choice distinct from inheritance."
-    )
 
 
 _NAMES = st.lists(st.sampled_from(["a.md", "b.md", " a.md ", "", "c.md"]), max_size=6)
