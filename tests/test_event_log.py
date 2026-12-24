@@ -115,6 +115,38 @@ async def test_local_log(tmp_path: Path) -> None:
             assert invalid.status_code == 400, "Malformed pages must fail closed."
 
 
+@pytest.mark.parametrize(
+    "raw", [b"\x00opaque", b'{"kind":"done"}', None], ids=["binary", "foreign", "own"]
+)
+@pytest.mark.asyncio
+async def test_a_turn_needs_no_lody_evidence(tmp_path: Path, raw: bytes | None) -> None:
+    """Any source's turn keeps its identity, outcome and error in the log."""
+    async with opened_store(tmp_path) as store:
+        journal = store.journal("local")
+        generation = await journal.begin_generation()
+        finish = EventOptions(
+            event_type="turn.finished", user_turn_id="one", outcome="failed"
+        )
+        events = (
+            envelope(1, options=EventOptions(session=ObservedSession("s1"))),
+            envelope(
+                2, options=EventOptions(event_type="turn.started", user_turn_id="one")
+            ),
+            envelope(3, options=finish),
+        )
+        events[2].error = "Provider offline"
+        for event in events:
+            await journal.ingest(event, generation, raw=raw)
+        await store.event_log.collect_batch()
+        page = await store.event_log.page(LogQuery())
+    assert [row["detail"] for row in page["entries"]] == [
+        "Provider offline",
+        "failed · one",
+        "Turn started · one",
+        "First observed",
+    ], "Read the facts that every source shares."
+
+
 scenarios("features/event_log.feature")
 
 
