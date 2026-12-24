@@ -1031,10 +1031,10 @@ a disposable mirror of the journal. Its parts are these.
 - `ishiban/event_log.py` is the domain. It holds the classification rules
   (`Observation`), the `LogEntry` and `LogPage` records, the `LogQuery`
   filters, and the `LogIndexer` and `EventLog` ports. It imports no SQL, HTTP
-  or serialization library. It belongs to the `domain` group in
+  or serialization library. It belongs to the `log_facts` group in
   `architecture.toml`.
 - `ishiban/log_wording.py` turns each `Change` into the detail text of an entry.
-  It belongs to the `policy` group.
+  It also belongs to the `log_facts` group.
 - `ishiban/collector_log.py` runs the indexer for `ishiban collect`.
   `LogPacing` sets the ten-second retry and one-second idle waits.
 - `ishiban/storage/event_log.py` holds `LogWriter`, the `LogIndexer`. It
