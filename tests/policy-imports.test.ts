@@ -143,12 +143,14 @@ const policyRules = {
   // Roadmap calculations name validated values, but never decode, fetch or store them.
   'ui/gist/external': {types: ['./format']},
   'ui/gist/model': {
-    dependencies: [{path: './external', names: ['resolve', 'Snapshot']}],
+    dependencies: [{path: './external', names: ['Item', 'resolve', 'Snapshot']}],
     types: ['../../contracts', './format']
   },
+  'ui/gist/revision-rules': {types: []},
   'ui/gist/unlocks': {
     dependencies: [
-      {path: './external', names: ['binding', 'openRange', 'Snapshot']},
+      {path: './external', names: ['openRange', 'Snapshot']},
+      {path: './revision-rules', names: ['binding']},
       {path: '../../unlock-policy', names: ['OpenTask', 'Outlook', 'rankUnlocks']}
     ],
     types: ['../../studio-contracts', './model']
