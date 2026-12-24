@@ -4847,7 +4847,7 @@ The reader has these parts:
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
 - `ResolutionPorts.discover` is an optional port that lists the files beside a
-  roadmap. `Roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
+  roadmap. `compose_roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
   only, because drafts use the default branch. `list_documents` gives
   `GitHubRoadmaps.documents` five seconds. After a failure it logs a category
   and returns `ListingState.FAILED`, so the roadmap stays available.
