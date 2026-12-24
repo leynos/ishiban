@@ -198,7 +198,7 @@ function RoadmapWorkspace({
   refresh,
   pages,
   fallbackPages
-}: Props & {
+}: Omit<Props, 'memory'> & {
   data: ReturnType<typeof useWorkspace>;
   refresh: boolean;
   pages: Map<string, PageState>;
