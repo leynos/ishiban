@@ -32,14 +32,19 @@ function openCategory(
   return numbers.some((n) => !occupied.has(n)) ? 'Ready' : 'In flight';
 }
 
+/** Normalize a repository name so that letter case never decides which repository it is. */
+function repositoryKey(name: string) {
+  // GitHub names ignore case, but sessions and fragments keep whichever spelling their source used.
+  return name.toLowerCase();
+}
+
 /** Group only current workspace sessions once for the repository picker. */
 function grouped(sessions: readonly Session[]) {
   const result = new Map<string, Session[]>();
   for (const session of sessions) {
     if (session.archived || session.removed) continue;
     if (!session.repoFullName) continue;
-    // GitHub names ignore case, and a session keeps its provider's spelling.
-    const name = session.repoFullName.toLowerCase();
+    const name = repositoryKey(session.repoFullName);
     const group = result.get(name) ?? [];
     group.push(session);
     result.set(name, group);
@@ -79,15 +84,16 @@ function summaries(available: readonly Row[], sessions: readonly Session[]) {
     cachedProgress: new Map(
       available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
     ),
-    states: new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository.toLowerCase()) ?? [])]))
+    states: new Map(available.map((r) => [r.repository, classify(r, groups.get(repositoryKey(r.repository)) ?? [])]))
   };
 }
 
-/** Keep a requested project only while it is selectable. */
+/** Keep a requested project only while it is selectable, returning the spelling the source offers. */
 function selectRepository(requested: string, available: readonly Row[], isDemo: boolean) {
   const options = isDemo ? [...samples.keys()] : available.map((r) => r.repository);
   const fallback = preferredRepository(available) ?? options[0] ?? '';
-  return {options, repository: options.includes(requested) ? requested : fallback};
+  const match = options.find((option) => repositoryKey(option) === repositoryKey(requested));
+  return {options, repository: match ?? fallback};
 }
 
 /** Prefer structured publications unless the operator picked a specific project.
@@ -115,12 +121,13 @@ export function useNavigation(input: {
     if (!target.repository || !anchor) {
       globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
     }
-    if (globalThis.location.hash !== next) globalThis.history.pushState(null, '', next);
+    // A fragment that differs only in the case of its repository names the same place, so it adds no history entry.
+    if (repositoryKey(globalThis.location.hash) !== repositoryKey(next)) globalThis.history.pushState(null, '', next);
 
     setTarget({repository: name, anchor: number});
   }
   function pick(name: string) {
-    if (name !== repository) navigate(name, '');
+    if (repositoryKey(name) !== repositoryKey(repository)) navigate(name, '');
   }
   function visit(number: string, previous: string) {
     navigate(repository, number, previous);
@@ -142,6 +149,6 @@ function preferredRepository(available: readonly Row[]) {
 }
 /** A foreign task must never select the same anchor in another document. */
 function fragmentAnchor(target: ReturnType<typeof fragment>, repository: string) {
-  if (target.repository && target.repository !== repository) return '';
+  if (target.repository && repositoryKey(target.repository) !== repositoryKey(repository)) return '';
   return target.anchor;
 }

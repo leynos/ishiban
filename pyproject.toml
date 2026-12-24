@@ -1096,8 +1096,8 @@ members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/session-inspector.test.tsx", "tests/pull-request-titles.test.tsx", "tests/interface-state.test.tsx", "tests/application-feed.test.tsx"]
-reason = "These independent React suites share test imports and explicit cleanup. A combined harness would couple unrelated inspector, preference and feed lifetimes. See docs/developers-guide.md#duplication-review."
+members = ["tests/session-inspector.test.tsx", "tests/pull-request-titles.test.tsx", "tests/interface-state.test.tsx", "tests/application-feed.test.tsx", "tests/roadmap-navigation.test.ts"]
+reason = "These independent React suites share test imports and explicit cleanup. A combined harness would couple unrelated inspector, preference, feed and roadmap address lifetimes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/client-recovery.test.ts", "tests/client-source-events.test.ts"]

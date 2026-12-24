@@ -87,16 +87,11 @@ class SharedPublications:
     ) -> CachedRoadmap | None:
         """Return a result checked within ``age`` seconds with this exporter.
 
-        A release always misses. Its row holds a commit, not the tag that the
-        page must name, so GitHub has to confirm the tag.
-
         Returns
         -------
         CachedRoadmap or None
             The document or a confirmed absence, or None when a check is due.
         """
-        if self.revision is RoadmapRevision.RELEASE:
-            return None
         parameters = {
             "host": DEFAULT_GITHUB_HOST,
             "repo": self._scope(repository),

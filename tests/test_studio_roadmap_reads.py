@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import logging
 import typing as typ
 from unittest import mock
 

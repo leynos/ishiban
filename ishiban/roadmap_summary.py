@@ -20,24 +20,24 @@ class _Node(msgspec.Struct):
     steps: tuple[_Node, ...] = ()
 
 
-class _Export(msgspec.Struct):
+class Publication(msgspec.Struct):
     """Ignore prose, which can be large and never enters the picker."""
 
     phases: tuple[_Node, ...]
 
 
-def _decode(raw: str | None) -> _Export | None:
+def decode_publication(raw: str | None) -> Publication | None:
     """Read a stored export, which an older exporter may have written.
 
     Returns
     -------
-    _Export or None
+    Publication or None
         None without an export, or for one that has no readable phases.
     """
     if not raw:
         return None
     try:
-        return msgspec.json.decode(raw, type=_Export)
+        return msgspec.json.decode(raw, type=Publication)
     except msgspec.DecodeError:
         return None
 
@@ -102,7 +102,9 @@ def _progress(tasks: list[_Node]) -> str:
     return f"{done}/{total} · {percent}%"
 
 
-def roadmap_summary(raw: str | None, fallback: str | None) -> dict[str, object]:
+def roadmap_summary(
+    publication: Publication | None, fallback: str | None
+) -> dict[str, object]:
     """Summarize one accessible publication without requesting remote data.
 
     Returns
@@ -111,7 +113,6 @@ def roadmap_summary(raw: str | None, fallback: str | None) -> dict[str, object]:
         For example, one independent open task yields a ready anchor.
         Unknown upstream revisions remain unverified until the ledger opens.
     """
-    publication = _decode(raw)
     if publication is None:
         return {"roadmapProgress": fallback, "roadmapReady": []}
     complete: set[str] = set()

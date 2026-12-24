@@ -21,6 +21,7 @@ from ishiban.studio_github_readers import (
     IssueQueryFilters,
     matches_issue_filters,
     read_cached_repositories,
+    record_graphql_quota,
     repository_statuses,
 )
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
@@ -295,8 +296,9 @@ class StudioService:
         transport = self._github.transport
         if transport is None:
             return StudioResponse({}, "unavailable")
-        plans = ExecPlans(self.cache, transport, repository)
-        return await plans.read(self._config.workspace_id, number)
+        record_quota = functools.partial(record_graphql_quota, self.cache, repository)
+        plans = ExecPlans(record_quota, transport, repository)
+        return await plans.ask_github(self._config.workspace_id, number)
 
     @recovers_cache
     async def get_issues(

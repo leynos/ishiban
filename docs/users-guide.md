@@ -1182,7 +1182,7 @@ with the same number retain separate edits.
 
 ### Compare projects and inspect progress
 
-On your first visit the page prefers a cached structured roadmap. Later visits
+On the first visit the page prefers a cached structured roadmap. Later visits
 reopen the last accessible project in this workspace. This browser also
 remembers the ledger, graph or JSON view, the task and project status filters,
 **Open only**, and each project's dependency revision choices. Search text and
@@ -1199,7 +1199,8 @@ again to restore the category. Hiding the current project leaves its document
 and drafts open. Each project gets at most one category.
 
 - **Ready** takes priority whenever an actionable task has no linked session.
-- **In flight** means all actionable tasks have linked sessions.
+- **In flight** means all actionable tasks have linked sessions. A session
+  counts until it is archived, even while its agent is idle between turns.
 - **Blocked** means every remaining task has an unmet prerequisite.
 - **Complete** means all numbered tasks are done.
 - **Unavailable** means collection found no roadmap.

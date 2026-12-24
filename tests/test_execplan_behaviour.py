@@ -1,6 +1,7 @@
 """Exercise branch-first plan discovery with a Simulacat GitHub App."""
 
 import asyncio
+import functools
 import pathlib
 import typing as typ
 
@@ -10,6 +11,7 @@ from simulated_github import simulated_app, simulated_transport
 
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_execplan import ExecPlans
+from ishiban.studio_github_readers import record_graphql_quota
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -70,7 +72,9 @@ def lookup(
         await cache.initialize()
         github = simulated_transport(server)
         try:
-            response = await ExecPlans(cache, github, repository).read("w", number)
+            record_quota = functools.partial(record_graphql_quota, cache, repository)
+            plans = ExecPlans(record_quota, github, repository)
+            response = await plans.ask_github("w", number)
             assert response.result == "found", (
                 "A confirmed absence is a successful read."
             )

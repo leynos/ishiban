@@ -1132,10 +1132,10 @@ readers in the order given and then the store, even when one fails to close.
 The readers include `AppPullRequestLookup` and `StudioService`, which release
 their GitHub connections.
 
-`ServeDirectories` in `ishiban/cli_directories.py` flattens the
-`--state-directory`, `--config-directory` and `--cache-directory` options of
-`serve`. `working_directory` in the same module returns `None` when the process
-directory no longer exists.
+`CommandDirectories` in `ishiban/cli_directories.py` flattens the
+`--state-directory`, `--config-directory` and `--cache-directory` options, which
+`collect` and `serve` share. `working_directory` in the same module returns
+`None` when the process directory no longer exists.
 
 Modules in the `composition` architecture group, including
 `ishiban.cli_directories`, may import the `github` group, as they may import
@@ -3537,7 +3537,8 @@ things:
   `diagnostics.get_logger(name)` so only the boundary imports Femtologging.
 - **Level policy.** Femtologging loggers keep their own level and never inherit
   a parent's, so `configure_levels()` names every governed logger: the
-  collector at INFO and the other collector diagnostics at WARNING. The list is
+  collector, its enrichment, reconciliation and roadmap workers at INFO, and
+  the other collector diagnostics at WARNING. The list is
   `known_logger_names()`; serve-only loggers and the shared
   `github_pr`/`github_transport` pair are deliberately absent until serve
   adoption, because configuring them for `collect` without `serve` would drop
@@ -3642,6 +3643,10 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
+| `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>`                                                                                  |
+| `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
+| `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
+| `ishiban.collector_roadmaps`            | An export fails in a way that a retry could improve                               | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
 | `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
@@ -4762,10 +4767,10 @@ validation boundaries and are not shared parsers.
 
 [ADR 0017](adrs/adr-0017-collector-roadmaps.md) describes the shared cache. The
 CLI owns one `roadmap_worker` context outside the Lody reconnect loop.
-`cli_directories.py` shares the directory flags and current-directory lookup
-between the two commands. Studio discovery uses the same configuration and
-workspace as the collector. The worker closes its own discovery service before
-the CLI releases the borrowed GitHub transport.
+`CommandDirectories` in `cli_directories.py` gives both commands the same
+directory flags and current-directory lookup. Studio discovery uses the same
+configuration and workspace as the collector. The worker closes its own
+discovery service before the CLI releases the borrowed GitHub transport.
 
 `CollectorOptions.companions` lists the workers that live as long as one
 workspace. `cli.collect_workspace` calls each with the open store and the
@@ -4783,6 +4788,26 @@ to one observer generation stays with that generation. Start its task with
 `get_repositories`, for background work: the latter formats a response for the
 browser and cannot distinguish an outage from an empty workspace.
 `repository_access.py` holds that decision as a pure policy.
+
+`Roadmaps.collect` publishes one repository for the worker. It refreshes the
+default branch only and raises a failure, so the worker can log its category.
+`RECHECK_SECONDS` in `roadmap_collection.py` is 900. It sets both the
+collector's unconditional recheck and the age at which `Roadmaps.recent` stops
+answering from the cache. `RoadmapRevision.is_answered_by_commit` decides which
+revisions that cache may answer.
+
+`collect_pass` takes its clock as an argument. A process clock dates its
+checkpoints, because they do not outlive the process. The shared rows use the
+cache's own clock instead, because other processes compare them. When a check
+finds a damaged cache, the pass rebuilds the file, forgets every checkpoint,
+discovers the repositories again and publishes each one. It makes that second
+attempt once.
+
+`ExecPlans` in `studio_execplan.py` finds the plan for one task. It asks GitHub
+for matching branches, searches the plan directory of the first three by name
+and then of `main`, and stops at the first match. The lookup has twelve
+seconds. A failure returns `unavailable` and logs only its category. The caller
+supplies the port that records the quota each query used.
 
 Keep `roadmap_collection.py` and `roadmap_resolution.py` independent of
 database, process, HTTP and clock implementations. The former owns the
@@ -4822,8 +4847,9 @@ behaviour. The React test harness uses the explicit cleanup entry point so a
 scenario can retain the mounted page between steps. The Python ExecPlan
 scenario uses the local Simulacat GitHub App script to check branch priority,
 fallback and numeric boundaries. The picker projection in `roadmap_summary.py`
-is specific to the repository list. It never publishes source state or requests
-another repository.
+is specific to the repository list. It takes a decoded publication, so the
+storage reader decides what an undecodable export means. It never publishes
+source state or requests another repository.
 
 Use Radix UI primitives for interactive widgets. The observatory and roadmap
 share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The

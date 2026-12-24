@@ -93,6 +93,9 @@ class Roadmaps:
     ) -> RoadmapRead | None:
         """Return a result checked within fifteen minutes, without calling GitHub.
 
+        This hashes the exporter on first use and reads the cache file, but
+        writes nothing. A release is always due, because its tag can move.
+
         Returns
         -------
         RoadmapRead or None
@@ -100,6 +103,8 @@ class Roadmaps:
             due. An unreadable cache reports ``unavailable``. A damaged one
             raises, so that the caller can rebuild it.
         """
+        if not revision.is_answered_by_commit:
+            return None
         try:
             exporter = await self._exporter.identity()
             digest = None if exporter is None else exporter.sha256

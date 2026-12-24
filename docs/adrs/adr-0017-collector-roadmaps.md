@@ -23,6 +23,10 @@ stale event cannot select the revision to export. The worker uses one bounded
 events page and checks the head again after fifteen minutes even if events are
 unavailable. A restart resets the in-memory checkpoints.
 
+If a check finds that the cache file is damaged, the worker rebuilds it. The
+new file has no access evidence and no documents, so the worker discovers the
+repositories again before it publishes them. A lock does not discard the cache.
+
 Discovery returns typed evidence rather than the API's response. It separates
 confirmed access, confirmed refusals and names that no current read vouches
 for. It also reports whether the whole result is authoritative, degraded or

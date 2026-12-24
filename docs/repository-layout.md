@@ -33,6 +33,7 @@ This page locates the proof of concept's runtime components and verification.
   `studio_roadmap.py` serves linked documents to the API and the collector.
   `studio_roadmap_github.py` reads them from GitHub and
   `studio_roadmap_results.py` describes the outcome for the browser and the log.
+  `studio_execplan.py` finds the execution plan for one roadmap task.
   `repository_access.py` decides what an incomplete discovery still proves, and
   `studio_github_binding.py` owns or borrows the GitHub client. `collect` and
   `serve` share the flags in `cli_directories.py`. `roadmap_resolution.py`

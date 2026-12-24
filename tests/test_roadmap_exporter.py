@@ -108,6 +108,34 @@ async def test_identity_follows_the_binary_contents(
 
 
 @pytest.mark.asyncio
+async def test_identity_follows_the_reader_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader that supports other versions must not reuse a stored rejection."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _install(tmp_path, b"#!/bin/sh\n")
+
+    async def digest(versions: set[int]) -> str:
+        """Identify the binary afresh, because an exporter caches its digest.
+
+        Returns
+        -------
+        str
+            SHA-256 hex digest under the given reader versions.
+        """
+        monkeypatch.setattr(
+            "ishiban.roadmap_exporter.FORMAT_VERSIONS", frozenset(versions)
+        )
+        identity = await MapspliceExporter().identity()
+        assert identity is not None, "The installed binary must be identified."
+        return identity.sha256
+
+    first = await digest({2, 3, 4})
+    assert await digest({4, 3, 2}) == first, "The same versions keep the digest."
+    assert await digest({2, 3, 4, 5}) != first, "A new version changes the digest."
+
+
+@pytest.mark.asyncio
 async def test_missing_binary_is_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -160,10 +160,9 @@ _OUTAGE = _linked(
     ],
 )
 async def test_only_a_confirmed_loss_forgets_the_validator(
-    monkeypatch: pytest.MonkeyPatch, interruption: LinkedRepositories, published: int
+    interruption: LinkedRepositories, published: int
 ) -> None:
     """An outage resumes from the saved validator, while relinking starts afresh."""
-    monkeypatch.setattr(collector_roadmaps.time, "monotonic", lambda: 0.0)
     present = _linked("a/b")
     studio = mock.Mock(
         discover_repositories=mock.AsyncMock(
@@ -174,7 +173,7 @@ async def test_only_a_confirmed_loss_forgets_the_validator(
     publisher = mock.AsyncMock(return_value=True)
     collection = RoadmapCollection(feed, publisher)
     for _ in range(5):
-        await collect_pass(studio, collection)
+        await collect_pass(studio, collection, lambda: 0.0)
     assert publisher.await_count == published, "Repeat only confirmed relinking."
     validators = [call.args[1] for call in feed.changes.await_args_list]
     expected = [None, "etag", "etag"] if published == 1 else [None, None]

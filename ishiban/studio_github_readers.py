@@ -10,7 +10,7 @@ from ishiban.issue_prompt import (
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
-from ishiban.roadmap_summary import roadmap_summary
+from ishiban.roadmap_summary import decode_publication, roadmap_summary
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_queries import CachedCommentWrite, CachedIssueWrite
 from ishiban.studio_github_detail import (
@@ -292,7 +292,7 @@ async def read_cached_repositories(
                 "isPrivate": bool(r["is_private"]),
                 "defaultBranch": r["default_branch"],
                 "openIssueCount": int(r["open_issue_count"]),
-                **roadmap_summary(r["roadmap_json"], r["fallback"]),
+                **roadmap_summary(decode_publication(r["roadmap_json"]), r["fallback"]),
                 "graphqlRemaining": r["graphql_remaining"],
                 "graphqlResetAt": r["graphql_reset_at"],
             }

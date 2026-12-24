@@ -1,0 +1,198 @@
+"""Test the picker projection of a cached roadmap export."""
+
+import dataclasses as dc
+import decimal
+
+import msgspec
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from ishiban.roadmap_summary import decode_publication, roadmap_summary
+
+_GATE = {"project": "Weaver", "start": "2.1"}
+
+
+def _summary(export: str | None, fallback: str | None = None) -> dict[str, object]:
+    """Decode and summarize a stored export, as the cache reader does.
+
+    Returns
+    -------
+    dict
+        The picker fields for one repository.
+    """
+    return roadmap_summary(decode_publication(export), fallback)
+
+
+def _export(*tasks: dict[str, object]) -> str:
+    """Encode one single-step roadmap as Mapsplice stores it.
+
+    Returns
+    -------
+    str
+        JSON with one phase, ``1``, and one step, ``1.1``.
+    """
+    step = {"number": "1.1", "tasks": tasks}
+    phase = {"number": "1", "steps": [step]}
+    return msgspec.json.encode({"phases": [phase]}).decode()
+
+
+def _task(number: str, *requires: str, **fields: object) -> dict[str, object]:
+    """Describe an open task.
+
+    Returns
+    -------
+    dict
+        For example, ``_task("1.1.2", "1.1.1")`` requires ``1.1.1``.
+    """
+    return {"number": number, "state": "open", "requires": requires, **fields}
+
+
+def test_external_requirements_withhold_readiness() -> None:
+    """Leave a task with an external gate unverified rather than ready."""
+    summary = _summary(
+        _export(_task("1.1.1", external_requires=[_GATE]), _task("1.1.2"))
+    )
+    assert summary["roadmapReady"] == ["1.1.2"], "An external gate is not ready."
+    assert summary["roadmapUnverified"] is True, "The picker cannot check a gate."
+
+
+def test_a_local_blocker_hides_an_external_one() -> None:
+    """Report unverified evidence only where it alone decides readiness."""
+    summary = _summary(
+        _export(_task("1.1.1"), _task("1.1.2", "1.1.1", external_requires=[_GATE]))
+    )
+    assert summary["roadmapReady"] == ["1.1.1"], "Only the first task can start."
+    assert summary["roadmapUnverified"] is False, "The local blocker is certain."
+
+
+@pytest.mark.parametrize(
+    "export", [None, "", "not json", "{}", '{"phases": [{"steps": 1}]}']
+)
+def test_an_undecodable_export_falls_back_to_the_cached_label(
+    export: str | None,
+) -> None:
+    """Publish no anchors without readable evidence."""
+    assert _summary(export, "Unavailable") == {
+        "roadmapProgress": "Unavailable",
+        "roadmapReady": [],
+    }, "Only the fallback label is known."
+
+
+@dc.dataclass(frozen=True)
+class _Drawn:
+    """One generated task and the number of the step that holds it."""
+
+    number: str
+    state: str
+    requires: list[str]
+    external_requires: list[dict[str, str]]
+
+
+@st.composite
+def _roadmaps(draw: st.DrawFn) -> dict[str, dict[str, list[_Drawn]]]:
+    """Generate phases, steps and tasks whose requirements name any of them.
+
+    Returns
+    -------
+    dict
+        Phase number to step number to tasks; groups may be empty.
+    """
+    shape = draw(
+        st.lists(st.lists(st.integers(0, 3), max_size=3), min_size=1, max_size=3)
+    )
+    anchors = ["9.9.9"]
+    for p, steps in enumerate(shape, 1):
+        anchors.append(f"{p}")
+        for s, count in enumerate(steps, 1):
+            anchors.append(f"{p}.{s}")
+            anchors += [f"{p}.{s}.{t}" for t in range(1, count + 1)]
+    requires = st.lists(st.sampled_from(anchors), max_size=2)
+
+    def task(number: str) -> _Drawn:
+        """Draw the state and requirements of one task.
+
+        Returns
+        -------
+        _Drawn
+            For example, a done task with one external gate.
+        """
+        return _Drawn(
+            number,
+            draw(st.sampled_from(["open", "done"])),
+            draw(requires),
+            draw(st.sampled_from([[], [_GATE]])),
+        )
+
+    return {
+        f"{p}": {
+            f"{p}.{s}": [task(f"{p}.{s}.{t}") for t in range(1, count + 1)]
+            for s, count in enumerate(steps, 1)
+        }
+        for p, steps in enumerate(shape, 1)
+    }
+
+
+def _encode(roadmap: dict[str, dict[str, list[_Drawn]]]) -> str:
+    """Store a generated roadmap in the exporter's shape.
+
+    Returns
+    -------
+    str
+        Export JSON.
+    """
+    phases = [
+        {
+            "number": phase,
+            "steps": [
+                {"number": step, "tasks": [dc.asdict(task) for task in tasks]}
+                for step, tasks in steps.items()
+            ],
+        }
+        for phase, steps in roadmap.items()
+    ]
+    return msgspec.json.encode({"phases": phases}).decode()
+
+
+def _expected(roadmap: dict[str, dict[str, list[_Drawn]]]) -> dict[str, object]:
+    """State the picker rules independently of the implementation.
+
+    Returns
+    -------
+    dict
+        The summary that the generated roadmap must produce.
+    """
+    groups = {
+        step: tasks for steps in roadmap.values() for step, tasks in steps.items()
+    }
+    groups |= {
+        phase: [task for tasks in steps.values() for task in tasks]
+        for phase, steps in roadmap.items()
+    }
+    every = [task for phase in roadmap for task in groups[phase]]
+    done = {task.number for task in every if task.state == "done"}
+    complete = done | {
+        number
+        for number, tasks in groups.items()
+        if tasks and all(task.state == "done" for task in tasks)
+    }
+    unblocked = [
+        task
+        for task in every
+        if task.state == "open" and set(task.requires) <= complete
+    ]
+    share = decimal.Decimal(100 * len(done)) / max(len(every), 1)
+    percent = share.quantize(decimal.Decimal(1), rounding=decimal.ROUND_HALF_UP)
+    return {
+        "roadmapProgress": f"{len(done)}/{len(every)} · {percent}%",
+        "roadmapReady": [t.number for t in unblocked if not t.external_requires],
+        "roadmapUnverified": any(t.external_requires for t in unblocked),
+    }
+
+
+@given(roadmap=_roadmaps())
+def test_the_summary_follows_the_readiness_rules(
+    roadmap: dict[str, dict[str, list[_Drawn]]],
+) -> None:
+    """Only open, satisfied, local tasks are ready, and progress counts done ones."""
+    assert _summary(_encode(roadmap)) == _expected(roadmap), "Picker rules differ."

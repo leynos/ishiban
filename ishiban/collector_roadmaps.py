@@ -22,9 +22,11 @@ from ishiban.github_app_config import GitHubAppError
 from ishiban.protocol import ProtocolError
 from ishiban.repository_access import Discovery
 from ishiban.roadmap_collection import Changes, RoadmapCollection
+from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_github import parse_repo_slug
 from ishiban.studio_roadmap import Roadmaps
+from ishiban.studio_roadmap_results import failure_category
 from ishiban.studio_service import StudioService
 from ishiban.task_ownership import cancel_and_reap, observed_task
 
@@ -105,23 +107,70 @@ class RepositoryEvents:
         return Changes(response.etag, _push_ids(response.body, repository))
 
 
-async def collect_pass(studio: StudioService, collection: RoadmapCollection) -> None:
+async def collect_pass(
+    studio: StudioService,
+    collection: RoadmapCollection,
+    clock: cabc.Callable[[], float] = time.monotonic,
+) -> None:
+    """Check linked repositories, once more if the cache file was damaged.
+
+    ``clock`` supplies the seconds that date each checkpoint. A rebuilt cache
+    has no access evidence and no exports, so the second attempt discovers the
+    repositories again and publishes each one.
+    """
+    if not await _check_linked(studio, collection, clock):
+        _retire(collection, lambda _: True)
+        await _check_linked(studio, collection, clock)
+
+
+def _retire(
+    collection: RoadmapCollection, has_lost: cabc.Callable[[str], bool]
+) -> None:
+    """Forget lost repositories and record how many, but never which."""
+    count = collection.retire(has_lost)
+    if count:
+        LOGGER.info(f"Roadmap repositories retired count={count}")
+
+
+async def _check_linked(
+    studio: StudioService,
+    collection: RoadmapCollection,
+    clock: cabc.Callable[[], float],
+) -> bool:
     """Check linked repositories serially so exports cannot exhaust the host.
 
     An incomplete discovery skips repositories whose access is unconfirmed and
     keeps their checkpoints. For example, a GitHub outage pauses collection
     without repeating every export when it ends.
+
+    Returns
+    -------
+    bool
+        False if a check found a damaged cache, which is then rebuilt.
     """
     linked = await studio.discover_repositories()
     if linked.discovery is not Discovery.AUTHORITATIVE:
         LOGGER.warning(f"Roadmap repository discovery {linked.discovery.value}.")
-    collection.retire(linked.has_lost)
+    _retire(collection, linked.has_lost)
+    engine = studio.cache.engine
     for repository in sorted(linked.accessible):
         try:
-            if not await collection.check(repository, time.monotonic()):
+            if not await collection.check(repository, clock()):
                 LOGGER.warning("Roadmap export unavailable; retrying next pass.")
-        except _FAILURES:
-            LOGGER.warning("Roadmap check unavailable; retrying next pass.")
+        except _FAILURES as error:
+            _log_unavailable("check", error)
+            if is_cache_damage(error):
+                await studio.rebuild_cache(engine)
+                return False
+    return True
+
+
+def _log_unavailable(step: str, error: Exception) -> None:
+    """Record a failed step by its category, for example ``rate_limited``."""
+    category = failure_category(error)
+    LOGGER.warning(
+        f"Roadmap {step} unavailable category={category}; retrying next pass."
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -158,8 +207,8 @@ async def _run(config: StudioServiceConfig, transport: GitHubAppTransport) -> No
         while True:
             try:
                 await collect_pass(studio, collection)
-            except _FAILURES:
-                LOGGER.warning("Roadmap discovery unavailable; retrying next pass.")
+            except _FAILURES as error:
+                _log_unavailable("discovery", error)
             await asyncio.sleep(_POLL_SECONDS)
     finally:
         await studio.close()
