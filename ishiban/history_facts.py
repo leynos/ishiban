@@ -9,6 +9,9 @@ import typing as typ
 
 import msgspec
 
+if typ.TYPE_CHECKING:
+    from ishiban import domain
+
 MAX_HISTORY_ENTRIES = 250
 MAX_HISTORY_TEXT_BYTES = 256 * 1024
 
@@ -55,7 +58,7 @@ class TurnEvidence(typ.NamedTuple):
     two turns supply. ``limit`` says why a lookup could not cover every ID.
     """
 
-    facts: dict[str, dict[str, object]]
+    facts: dict[str, domain.Turn]
     undecorated: list[str]
     limit: EvidenceLimit | None = None
 

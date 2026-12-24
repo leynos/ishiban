@@ -7,7 +7,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from ishiban.domain import Turn
-from ishiban.storage.turn_fields import encode_turn_fields
+from ishiban.turn_fields import encode_turn_fields
 
 MAX_SAFE_INTEGER = 2**53 - 1
 

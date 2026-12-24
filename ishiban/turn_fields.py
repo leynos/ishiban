@@ -1,10 +1,15 @@
-"""Encode shared public turn fields for projections and retained history."""
+"""Encode the public turn shape shared by projections and visible history.
+
+The journal writer stores this shape, so snapshots, replay and session detail
+serve it unchanged. The history route renders retained turns through it too.
+"""
 
 import typing as typ
 
 if typ.TYPE_CHECKING:
     from ishiban import domain
 
+MAX_TURN_ERROR_CHARS = 4096
 _MAX_SAFE_INTEGER = (1 << 53) - 1
 
 
@@ -50,5 +55,5 @@ def encode_turn_fields(
     if not isinstance(error, str):
         return projection
     if error or include_empty_error:
-        projection["error"] = error[:4096]
+        projection["error"] = error[:MAX_TURN_ERROR_CHARS]
     return projection
