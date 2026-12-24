@@ -198,8 +198,15 @@ Device Flow disabled) authenticating strictly as an **app installation**
   `access_status = 'not_installed'` and have any cached private issues and
   roadmaps purged transactionally, without failing other repositories. The
   purge also drops the issue watermarks and ETags, so issues are fetched again
-  when access returns. Until a private repository's access is proven, an issue
-  sync reports `not_installed` and stores neither issues nor an ETag.
+  when access returns. Each check covers every cached repository, including
+  those no longer linked to a workspace, so a later link cannot restore purged
+  access. Until a private repository's access is proven, an issue sync reports
+  `not_installed` and stores neither issues nor an ETag.
+
+  An issue list and its ETag commit in one transaction. After a
+  `304 Not Modified`, the sync extends the watermark only if the ETag that it
+  sent is still stored. If a purge removed it in the meantime, the sync reads
+  the list in full, which the access check may then refuse.
 
 ### 2.2 Capability 01: GitHub Issue-to-Prompt
 

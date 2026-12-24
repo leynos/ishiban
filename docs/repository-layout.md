@@ -16,7 +16,8 @@ This page locates the proof of concept's runtime components and verification.
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries. Issue
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
-  with UTC wall-clock time.
+  with UTC wall-clock time; `remote_cache_watermarks.py` writes a sync
+  watermark in the transaction of the rows that it describes.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.

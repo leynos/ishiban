@@ -18,6 +18,7 @@ from sqlalchemy.exc import DatabaseError
 from ishiban.storage.database import create_engine
 from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
+from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -329,35 +330,7 @@ class RemoteCacheStore:
     async def write_watermark(self, watermark: SyncWatermark) -> None:
         """Insert or replace one ``sync_watermarks`` record atomically."""
         async with self.engine.begin() as conn:
-            await conn.execute(
-                sa.text(
-                    "INSERT INTO sync_watermarks ("
-                    "resource_kind, scope_key, etag, fetched_at, expires_at, "
-                    "last_status, last_error_category, consecutive_failures, "
-                    "retry_after_at"
-                    ") VALUES ("
-                    ":kind, :scope, :etag, :fetched, :expires, :status, "
-                    ":err_cat, :failures, :retry_after"
-                    ") ON CONFLICT(resource_kind, scope_key) DO UPDATE SET "
-                    "etag = excluded.etag, fetched_at = excluded.fetched_at, "
-                    "expires_at = excluded.expires_at, "
-                    "last_status = excluded.last_status, "
-                    "last_error_category = excluded.last_error_category, "
-                    "consecutive_failures = excluded.consecutive_failures, "
-                    "retry_after_at = excluded.retry_after_at"
-                ),
-                {
-                    "kind": watermark.resource_kind,
-                    "scope": watermark.scope_key,
-                    "etag": watermark.etag,
-                    "fetched": watermark.fetched_at,
-                    "expires": watermark.expires_at,
-                    "status": watermark.last_status,
-                    "err_cat": watermark.last_error_category,
-                    "failures": watermark.consecutive_failures,
-                    "retry_after": watermark.retry_after_at,
-                },
-            )
+            await put_watermark(conn, watermark)
 
     async def prune_lru_issues(self) -> int:
         """Evict oldest ``last_accessed_at`` issues beyond ``max_cached_issues``.

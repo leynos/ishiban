@@ -11,8 +11,10 @@ from ishiban.storage.remote_cache import (
     DEFAULT_GITHUB_HOST,
     MAX_MARKDOWN_BYTES,
     RemoteCacheStore,
+    SyncWatermark,
     truncate_utf8_bytes,
 )
+from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -278,8 +280,11 @@ async def upsert_issues(
     issues: cabc.Sequence[CachedIssueWrite],
     *,
     replace_open_for: str | None = None,
+    watermark: SyncWatermark | None = None,
 ) -> bool:
     """Insert or update cached issues, truncating oversized bodies and pruning LRU.
+
+    ``watermark`` commits with the issues, so a later purge removes both.
 
     Returns
     -------
@@ -294,5 +299,7 @@ async def upsert_issues(
             await _drop_missing_open(conn, replace_open_for, issues)
         for item in issues:
             await conn.execute(_ISSUE_UPSERT, _issue_values(item))
+        if watermark is not None:
+            await put_watermark(conn, watermark)
     await store.prune_lru_issues()
     return True

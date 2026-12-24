@@ -29,6 +29,7 @@ from ishiban.storage.remote_cache_queries import (
     upsert_installation,
     upsert_issues,
 )
+from ishiban.storage.remote_cache_watermarks import renew_watermark
 from ishiban.studio_github_readers import (
     ISSUE_DETAIL_QUERY,
     ISSUES_LIST_QUERY,
@@ -121,9 +122,7 @@ class StudioGitHubSync:
             )
         except _SYNC_ERRORS as error:
             return await self._failure(kind, workspace_id, error)
-        await self._persist_installations_and_access(
-            workspace_id, installations, inventory, now
-        )
+        await self._persist_installations_and_access(installations, inventory, now)
         if inventory.failed:
             failure = (PARTIAL_ACCESS, inventory.retry_after_seconds)
             await record_sync_failure(self._store, kind, workspace_id, failure)
@@ -159,12 +158,15 @@ class StudioGitHubSync:
 
     async def _persist_installations_and_access(
         self,
-        workspace_id: str,
         installations: tuple[InstallationInfo, ...],
         inventory: SelectionInventory,
         now: str,
     ) -> None:
-        """Upsert installations, update repo access, and purge revoked private rows."""
+        """Upsert installations, update repo access, and purge revoked private rows.
+
+        This covers each cached repository, not only the linked ones. Otherwise
+        an unlinked repository would keep its access and its text for a relink.
+        """
         by_owner = {info.account_login.lower(): info for info in installations}
         await self._persist_installations(installations, now)
         purged = 0
@@ -172,14 +174,10 @@ class StudioGitHubSync:
             repo_rows = (
                 await conn.execute(
                     sa.text(
-                        "SELECT r.repository, r.is_private "
-                        "FROM workspace_repositories w "
-                        "JOIN github_repositories r "
-                        "  ON r.github_host = w.github_host "
-                        " AND r.repository = w.repository "
-                        "WHERE w.workspace_id = :ws"
+                        "SELECT repository, is_private FROM github_repositories "
+                        "WHERE github_host = :host"
                     ),
-                    {"ws": workspace_id},
+                    {"host": DEFAULT_GITHUB_HOST},
                 )
             ).mappings()
             for row in repo_rows:
@@ -237,33 +235,46 @@ class StudioGitHubSync:
         kind = "github_issues_list"
         # A closure must change this page too, so it lists issues in every state.
         wm = await self._store.read_watermark(kind, key)
+        etag = wm.etag if wm else None
         try:
             probe = await self._transport.get_rest(
                 owner,
                 f"/repos/{key}/issues?state=all&sort=updated&per_page=100",
-                etag=wm.etag if wm else None,
+                etag=etag,
             )
-            unchanged = probe.status_code == HTTPStatus.NOT_MODIFIED and wm is not None
-            is_stored = unchanged or await self._fetch_open_issues(owner, name)
+            renewed = self._list_mark(key, etag, "not_modified")
+            is_unchanged = probe.status_code == HTTPStatus.NOT_MODIFIED
+            if is_unchanged and await renew_watermark(self._store, renewed):
+                return SyncOutcome(freshness="revalidated")
+            is_stored = await self._fetch_open_issues(key, probe.etag)
         except _SYNC_ERRORS as error:
             return await self._failure(kind, key, error)
         if not is_stored:
             # Recording success here would make a later 304 look like an empty list.
             return await self._failure(kind, key, _unproven_access())
-        await self._store.write_watermark(
-            SyncWatermark(
-                resource_kind=kind,
-                scope_key=key,
-                etag=wm.etag if unchanged and wm else probe.etag,
-                fetched_at=self._store.clock.now_iso(),
-                expires_at=self._store.clock.after_iso(ISSUES_TTL_SECONDS),
-                last_status="not_modified" if unchanged else "ok",
-            )
-        )
-        return SyncOutcome(freshness="revalidated" if unchanged else "refreshed")
+        return SyncOutcome(freshness="refreshed")
 
-    async def _fetch_open_issues(self, owner: str, name: str) -> bool:
+    def _list_mark(self, key: str, etag: str | None, status: str) -> SyncWatermark:
+        """Date a successful check of one repository's issue list.
+
+        Returns
+        -------
+        SyncWatermark
+            Watermark that expires after the list's normal reuse time.
+        """
+        return SyncWatermark(
+            resource_kind="github_issues_list",
+            scope_key=key,
+            etag=etag,
+            fetched_at=self._store.clock.now_iso(),
+            expires_at=self._store.clock.after_iso(ISSUES_TTL_SECONDS),
+            last_status=status,
+        )
+
+    async def _fetch_open_issues(self, key: str, etag: str | None) -> bool:
         """Replace the bounded open list only after a complete response.
+
+        ``etag`` identifies the listing for the next probe.
 
         Returns
         -------
@@ -275,6 +286,7 @@ class StudioGitHubSync:
         ProtocolError
             If the provider omits or malforms the issue list.
         """
+        owner, name = key.split("/")
         body = await self._query(ISSUES_LIST_QUERY, {"owner": owner, "name": name})
         nodes = repository_field(body, "issues").get("nodes")
         if not isinstance(nodes, list) or not all(
@@ -282,13 +294,17 @@ class StudioGitHubSync:
         ):
             message = "Invalid issue list."
             raise ProtocolError(message)
-        key = f"{owner}/{name}"
         now = self._store.clock.now_iso()
         writes = [
             issue_from_graphql_node(key, typ.cast("dict[str, object]", node), now)
             for node in nodes
         ]
-        return await upsert_issues(self._store, writes, replace_open_for=key)
+        return await upsert_issues(
+            self._store,
+            writes,
+            replace_open_for=key,
+            watermark=self._list_mark(key, etag, "ok"),
+        )
 
     async def _query(self, query: str, variables: dict[str, object]) -> bytes:
         """Run one repository query and share the quota that it reports.
