@@ -109,7 +109,7 @@ async def test_shared_copy_expires_after_fifteen_minutes(
 
 @pytest.mark.asyncio
 async def test_a_recent_answer_writes_nothing(
-    timed: tuple[Roadmaps, mock.Mock], store: RemoteCacheStore
+    timed: tuple[RoadmapRefresher, mock.Mock], store: RemoteCacheStore
 ) -> None:
     """Reading the shared copy commits nothing to the cache file."""
     reader, _ = timed
@@ -122,7 +122,7 @@ async def test_a_recent_answer_writes_nothing(
             "ishiban.github_app_transport.GitHubAppTransport.execute_graphql",
             side_effect=AssertionError("A cached read contacted GitHub."),
         ) as query:
-            assert await reader.recent("a/b") is not None, "Answer from the cache."
+            assert await reader.cached.recent("a/b") is not None, "Answer from the cache."
             query.assert_not_called()
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
