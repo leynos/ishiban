@@ -394,6 +394,26 @@ full_name = ["ishiban.request_body.read_bounded_body", "ishiban.bounded_batch.pr
 reason = "The activity and recency Falcon handlers invoke shared bounded request decoding and exact-ID validation; Skylos does not propagate these handler and generator paths."
 
 [[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.activity_api._activity_session_id"]
+reason = "Falcon dispatches SessionActivityResource.on_get dynamically. Both of its routes validate the session ID here."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.activity_resolution.ActivityResolver.prepare_batch", "ishiban.activity_resolution.ActivityResolver._partition_cache"]
+reason = "Falcon dispatches BatchSessionActivityResource.on_post dynamically. It prepares each batch through the injected resolver."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._route", "ishiban.source_supervision.SourceScope.validate_catalogue"]
+reason = "Collector sweeps reach these methods through injected executors and source scopes. Skylos does not follow that composition."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.observer_backoff.ObserverBackoff.outcome_counts"]
+reason = "Operators read these bounded counters in the running process, as ADR 0011 describes. No application code calls them."
+
+[[tool.skylos.dead_code.entrypoints]]
 type = "class"
 full_name = ["ishiban.bounded_batch._BatchRequest"]
 reason = "Shared bounded request decoding passes this typed shape to msgspec.json.decode for both Falcon batch handlers; Skylos does not follow that decoder reachability."

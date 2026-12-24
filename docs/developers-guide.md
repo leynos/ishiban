@@ -4061,6 +4061,11 @@ The dead-code configuration records the batch handler's exact bounded decoders
 and msgspec request type as runtime entry points; Falcon dispatch is not
 propagated by Skylos.
 
+Skylos 4.33.2 also treats a public method as live when a document names it. It
+skips each document over 300,000 bytes, which includes this guide, and stops
+after 2,000,000 bytes in total. Do not rely on that rescue. If a method that
+the code reaches is reported, add an exact entry point with its caller.
+
 Collector enrichment reaches `EnrichmentSweepExecutor.run_sweep` and
 `create_readers` through `CollectorEnricher._executor`; the sweep gives its
 counted workers to `run_bounded_workers`, and `opened_reader_ports` receives
