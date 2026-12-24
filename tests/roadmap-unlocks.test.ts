@@ -2,7 +2,7 @@
 import {expect, it} from 'bun:test';
 import {indexRoadmap} from '../src/ui/gist/model';
 import {unlocks} from '../src/ui/gist/unlocks';
-import {roadmapWithTasks} from './gist-roadmap-fixtures';
+import {roadmapDetail, roadmapWithTasks} from './gist-roadmap-fixtures';
 
 const repository = 'team/ortho-config';
 /** Qualify a local number so consumers can reuse the same anchor. */
@@ -91,22 +91,36 @@ it('drops requirements that the displayed export has met and leaves its inputs u
   expect(inputs).toEqual(before);
 });
 
+/** An open parent task whose one detail has its own checkbox. */
+const parent = (state: 'open' | 'done') => ({
+  number: '2.0.1',
+  title: 'Parent',
+  state: 'open' as const,
+  requires: [],
+  details: [roadmapDetail('2.0.1.1', state)]
+});
+
 it('treats a checked detail of an open task as met', () => {
-  const data = roadmapWithTasks([
-    {number: '2.0.1', title: 'Parent', state: 'open', requires: []},
-    {number: '2.0.2', title: 'Consumer', state: 'open', requires: ['2.0.1.1']}
-  ]);
-  const consumer = (state: 'open' | 'done') => {
-    const detail = {number: '2.0.1.1', title: 'Detail', state, requires: [], entries: [], details: []};
-    const phases = data.phases.map((phase) => ({
-      ...phase,
-      steps: phase.steps.map((step) => ({
-        ...step,
-        tasks: step.tasks.map((task) => (task.number === '2.0.1' ? {...task, details: [detail]} : task))
-      }))
-    }));
-    return unlocks(scope, indexRoadmap({...data, phases}, new Map())).scores.has(key(2));
+  const consumer = {number: '2.0.2', title: 'Consumer', state: 'open' as const, requires: ['2.0.1.1']};
+  const canStart = (state: 'open' | 'done') => {
+    const index = indexRoadmap(roadmapWithTasks([parent(state), consumer]), new Map());
+    return unlocks(scope, index).scores.has(key(2));
   };
-  expect(consumer('done')).toBe(true);
-  expect(consumer('open')).toBe(false);
+  expect(canStart('done')).toBe(true);
+  expect(canStart('open')).toBe(false);
+});
+
+it('earns nothing upstream while a consumer waits for one open detail', () => {
+  const upstream = indexRoadmap(roadmapWithTasks([parent('open')]), new Map());
+  const task = {number: '2.0.1', state: 'open' as const, requires: [], external_requires: []};
+  const portfolio = new Map([[repository, {tasks: [task], groups: {}}]]);
+  const score = (start: string) => {
+    const external_requires = [{project: 'OrthoConfig', start, end: null}];
+    const data = roadmapWithTasks([{number: '1.1.1', title: 'Ship', state: 'open', requires: [], external_requires}]);
+    const index = indexRoadmap(data, new Map(), new Map([['OrthoConfig', upstream]]));
+    return unlocks({...scope, repository: 'team/weaver', portfolio}, index, 'Ikarean').scores.get(key(1))?.score;
+  };
+  expect(score('2.0.1')).toBe(1);
+  // Checking the task does not check its detail, so the consumer may still wait.
+  expect(score('2.0.1.1')).toBe(0);
 });
