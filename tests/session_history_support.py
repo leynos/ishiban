@@ -45,16 +45,6 @@ class FakeTime:
     now: float = 100.0
     timers: list[FakeTimer] = dc.field(default_factory=list)
 
-    def clock(self) -> float:
-        """Report the scripted time.
-
-        Returns
-        -------
-        float
-            Seconds on the scripted clock.
-        """
-        return self.now
-
     def schedule(self, delay: float, callback: cabc.Callable[[], None]) -> FakeTimer:
         """Hold a callback until ``fire`` reaches it.
 
@@ -141,7 +131,7 @@ async def child_reader(
     if time_source is None:
         return SessionHistoryReader(reads), revision
     reader = SessionHistoryReader(
-        reads, clock=time_source.clock, schedule=time_source.schedule
+        reads, clock=lambda: time_source.now, schedule=time_source.schedule
     )
     return reader, revision
 
