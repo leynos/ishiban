@@ -34,7 +34,6 @@ from ishiban.studio_recovery import recovers_cache
 from ishiban.studio_responses import (
     LinkedRepositories,
     StudioResponse,
-    cached_outcome,
     missing_issue_response,
     studio_response,
 )
@@ -127,17 +126,6 @@ class StudioService:
             self._github = StudioGitHubSync(self.cache, transport)
             return self._github, None
 
-    async def _reuse(self, key: tuple[str, str], *, force: bool) -> SyncOutcome | None:
-        """Respect provider backoff even during an explicit refresh.
-
-        Returns
-        -------
-        SyncOutcome or None
-            Cached or stale result, or None when a read is due.
-        """
-        wm, now = await self.cache.read_watermark(*key), self.cache.clock.now_iso()
-        return cached_outcome(wm, now, force=force)
-
     async def _ensure_repositories(
         self, *, force: bool
     ) -> tuple[SyncOutcome | None, SyncOutcome | None]:
@@ -222,7 +210,7 @@ class StudioService:
             Outcome when executed, or ``None`` on a fresh cache hit.
         """
         ws_id = self._config.workspace_id
-        if reuse := await self._reuse((resource_kind, ws_id), force=force):
+        if reuse := await self._flights.reuse((resource_kind, ws_id), force=force):
             return reuse
         return await self._run_logged(
             "Studio Lody catalogue unavailable", (resource_kind, ws_id), runner
@@ -247,7 +235,7 @@ class StudioService:
             category = auth_category or "auth"
             LOGGER.warning("Studio GitHub sync unavailable category=%s", category)
             return SyncOutcome(freshness="stale", error_category=category)
-        if reuse := await self._reuse(key, force=force):
+        if reuse := await self._flights.reuse(key, force=force):
             return reuse
         return await self._run_logged(
             "Studio GitHub sync unavailable", key, lambda: runner(github)
