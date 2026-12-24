@@ -144,7 +144,7 @@ class Publications(typ.Protocol):
         ...
 
     async def forget(self, repository: str) -> None:
-        """Drop a result that must not answer another read."""
+        """Drop a result, and refuse the results of checks that began earlier."""
         ...
 
 
