@@ -152,9 +152,15 @@ class Roadmaps:
             # A superseded copy must not return on the next unforced read.
             self._recent.pop((repository, revision), None)
             if resolved.source is None or resolved.ref is None:
-                LOGGER.debug("Studio roadmap read outcome=absent")
+                LOGGER.debug(
+                    "Studio roadmap read outcome=absent revision=%s", revision.value
+                )
                 return RoadmapRead("missing")
-            LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
+            LOGGER.debug(
+                "Studio roadmap read outcome=%s revision=%s",
+                resolved.freshness,
+                revision.value,
+            )
             payload = browser_document(self._workspace, repository, resolved.source) | {
                 "revision": revision.value,
                 "refName": resolved.ref.name,

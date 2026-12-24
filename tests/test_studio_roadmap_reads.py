@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import functools
 import itertools
+import logging
 import typing as typ
 from unittest import mock
 
@@ -186,6 +187,46 @@ async def test_each_failure_has_a_fixed_label(
     message = f"Studio roadmap read unavailable category={category} revision=head"
     assert_warning_contract(
         caplog, [("ishiban.studio_roadmap", message)], secrets=[_PRIVATE, "a/b"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_release_names_its_revision(
+    store: RemoteCacheStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A release without a tag and commit is a protocol failure, not absence."""
+    result = await Roadmaps("w", store, support.ScriptedExporter()).refresh(
+        support.scripted_github(support.head_frame(_PRIVATE)),
+        "a/b",
+        is_forced=False,
+        revision=RoadmapRevision.RELEASE,
+    )
+    assert result.status == "unavailable", "Do not report a bad release as missing."
+    message = "Studio roadmap read unavailable category=protocol revision=release"
+    assert_warning_contract(
+        caplog, [("ishiban.studio_roadmap", message)], secrets=[_PRIVATE, "a/b"]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revision", list(RoadmapRevision))
+async def test_absence_names_its_revision(
+    store: RemoteCacheStore,
+    caplog: pytest.LogCaptureFixture,
+    revision: RoadmapRevision,
+) -> None:
+    """The debug record separates an absent release from an absent branch."""
+    reader = Roadmaps("w", store, support.ScriptedExporter())
+    with caplog.at_level(logging.DEBUG, logger="ishiban.studio_roadmap"):
+        await reader.refresh(
+            support.scripted_github(support.head_frame(None)),
+            "a/b",
+            is_forced=False,
+            revision=revision,
+        )
+    messages = [r.getMessage() for r in caplog.records if r.name.endswith("_roadmap")]
+    assert messages == [f"Studio roadmap read outcome=absent revision={revision}"], (
+        "Name the revision and nothing else, such as the repository."
     )
 
 
