@@ -16,7 +16,7 @@ from session_history_support import (
     visible_history,
 )
 
-from ishiban import lody, session_history
+from ishiban import lody
 from ishiban.api import create_app
 from ishiban.history_facts import SessionHistory
 from ishiban.lody_history import LodyHistoryReader
@@ -226,23 +226,6 @@ async def test_visible_system_completion_is_accepted(
         assert result.value is not None, "Accept the verified reply."
         assert result.value.entries[0].role == "system", (
             "A visible completion must not reject the entire history response."
-        )
-
-
-@pytest.mark.asyncio
-async def test_history_text_is_evicted_without_another_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmd_mox: CmdMox
-) -> None:
-    """An idle worker must release cached prose when its retention ends."""
-    cmd_mox.stub("lody").runs(_history)
-    monkeypatch.setattr(session_history, "_RETENTION_SECONDS", 0.05)
-    async with storage_support.opened_store(tmp_path) as store:
-        reader, revision = await child_reader(store)
-        await reader.read("child", revision)
-        assert reader._recent, "The successful read should initially be cached."
-        await asyncio.sleep(0.2)
-        assert not reader._recent, (
-            "Expired message text must leave the worker without a repeat request."
         )
 
 

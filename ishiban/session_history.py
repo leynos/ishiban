@@ -9,6 +9,7 @@ it. Every outcome is a ``ReadStatus``; the HTTP adapter chooses a status code.
 import asyncio
 import collections
 import dataclasses as dc
+import functools
 import time
 import typing as typ
 
@@ -31,6 +32,28 @@ _CAPACITY = 8
 _RETENTION_SECONDS = 15
 _SLOTS = 2
 DEADLINE_SECONDS = 30.0
+
+
+class ExpiryTimer(typ.Protocol):
+    """Withdraw one scheduled expiry, as ``asyncio.TimerHandle`` does."""
+
+    def cancel(self) -> None:
+        """Stop the callback from running."""
+        ...
+
+
+type TimerScheduler = cabc.Callable[[float, cabc.Callable[[], None]], ExpiryTimer]
+
+
+def _call_later(delay: float, callback: cabc.Callable[[], None]) -> ExpiryTimer:
+    """Schedule on whichever event loop is running when the entry is cached.
+
+    Returns
+    -------
+    ExpiryTimer
+        The loop's handle for this callback.
+    """
+    return asyncio.get_running_loop().call_later(delay, callback)
 
 
 class HistoryKey(typ.NamedTuple):
@@ -59,15 +82,18 @@ class SessionHistoryReader:
         *,
         clock: cabc.Callable[[], float] = time.monotonic,
         deadline_seconds: float = DEADLINE_SECONDS,
+        schedule: TimerScheduler = _call_later,
     ) -> None:
         """Reserve separate slots so history cannot starve other session reads.
 
         For example, two slow conversations leave activity reads unaffected.
-        The clock decides when a cached conversation expires, and the deadline
-        bounds one read including its wait for a slot.
+        The clock decides when a cached conversation expires, the scheduler
+        releases it when no read asks again, and the deadline bounds one read
+        including its wait for a slot.
         """
         self._deadline_seconds = deadline_seconds
         self._clock = clock
+        self._schedule = schedule
         self._events = reads.events
         self.workspace_id = reads.queries.workspace_id
         self._queries = reads.queries
@@ -76,7 +102,7 @@ class SessionHistoryReader:
         self._recent: collections.OrderedDict[HistoryKey, _Cached] = (
             collections.OrderedDict()
         )
-        self._expiry_timers: dict[HistoryKey, asyncio.TimerHandle] = {}
+        self._expiry_timers: dict[HistoryKey, ExpiryTimer] = {}
         self._active_loads: dict[HistoryKey, object] = {}
 
     def forget(self, session_id: str, revision: int) -> None:
@@ -234,8 +260,12 @@ class SessionHistoryReader:
             if removed_key not in self._recent:
                 self._cancel_expiry(removed_key)
                 self._events.history_outcome("session_history.cache_evicted")
-        self._expiry_timers[key] = asyncio.get_running_loop().call_later(
-            _RETENTION_SECONDS, self._expire, key, expires_at
+        self._expire_after(_RETENTION_SECONDS, key, expires_at)
+
+    def _expire_after(self, delay: float, key: HistoryKey, expires_at: float) -> None:
+        """Schedule one expiry whose callback holds no message text."""
+        self._expiry_timers[key] = self._schedule(
+            delay, functools.partial(self._expire, key, expires_at)
         )
 
     def _cancel_expiry(self, key: HistoryKey) -> None:
@@ -252,8 +282,6 @@ class SessionHistoryReader:
             return
         remaining = expires_at - self._clock()
         if remaining > 0:
-            self._expiry_timers[key] = asyncio.get_running_loop().call_later(
-                remaining, self._expire, key, expires_at
-            )
+            self._expire_after(remaining, key, expires_at)
             return
         del self._recent[key]
