@@ -679,8 +679,11 @@ The collector now publishes linked roadmaps. Its worker logs under
 - `Roadmap <check|discovery> unavailable category=<c>; retrying next pass.`,
   where `<c>` is `deadline`, `protocol`, `auth`, `not_installed`,
   `rate_limited`, `http`, `storage` or `os`;
-- `Roadmap export unavailable; retrying next pass.`, after an export that a
-  retry could improve. `ishiban.roadmap_exporter` records its category;
+- `Roadmap export unavailable; retrying next pass.`, after a check whose result
+  was not stored for good. The record before it names the cause. A transient
+  export has a category from `ishiban.roadmap_exporter`, and a lost permission
+  has `reason=access` from `ishiban.storage.remote_cache_roadmaps`. With
+  neither record, a later check by the API had already stored its result;
 - `Roadmap repository discovery <degraded|unavailable>.`, when a pass cannot
   confirm every linked repository; and
 - `Roadmap repositories retired count=<n>` at INFO, when a confirmed loss or a
