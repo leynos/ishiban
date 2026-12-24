@@ -212,6 +212,31 @@ async def test_discovery_rejects_invalid_page_before_publication(
     read.assert_awaited_once_with("selector", "lody")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        (Catalogue(workspace_id="w1", ok=False, sessions=[]), _INVALID_PAGE),
+        (
+            msgspec.DecodeError("private"),
+            r"^Catalogue response is malformed\.$",
+        ),
+    ],
+    ids=["unsuccessful", "malformed"],
+)
+async def test_offline_discovery_rejects_invalid_pages(
+    monkeypatch: pytest.MonkeyPatch,
+    outcome: Catalogue | msgspec.DecodeError,
+    message: str,
+) -> None:
+    """Validate Lody's local cache as strictly as an online reply."""
+    read = mock.AsyncMock(side_effect=[outcome])
+    monkeypatch.setattr(lody_source, "read_catalogue", read)
+    with pytest.raises(ProtocolError, match=message):
+        await lody_source.LodySource("selector").discover_offline()
+    read.assert_awaited_once_with("selector", "lody", offline=True)
+
+
 def test_malformed_catalogue_translates_decoder_failure() -> None:
     """Keep raw input out of the public message and preserve the decoder cause."""
     with pytest.raises(
