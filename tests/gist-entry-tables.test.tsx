@@ -5,6 +5,7 @@ import {Option, Schema} from 'effect';
 import {Inspector} from '../src/ui/gist/inspector';
 import {Ledger} from '../src/ui/gist/ledger';
 import {ExportSchema, type Data} from '../src/ui/gist/model';
+import {detailText} from '../src/ui/gist/search-text';
 import v3Export from './fixtures/mapsplice-export-v3.json';
 import {gistControls} from './gist-roadmap-fixtures';
 
@@ -97,4 +98,25 @@ it('lists step trailing tables among the inspected structured entries', () => {
       .map((cell) => cell.textContent)
   ).toEqual(['Deferred scope', 'Reason']);
   expect(within(table).getByRole('cell', {name: 'Task tables'})).toBeTruthy();
+});
+
+it('searches roadmap text and not the key names of the export', () => {
+  const data = tableRoadmap();
+  const rows = (query: string) => {
+    render(<Ledger data={data} controls={gistControls(data, '1.1.1')} filters={{query, filter: 'all'}} />);
+    const count = screen.queryAllByRole('button', {name: /^1\.1\.\d /}).length;
+    cleanup();
+    return count;
+  };
+  for (const key of ['"table"', 'header', 'rows', 'null', 'requires', 'entries'])
+    expect([key, rows(key)]).toEqual([key, 0]);
+  for (const text of ['Goals for this phase', 'read `tables`', 'deferred scope'])
+    expect([text, rows(text)]).toEqual([text, 2]);
+});
+
+it('searches nested notes and details', () => {
+  const nested = {key: 'Outer', value: '', entries: [{key: null, value: 'Buried note', entries: []}]};
+  const inner = {number: null, title: 'Deep', state: 'open', requires: [], entries: [nested], details: []} as const;
+  const outer = {...inner, number: '1.1.1.1', title: 'Shallow', entries: [], details: [inner]};
+  expect(detailText([outer])).toEqual(['1.1.1.1', 'Shallow', '', 'Deep', 'Outer', '', '', 'Buried note']);
 });

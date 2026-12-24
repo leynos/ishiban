@@ -610,7 +610,8 @@ operator tell the causes apart:
   (`ishiban.studio_roadmap`);
 - `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
   (`ishiban.roadmap_exporter`), where `<c>` is `deadline`, `os`, `oversized`,
-  `stream`, `signal`, `exit` or `format`, and `<o>` is `final` or `transient`;
+  `stream`, `signal`, `exit`, `format` or `table_width`, and `<o>` is `final` or
+  `transient`;
 - `Roadmap exporter unavailable category=unreadable`
   (`ishiban.roadmap_exporter`);
 - `Roadmap export not saved reason=access`

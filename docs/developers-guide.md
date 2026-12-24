@@ -3613,7 +3613,7 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os`                                                                                   |
-| `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable version 2 export                                 | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format outcome=final\|transient exit_code=<code\|None>`                                                              |
+| `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
 | `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
@@ -4656,14 +4656,17 @@ Accept a new Mapsplice export version in both places that check it.
 `format_version` with `FORMAT_VERSIONS`. `ExportSchema` in
 `src/ui/gist/model.ts` uses its own `FORMAT_VERSIONS`. Both accept versions 2
 and 3. Version 3 only adds `table` to each entry. The schema refuses a table
-row whose width differs from the header's.
+row whose width differs from the header's. The exporter rejects such a table
+first and logs `category=table_width`, because the browser cannot report why it
+fell back to Markdown.
 
 Render entry tables with `src/ui/gist/entry-table.tsx`. Use `PhrasingTable`
 inside a ledger heading button and `SemanticTable` everywhere else. `Entries`
 chooses between them: pass `isBlock` outside a button. The
 [cache design](studio-remote-cache-design.md) gives the reason. Show the
 `trailing` entries of a phase or step after its steps or tasks, and include
-them in search and in the inspector.
+them in search and in the inspector. Search reads `src/ui/gist/search-text.ts`,
+which lists the words a reader sees and never the export's key names.
 
 The same model indexes current Mapsplice task numbers for session
 cross-linking. Structural anchors are excluded from branch and title matches.

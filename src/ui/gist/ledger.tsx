@@ -1,6 +1,7 @@
 /** @file Render the nested phase, step, task and detail ledger. */
 import {PhrasingTable, SemanticTable} from './entry-table';
 import type {Anchor, Data, Detail, Entry, Filter, Index, Phase, Status, Step, Task} from './model';
+import {detailText, entryText} from './search-text';
 
 export interface Controls {
   index: Index;
@@ -137,20 +138,12 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
 function matches(task: Task, {step, phase}: {step: Step; phase: Phase}, index: Index, {filter, query}: Filters) {
   if (filter !== 'all' && filter !== index.status(task)) return false;
   if (!query) return true;
-  const source = [
-    phase.title,
-    step.title,
-    step.question,
-    task.number,
-    task.title,
-    ...phase.entries,
-    ...phase.trailing,
-    ...step.entries,
-    ...step.trailing,
-    ...task.entries,
-    ...task.details
-  ];
-  return JSON.stringify(source).toLowerCase().includes(query.toLowerCase());
+  const wanted = query.toLowerCase();
+  const notes = [...phase.entries, ...phase.trailing, ...step.entries, ...step.trailing, ...task.entries];
+  const headings = [phase.title, step.title, step.question ?? '', task.number, task.title];
+  return [...headings, ...entryText(notes), ...detailText(task.details)].some((text) =>
+    text.toLowerCase().includes(wanted)
+  );
 }
 /** Show content written after a step's tasks or a phase's steps, such as deferred scope. */
 function Trailing({entries}: {entries: readonly Entry[]}) {

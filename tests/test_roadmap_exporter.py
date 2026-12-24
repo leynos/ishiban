@@ -252,3 +252,22 @@ async def test_non_integer_format_version_returns_no_export(
     )
     outcome = await _export_through_shim(tmp_path)
     assert outcome == (None, True), "Non-integer versions must return no export."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cells", [["1.1"], ["1.1", "Read", "extra"]])
+async def test_an_uneven_table_is_rejected_with_its_reason(
+    tmp_path: Path,
+    cmd_mox: CmdMox,
+    caplog: pytest.LogCaptureFixture,
+    cells: list[str],
+) -> None:
+    """Log why the page falls back to Markdown, since the browser cannot."""
+    payload = V3_EXPORT.replace(
+        '["1.1", "Read `tables`"]', msgspec.json.encode(cells).decode()
+    )
+    assert payload != V3_EXPORT, "The fixture must contain the row to change."
+    cmd_mox.stub("mapsplice").returns(stdout=payload)
+    outcome = await _export_through_shim(tmp_path)
+    _assert_rejection(caplog, "category=table_width outcome=final exit_code=0")
+    assert outcome == (None, True), "The same binary would write the same table."
