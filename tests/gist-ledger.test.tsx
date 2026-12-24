@@ -54,7 +54,7 @@ it.each([
   expect(visibleTasks()).toEqual(expected);
   expect(screen.getAllByText('1/3 · 33%').length).toBeGreaterThan(0);
   expect(screen.getByText('1/3 tasks')).toBeTruthy();
-  expect(statusTotals()).toEqual(['1 done', '0 in flight', '1 blocked', '1 ready']);
+  expect(statusTotals()).toEqual(['1 done', '0 in flight', '1 blocked', '1 ready', '0 unverified']);
 });
 
 it('draws the same completed share for the roadmap and its phase', () => {
