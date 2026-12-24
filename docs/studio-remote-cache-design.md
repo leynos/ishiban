@@ -271,7 +271,9 @@ workspace catalogues:
      `--agent-role` overrides `--machine`, `--agent-config`, `--mode`,
      `--model`, and `--config-option` (`GAP-004`). Caching `lody_projects`
      (`kind: 'local' | 'github'`) allows the UI to enable `--worktree` only
-     when a local project is selected.
+     when a local project is selected. A session created with `--parent` reuses
+     its parent's repository, project and branch, so the builder then omits
+     `--repo`, `--local-project`, `--worktree` and `--branch`.
   3. `lody machine list --json` returns `availability`, `protocolCapabilities`,
      and `quota` (`provider`, `agentConfigId`, `usedPercent`, `exhausted`,
      `resetsAt`), which directly informs machine selection in the dispatch rail.
