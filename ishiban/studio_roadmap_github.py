@@ -6,14 +6,12 @@ then address that exact commit, so the text and the cache key cannot disagree.
 ``GitHubRoadmaps`` sends the queries and records the quota that each one used.
 """
 
-import asyncio
 import dataclasses as dc
 import re
 import typing as typ
 
 import msgspec
 
-from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
 from ishiban.studio_github_readers import record_graphql_quota
 
@@ -245,9 +243,10 @@ def decode_documents(body: bytes, repository: str) -> tuple[str, ...]:
 class GitHubRoadmaps:
     """Read commits and text for one roadmap refresh, for example of a/b.
 
-    ``text`` and ``documents`` fit the ``text`` and ``discover`` ports of
-    ``ResolutionPorts``. ``ref`` fits its port once it is bound to a
-    ``RoadmapRevision``. Each call spends quota.
+    ``text`` fits the ``text`` port of ``ResolutionPorts``. ``ref`` fits its
+    port once it is bound to a ``RoadmapRevision``, and ``documents`` fits
+    ``discover`` once ``list_documents`` handles its failures. Each call spends
+    quota.
     """
 
     transport: GitHubAppTransport
@@ -266,23 +265,17 @@ class GitHubRoadmaps:
         body = await self._query(repository, REVISION_QUERIES[revision])
         return decode_revision(body, repository, revision)
 
-    async def documents(self, key: RoadmapKey) -> tuple[str, ...] | None:
-        """Keep optional discovery failures independent of the roadmap export.
+    async def documents(self, key: RoadmapKey) -> tuple[str, ...]:
+        """List the regular files directly under ``docs`` at the keyed commit.
 
         Returns
         -------
-        tuple or None
-            Verified names or a retryable gap, for example after a timeout.
+        tuple
+            Verified names, or none when the directory does not exist.
         """
         expression = f"{key.commit_oid}:docs"
-        try:
-            async with asyncio.timeout(5):
-                body = await self._query(
-                    key.repository, DIRECTORY_QUERY, expression=expression
-                )
-                return decode_documents(body, key.repository)
-        except GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError:
-            return None
+        body = await self._query(key.repository, DIRECTORY_QUERY, expression=expression)
+        return decode_documents(body, key.repository)
 
     async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
         """Read one path at the keyed commit.
