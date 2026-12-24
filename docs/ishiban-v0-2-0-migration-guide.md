@@ -115,14 +115,35 @@ The page needs two things that earlier versions did not use:
 - The GitHub App installation needs read access to repository contents. Without
   it, the page reports that the roadmap is unavailable.
 - The structured view needs a `mapsplice` executable with version 2, 3 or 4 JSON
-  export on the path of `ishiban serve`. Without one, the page shows a simpler
-  numbered outline of the same Markdown.
+  export. Put the same one on the paths of `ishiban collect` and
+  `ishiban serve`. Without one, the page shows a simpler numbered outline of
+  the same Markdown.
 
 Saved templates and project settings are Markdown files under
 `~/.config/ishiban`, or the directory given by `--config-directory`. Back them
 up with the rest of that directory. They can contain private instructions. The
 cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
 [Turn a roadmap task into a prompt](users-guide.md#turn-a-roadmap-task-into-a-prompt).
+
+## Roadmap collection and navigation
+
+`ishiban collect` now checks the roadmaps of accessible linked repositories in
+the background. The page reads the copies that it publishes, so opening the
+page no longer requests every linked roadmap. Give `collect` and `serve` the
+same `--cache-directory`, or let both use the default. `--no-github` also turns
+off this collection. The page then checks a roadmap when it is opened.
+
+The page has these new controls:
+
+- Back and Forward retrace project and task selections, and the address can be
+  shared.
+- The page reopens the last project in each workspace, and remembers the view,
+  the filters and the dependency revisions.
+- Each task has a menu. It opens the source line, copies the task, opens the
+  linked Lody session or opens the task's execution plan.
+
+See
+[Compare projects and inspect progress](users-guide.md#compare-projects-and-inspect-progress).
 
 ## Roadmap tables and notes
 

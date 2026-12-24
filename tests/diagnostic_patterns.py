@@ -74,6 +74,22 @@ WARNING_PATTERNS = {
             r"|storage|os) revision=(?:head|main|release)\Z"
         ),
     ),
+    "ishiban.studio_execplan": (
+        re.compile(
+            r"Studio plan lookup unavailable "
+            r"category=(?:deadline|protocol|auth|not_installed|rate_limited|http"
+            r"|storage|os)\Z"
+        ),
+    ),
+    "ishiban.collector_roadmaps": (
+        re.compile(r"Roadmap repository discovery (?:degraded|unavailable)\.\Z"),
+        re.compile(r"Roadmap export unavailable; retrying next pass\.\Z"),
+        re.compile(
+            r"Roadmap (?:check|discovery) unavailable "
+            r"category=(?:deadline|protocol|auth|not_installed|rate_limited|http"
+            r"|storage|os); retrying next pass\.\Z"
+        ),
+    ),
     "ishiban.roadmap_exporter": (
         re.compile(r"Roadmap exporter unavailable category=unreadable\Z"),
         re.compile(

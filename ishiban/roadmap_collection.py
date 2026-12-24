@@ -42,7 +42,12 @@ class _Checkpoint:
 
 
 class RoadmapCollection:
-    """Track just the current workspace's permitted repositories."""
+    """Track when each repository was last checked, and what its feed showed.
+
+    The caller must pass only repositories whose access it has just confirmed,
+    because this class cannot check access. For example, ``collect_pass``
+    passes ``LinkedRepositories.accessible``.
+    """
 
     def __init__(self, feed: ChangeFeed, publisher: RoadmapPublisher) -> None:
         """Bind effect ports without opening a connection or reading a clock."""
@@ -50,13 +55,21 @@ class RoadmapCollection:
         self._publisher = publisher
         self._seen: dict[str, _Checkpoint] = {}
 
-    def retire(self, has_lost: cabc.Callable[[str], bool]) -> None:
+    def retire(self, has_lost: cabc.Callable[[str], bool]) -> int:
         """Forget repositories known to be gone so relinking checks them afresh.
 
         The caller must confirm the loss. For example, an outage keeps every
         validator, push and deadline for the next successful discovery.
+
+        Returns
+        -------
+        int
+            Number of repositories forgotten.
         """
-        self._seen = {k: v for k, v in self._seen.items() if not has_lost(k)}
+        kept = {k: v for k, v in self._seen.items() if not has_lost(k)}
+        count = len(self._seen) - len(kept)
+        self._seen = kept
+        return count
 
     async def check(self, repository: str, now: float) -> bool:
         """Check on admission, after a push and periodically to cover gaps.

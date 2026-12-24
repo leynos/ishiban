@@ -27,6 +27,15 @@ class RoadmapRevision(enum.StrEnum):
     MAIN = "main"
     RELEASE = "release"
 
+    @property
+    def is_answered_by_commit(self) -> bool:
+        """Whether a stored commit answers a read without asking GitHub.
+
+        A branch keeps its name, so its stored commit describes it. A release
+        does not: the page must name its tag, which only GitHub can confirm.
+        """
+        return self is not RoadmapRevision.RELEASE
+
 
 def parse_revision(value: str) -> RoadmapRevision:
     """Name the requested revision, for example ``"release"``.
