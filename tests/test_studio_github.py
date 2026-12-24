@@ -4,6 +4,7 @@ import typing as typ
 
 import httpx2
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from studio_support import LEAK_MARKER, app_transport, studio_transport
 from test_github_pr_support import make_installation_payload
 
@@ -153,6 +154,53 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
     finally:
         await transport.close()
         await cache.close()
+
+
+@pytest.mark.parametrize(
+    ("start", "label"), [("2.1", "0/1 · 0%"), (2, "Markdown only")]
+)
+@pytest.mark.asyncio
+async def test_an_unreadable_stored_export_is_logged_once(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    start: object,
+    label: str,
+) -> None:
+    """Say why a picker entry lost its totals, without the export's text."""
+    cache = RemoteCacheStore(tmp_path / "cache")
+    await cache.initialize()
+    transport = studio_transport(calls=[])
+    try:
+        await replace_workspace_repositories(
+            cache,
+            _WS,
+            [CachedWorkspaceRepoLink("leynos/ishiban", 1, is_private=False)],
+            _NOW,
+        )
+        await StudioGitHubSync(cache, transport).sync_installations(_WS)
+        selector = {"project": "Weaver", "start": start}
+        task = {"number": "1.1.1", "external_requires": [selector]}
+        phase = {"number": "1", "steps": [{"number": "1.1", "tasks": [task]}]}
+        await SharedPublications(cache, _NOW).save(
+            RoadmapKey("leynos/ishiban", "commit", "hash"),
+            RoadmapSource("roadmap.md", "blob", "text", {"phases": [phase]}),
+        )
+        labels = _progress_labels(await read_cached_repositories(cache, _WS))
+    finally:
+        await transport.close()
+        await cache.close()
+    assert labels == {"leynos/ishiban": label}, "Keep the repository in the picker."
+    assert_warning_contract(
+        caplog,
+        [
+            (
+                "ishiban.studio_github_readers",
+                "Roadmap summary unavailable category=malformed_export",
+            )
+        ]
+        * (not isinstance(start, str)),
+        secrets=["Weaver", "leynos/ishiban", "1.1.1"],
+    )
 
 
 def _progress_labels(repos: list[dict[str, object]]) -> dict[object, object]:
