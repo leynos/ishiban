@@ -2,6 +2,7 @@
 
 import dataclasses as dc
 import decimal
+import itertools
 
 import msgspec
 import pytest
@@ -154,6 +155,38 @@ def _encode(roadmap: dict[str, dict[str, list[_Drawn]]]) -> str:
     return msgspec.json.encode({"phases": phases}).decode()
 
 
+def _grouped(roadmap: dict[str, dict[str, list[_Drawn]]]) -> dict[str, list[_Drawn]]:
+    """List the tasks under each step and phase.
+
+    Returns
+    -------
+    dict
+        For example, both ``1.1`` and ``1`` name the task ``1.1.1``.
+    """
+    steps = {step: tasks for phase in roadmap.values() for step, tasks in phase.items()}
+    phases = {
+        number: list(itertools.chain.from_iterable(phase.values()))
+        for number, phase in roadmap.items()
+    }
+    return steps | phases
+
+
+def _completed(groups: dict[str, list[_Drawn]]) -> set[str]:
+    """Name the tasks that are done, and the groups that hold no other task.
+
+    Returns
+    -------
+    set[str]
+        Every number that satisfies a requirement; an empty group never does.
+    """
+    done = {t.number for tasks in groups.values() for t in tasks if t.state == "done"}
+    return done | {
+        number
+        for number, tasks in groups.items()
+        if tasks and {task.number for task in tasks} <= done
+    }
+
+
 def _expected(roadmap: dict[str, dict[str, list[_Drawn]]]) -> dict[str, object]:
     """State the picker rules independently of the implementation.
 
@@ -162,29 +195,19 @@ def _expected(roadmap: dict[str, dict[str, list[_Drawn]]]) -> dict[str, object]:
     dict
         The summary that the generated roadmap must produce.
     """
-    groups = {
-        step: tasks for steps in roadmap.values() for step, tasks in steps.items()
-    }
-    groups |= {
-        phase: [task for tasks in steps.values() for task in tasks]
-        for phase, steps in roadmap.items()
-    }
+    groups = _grouped(roadmap)
+    complete = _completed(groups)
     every = [task for phase in roadmap for task in groups[phase]]
-    done = {task.number for task in every if task.state == "done"}
-    complete = done | {
-        number
-        for number, tasks in groups.items()
-        if tasks and all(task.state == "done" for task in tasks)
-    }
+    done = sum(task.state == "done" for task in every)
     unblocked = [
         task
         for task in every
         if task.state == "open" and set(task.requires) <= complete
     ]
-    share = decimal.Decimal(100 * len(done)) / max(len(every), 1)
+    share = decimal.Decimal(100 * done) / max(len(every), 1)
     percent = share.quantize(decimal.Decimal(1), rounding=decimal.ROUND_HALF_UP)
     return {
-        "roadmapProgress": f"{len(done)}/{len(every)} · {percent}%",
+        "roadmapProgress": f"{done}/{len(every)} · {percent}%",
         "roadmapReady": [t.number for t in unblocked if not t.external_requires],
         "roadmapUnverified": any(t.external_requires for t in unblocked),
     }
