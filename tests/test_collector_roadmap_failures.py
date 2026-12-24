@@ -18,8 +18,8 @@ from ishiban.collector_roadmaps import RoadmapSchedule, collect_pass
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.repository_access import LinkedRepositories, RepositoryStatus
 from ishiban.roadmap_collection import RoadmapCollection
+from ishiban.storage.remote_cache_repositories import repository_statuses
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_github_readers import repository_statuses
 from ishiban.studio_service import StudioService
 
 if typ.TYPE_CHECKING:
