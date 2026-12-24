@@ -91,6 +91,30 @@ names, including the optional Rust extension lookup, remain outside this check.
 Keep the direct Python allowlists, TypeScript import tests and behavioural
 checks for ownership, replay and cancellation.
 
+Two further sections of `architecture.toml` record what the groups alone
+cannot. A `[[tool.hecate.assertions]]` table states the decision expected for
+one source and target. For example, `ishiban.workflow` must stay forbidden from
+importing `falcon`. If a group edit permits that, the gate fails with `HEC003`
+before any code uses the permission. Change an assertion only when the boundary
+itself is meant to move.
+
+A `[[tool.hecate.obligations]]` table names a step that production code must be
+able to reach. `ishiban.cli.collect` must enter the state-directory lock, and
+await the store's `initialize` and `close`. Removing one of these fails with
+`HEC004`, even when the step's own tests still pass. If a refactor moves a
+step, update the obligation's `root` or `target` in the same change. An
+`unknown` outcome also fails: it means that Hecate could not follow the code,
+not that the step is missing.
+
+An obligation shows that a path exists. It does not show that the path runs,
+runs once or runs in order, so the collector's behavioural tests stay
+necessary. The call to `Collector.run` has no obligation: Hecate reports it as
+`unknown`, because it cannot establish which object `Collector.primary` returns.
+
+Keep both sections after the groups. The small-package gate tests copy only the
+groups, because the assertions and obligations name real modules. Tests that
+break a startup step or widen a permission use a copy of the whole package.
+
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.
 

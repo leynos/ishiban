@@ -45,7 +45,7 @@ PYTHON_TARGETS_FROM_GIT := $(if $(filter undefined,$(origin PYTHON_TARGETS)),1,0
 PYTHON_TARGETS ?=
 RUFF_VERSION ?= 0.16.8
 TY_VERSION ?= 0.0.56
-HECATE_REF ?= 8b2b88bdb93a6226f6252cce305a19e5bf86977e
+HECATE_REF ?= 6522cb4e774369b38eb675dd2426fd86efea9786
 HECATE_SPEC = git+https://github.com/leynos/hecate.git@$(HECATE_REF)
 LINT_PYTHON ?= 3.14
 RUFF = $(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) --from 'ruff==$(RUFF_VERSION)' -- ruff

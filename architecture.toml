@@ -441,3 +441,60 @@ allowed = [
   "background",
   "observer_health",
 ]
+
+# Assertions pin what the groups above must decide, even before such an import
+# exists. The gate tests copy only the groups, so keep these sections last.
+[[tool.hecate.assertions]]
+name = "Board policy stays independent of HTTP"
+source = "ishiban.workflow"
+target = "falcon"
+expect = "forbidden"
+
+[[tool.hecate.assertions]]
+name = "Public projections stay independent of storage"
+source = "ishiban.public_projection"
+target = "ishiban.storage.store"
+expect = "forbidden"
+
+[[tool.hecate.assertions]]
+name = "Session read ports stay independent of Lody"
+source = "ishiban.session_read_ports"
+target = "ishiban.lody"
+expect = "forbidden"
+
+[[tool.hecate.assertions]]
+name = "Storage stays independent of Lody"
+source = "ishiban.storage.store"
+target = "ishiban.lody"
+expect = "forbidden"
+
+[[tool.hecate.assertions]]
+name = "Lody decoding stays independent of storage"
+source = "ishiban.lody"
+target = "ishiban.storage.store"
+expect = "forbidden"
+
+[[tool.hecate.assertions]]
+name = "The command line wires storage"
+source = "ishiban.cli"
+target = "ishiban.storage.store"
+expect = "allowed"
+
+# Obligations name startup steps that production code must reach.
+[[tool.hecate.obligations]]
+name = "Collection holds the state-directory lock"
+root = "ishiban.cli.collect"
+target = "ishiban.collector_wiring.collector_lock"
+action = "enter"
+
+[[tool.hecate.obligations]]
+name = "Collection prepares the store"
+root = "ishiban.cli.collect"
+target = "ishiban.storage.store.Store.initialize"
+action = "await"
+
+[[tool.hecate.obligations]]
+name = "Collection closes the store"
+root = "ishiban.cli.collect"
+target = "ishiban.storage.store.Store.close"
+action = "await"
