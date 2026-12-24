@@ -34,7 +34,8 @@ This page locates the proof of concept's runtime components and verification.
   `src/ui/issue-studio/prompt-bank.tsx`.
 - `ishiban/collector_roadmaps.py` runs the background roadmap task, and
   `roadmap_collection.py` decides when each repository needs a check.
-  `studio_roadmap.py` serves linked documents to the API and the collector.
+  `studio_roadmap.py` serves linked documents to the API and the collector,
+  through the adapters that `studio_config.py` binds to it.
   `studio_roadmap_reads.py` reads them from GitHub, `studio_roadmap_github.py`
   decodes the replies and `studio_roadmap_results.py` describes the outcome for
   the browser and the log. `studio_execplan.py` finds the execution plan for

@@ -4641,24 +4641,31 @@ free of adapters.
 
 ### Reading a roadmap
 
-`StudioService.get_roadmap` checks workspace access, then asks one `Roadmaps`
-reader. It takes a revision, a `RoadmapRevision` from `roadmap_resolution.py`:
-`head` (the default branch, and the default argument), `main` or `release` (the
-latest published release). `studio_api.py` parses the `revision` query
-parameter with `parse_revision` and answers HTTP 400 for any other value. The
-service parses it again, so an untyped caller cannot reach GitHub with one.
+`StudioService.get_roadmap` checks workspace access, then reads through one
+reader that `studio_config.compose_roadmaps` builds. The collector builds its
+own the same way. A read takes a revision, a `RoadmapRevision` from
+`roadmap_resolution.py`: `head` (the default branch, and the default argument),
+`main` or `release` (the latest published release). `studio_api.py` parses the
+`revision` query parameter with `parse_revision` and answers HTTP 400 for any
+other value. The service parses it again, so an untyped caller cannot reach
+GitHub with one.
 
 The shared cache keys each copy by (repository, revision), so one revision
-never answers for another. `Roadmaps` binds the revision to
+never answers for another. Composition binds the revision to
 `GitHubRoadmaps.ref` to make the `ResolutionPorts.ref` port, which takes only
 the repository and returns a `RoadmapRef` or None. `Resolution.ref` carries
 that name and commit to the response as `refName` and `commitOid`.
 
 The reader has these parts:
 
-- `Roadmaps.recent` is a query over the shared cache. It never calls GitHub.
-- `Roadmaps.refresh` is the command. It holds the reader's lock, builds
-  `ResolutionPorts` and calls `ResolutionPorts.refresh`.
+- `CachedRoadmaps.recent` is a query over the shared cache. It holds only the
+  exporter's identity, the publications of a revision and the workspace, so it
+  cannot reach GitHub. A `RoadmapRefresher` exposes it as `cached`.
+- `RoadmapRefresher.refresh` and `collect` are the commands. They hold the
+  reader's lock and call `ResolutionPorts.refresh`. The ports come from
+  composition as a factory, because the transport, the revision and the start
+  time of a check vary for each call. `studio_roadmap.py` imports neither the
+  GitHub reads nor the stored exports, and `architecture.toml` enforces that.
 - `roadmap_resolution.py` decides whether the stored export for this commit and
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
@@ -4684,8 +4691,8 @@ The reader has these parts:
   either limit fails the export, and the page shows the Markdown outline. An
   output overrun (`OutputBoundError`) is final, but a broken output stream or a
   child ended by a signal is transient. `StudioServiceConfig.exporter` accepts
-  any `RoadmapExporter` and names `MapspliceExporter` by default. `Roadmaps`
-  itself has no default.
+  any `RoadmapExporter` and names `MapspliceExporter` by default.
+  `compose_roadmaps` takes the exporter from that configuration.
 
 Return a `RoadmapRead` for each expected outcome. Only `studio_api.py` chooses
 an HTTP status. Mark an outcome `is_final=False` when the same commit and
@@ -4695,7 +4702,8 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 
 `studio_roadmap_results.py` describes an outcome without performing a read:
 `RoadmapRead`, the `browser_document` wire format and the fixed
-`failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
+`failure_category` labels. `studio_roadmap.py` keeps only reuse, locking and
+logging.
 
 `studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
 performs no I/O. `architecture.toml` forbids the routes from importing it.
