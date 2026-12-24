@@ -67,6 +67,34 @@ groups. Put a rule over plain values in the matching facts group, such as
 Convert a cached record to JSON in `studio_payloads.py`. Only `studio_http` can
 import Falcon, and only the prompt modules can import Jinja or YAML.
 
+These modules exchange cached GitHub data. All SQL for it stays in
+`ishiban/storage/remote_cache*`:
+
+- `github_facts.py` defines plain values without transport, SQL or HTTP types.
+  Decoders return `IssueFacts` and `CommentFacts` for a cache write. The cache
+  returns `IssueRecord`, `CommentRecord`, `IssueDetailRecord` and
+  `RepositoryRecord`. `RepositoryAccess` carries one access decision.
+  `GraphqlQuota` is the protocol for a remaining quota. `IssueQueryFilters` and
+  `matches_issue_filters` select issues without a query.
+- `storage/remote_cache_issue_reads.py` reads issues through
+  `list_cached_issues` and `read_cached_issue_detail`.
+- `storage/remote_cache_repositories.py` reads repositories through
+  `read_cached_repositories` and `repository_statuses`.
+  `reconcile_repository_access` applies every access decision in one
+  transaction, and `record_graphql_quota` stores the points left.
+
+Place a new Studio module in one of these groups, or add a group to
+`architecture.toml` and to the table in ADR 0021:
+
+- `studio_providers` synchronizes GitHub and Lody data into the cache.
+- `studio_workers` runs the collector's roadmap and event log workers.
+- `roadmap_service` reuses, locks, logs and shapes roadmap reads.
+- `roadmap_storage` stores roadmap exports apart from the rest of the cache.
+- `cache_clock` holds the cache's time source, so configuration can replace it.
+- `prompt_rendering` applies the YAML limits and the Jinja sandbox.
+- `prompt_bank` checks revisions before it saves a template.
+- `prompt_files` reads and writes the prompt files.
+
 Two dependencies remain advisory. Domain serialization uses `msgspec` under
 [ADR 0010](adrs/adr-0010-domain-serialization-boundary.md). The observer
 diagnostics adapter uses `storage_call` and `StorageUnavailableError` from
