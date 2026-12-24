@@ -9,10 +9,7 @@ from http import HTTPStatus
 
 import sqlalchemy as sa
 
-from ishiban.github_app_config import (
-    GitHubAppError,
-    GitHubNotInstalledError,
-)
+from ishiban.github_app_config import GitHubAppError, GitHubNotInstalledError
 from ishiban.github_app_limits import raise_for_graphql_limit
 from ishiban.protocol import ProtocolError
 from ishiban.storage.remote_cache import (
@@ -129,11 +126,7 @@ class StudioGitHubSync:
             return SyncOutcome(
                 freshness="stale",
                 error_category=PARTIAL_ACCESS,
-                unverified_owners=frozenset(
-                    info.account_login.lower()
-                    for info in installations
-                    if info.installation_id in inventory.failed
-                ),
+                unverified_owners=inventory.unread_owners(installations),
             )
         await self._store.write_watermark(
             SyncWatermark(

@@ -79,7 +79,7 @@ def test_an_undecodable_export_falls_back_to_the_cached_label(
     }, "Only the fallback label is known."
 
 
-@dc.dataclass(frozen=True)
+@dc.dataclass(frozen=True, slots=True)
 class _Drawn:
     """One generated task and the number of the step that holds it."""
 
