@@ -70,20 +70,21 @@ def split_document(source: str) -> tuple[dict[str, object], str]:
     return options(text[4 : 4 + end.start()]), text[4 + end.end() :]
 
 
-def readable_settings(source: str) -> dict[str, object]:
-    """Read a document's settings, or none when its header is invalid.
+def readable_settings(source: str) -> dict[str, object] | None:
+    """Read a document's settings, telling an invalid header from an empty one.
 
     A template with a broken header must still open for repair in the editor.
 
     Returns
     -------
-    dict
-        For example, ``{"references": ["docs/design.md"]}``.
+    dict or None
+        For example, ``{"references": ["docs/design.md"]}``. An absent header
+        gives no settings, and one that cannot be read gives None.
     """
     try:
         return split_document(source)[0]
     except ValueError, yaml.YAMLError:
-        return {}
+        return None
 
 
 def format_options(settings: cabc.Mapping[str, object]) -> str:

@@ -254,7 +254,7 @@ async def test_a_listing_is_read_until_it_succeeds_and_then_kept(
     world = _World()
     for commit, binary, outcome in steps:
         listings = {"failed": None, "empty": (), "found": (f"{commit}.md",)}
-        world.commit, world.binaries = commit, [binary]
+        world.commit, world.binaries[:] = commit, [binary]
         world.listing, world.listed = listings[outcome], []
         hit = await world.lookup(RoadmapKey("a/b", commit, binary.sha256))
         kept = hit.source.documents if hit and hit.source else None

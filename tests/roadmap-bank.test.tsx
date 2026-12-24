@@ -11,10 +11,10 @@ afterEach(() => {
   globalThis.fetch = original;
 });
 /** Mount a fresh editor for the same source revision. */
-function mount() {
+function mount(suggestions: readonly string[] | null = ['docs/discovered.md']) {
   return render(
     <PromptBank
-      suggestions={['docs/discovered.md']}
+      suggestions={suggestions}
       repository={scope.repository}
       workspace="ws"
       path="docs/roadmap.md"
@@ -40,6 +40,7 @@ it('previews and remembers a chosen template and project references', async () =
     builtins: ['Plan'],
     revision: '1',
     options: '',
+    documents: {source: 'project', fallback: 'project'},
     references: ['docs/a.md']
   };
   const saves: unknown[] = [];
@@ -68,12 +69,8 @@ it('previews and remembers a chosen template and project references', async () =
   await waitFor(() => expect(document.querySelector('output')?.textContent).toBe('review body'));
 });
 
-it.each([
-  {references: null, inheritDocuments: false},
-  {references: [], inheritDocuments: false},
-  {references: null, inheritDocuments: true}
-])('seeds editable paths while respecting inheritance %o', async (settings) => {
-  const user = userEvent.setup();
+/** Serve one bank whose preview echoes the references that the editor sent. */
+function serveBank(settings: {references: readonly string[] | null; documents: {source: string; fallback: string}}) {
   const read = mock((_url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') {
       const {references} = JSON.parse(String(init.body));
@@ -92,15 +89,58 @@ it.each([
     );
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
+}
+/** Find the document list and the choice to inherit the template's documents. */
+function documentControls() {
+  return {
+    field: screen.getByLabelText<HTMLTextAreaElement>('Reference documents'),
+    inheritance: screen.getByLabelText<HTMLInputElement>('Use template documents')
+  };
+}
+const inheriting = {source: 'template', fallback: 'template'};
+const undecided = {source: 'discovered', fallback: 'template'};
+const saidNone = {source: 'discovered', fallback: 'project'};
+
+it.each([
+  {references: null, documents: undecided},
+  {references: [], documents: saidNone},
+  {references: null, documents: inheriting}
+])('seeds editable paths while respecting inheritance %o', async (settings) => {
+  const user = userEvent.setup();
+  serveBank(settings);
   mount();
   await user.click(await screen.findByText('Project defaults and documents'));
-  const field = screen.getByLabelText<HTMLTextAreaElement>('Reference documents');
+  const {field, inheritance} = documentControls();
+  const isInheriting = settings.documents.source === 'template';
   expect(field.value).toBe('docs/discovered.md');
-  expect(field.disabled).toBe(settings.inheritDocuments);
-  const expected = settings.inheritDocuments ? 'null' : '["docs/discovered.md"]';
+  expect(field.disabled).toBe(isInheriting);
+  const expected = isInheriting ? 'null' : '["docs/discovered.md"]';
   await waitFor(() => expect(document.querySelector('output')?.textContent).toBe(expected));
-  if (settings.inheritDocuments) await user.click(screen.getByLabelText('Use template documents'));
+  if (isInheriting) await user.click(inheritance);
   await user.clear(field);
   await waitFor(() => expect(document.querySelector('output')?.textContent).toBe('[]'));
   expect(field.value).toBe('');
+});
+
+it.each([
+  {suggestions: null, documents: undecided, isInheriting: true, status: true},
+  {suggestions: null, documents: saidNone, isInheriting: false, status: true},
+  {suggestions: null, documents: inheriting, isInheriting: true, status: false},
+  {suggestions: [], documents: undecided, isInheriting: true, status: false},
+  {suggestions: [], documents: saidNone, isInheriting: false, status: false}
+])('uses the fallback when discovery offers no documents %o', async ({
+  suggestions,
+  documents,
+  isInheriting,
+  status
+}) => {
+  serveBank({references: documents === saidNone ? [] : null, documents});
+  mount(suggestions);
+  await userEvent.setup().click(await screen.findByText('Project defaults and documents'));
+  const {field, inheritance} = documentControls();
+  expect(inheritance.checked).toBe(isInheriting);
+  expect(field.disabled).toBe(isInheriting);
+  expect(field.value).toBe('');
+  expect(!!screen.queryByText(/Document discovery unavailable/)).toBe(status);
+  await waitFor(() => expect(document.querySelector('output')?.textContent).toBe(isInheriting ? 'null' : '[]'));
 });

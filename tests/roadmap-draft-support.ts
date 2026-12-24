@@ -10,4 +10,10 @@ export const task = {
   section: 'Phase'
 };
 /** Bank fields that every read returns; each test names its own templates. */
-export const emptyBank = {...scope, revision: '1', options: '', references: []};
+export const emptyBank = {
+  ...scope,
+  revision: '1',
+  options: '',
+  documents: {source: 'discovered', fallback: 'project'},
+  references: []
+};
