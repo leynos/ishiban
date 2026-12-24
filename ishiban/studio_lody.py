@@ -57,6 +57,7 @@ LODY_CATALOGUE_DEADLINE_SECONDS = 30.0
 LODY_CATALOGUE_MAX_CONCURRENCY = 2
 LODY_CATALOGUE_TTL_SECONDS = 600
 LODY_REPOS_TTL_SECONDS = 1_800
+_LISTED_FAILURES = (OSError, TimeoutError, ProtocolError, msgspec.DecodeError)
 _REPOSITORIES = LodySyncTarget("github_repositories", LODY_REPOS_TTL_SECONDS)
 _DISPATCH = LodySyncTarget("lody_machines", LODY_CATALOGUE_TTL_SECONDS)
 
@@ -186,7 +187,7 @@ class StudioLodyReader:
         try:
             repos = await self.list_repositories(workspace_id, workspace_selector)
             await replace_workspace_repositories(store, workspace_id, repos, now)
-        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+        except _LISTED_FAILURES as error:
             return await stale_lody_outcome(store, workspace_id, _REPOSITORIES, error)
         return await refreshed_lody_outcome(store, workspace_id, _REPOSITORIES, now)
 
@@ -210,12 +211,13 @@ class StudioLodyReader:
         except ProtocolError as error:
             return await stale_lody_outcome(store, workspace_id, _DISPATCH, error)
         except ExceptionGroup as errors:
-            error = errors.exceptions[0]
-            if not isinstance(
-                error, (OSError, TimeoutError, ProtocolError, msgspec.DecodeError)
-            ):
+            listed, defects = errors.split(_LISTED_FAILURES)
+            # One listed failure must not hide a defect in another read.
+            if listed is None or defects is not None:
                 raise
-            return await stale_lody_outcome(store, workspace_id, _DISPATCH, error)
+            return await stale_lody_outcome(
+                store, workspace_id, _DISPATCH, listed.exceptions[0]
+            )
         return await refreshed_lody_outcome(store, workspace_id, _DISPATCH, now)
 
     async def _read_dispatch_batch(

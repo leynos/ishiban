@@ -66,8 +66,19 @@ async def test_a_failure_still_reaches_its_waiter(tmp_path: pathlib.Path) -> Non
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failure", "category"),
+    [
+        (SyncOutcome(freshness="stale", error_category="cli"), "cli"),
+        (RuntimeError("private path"), "unexpected"),
+    ],
+    ids=["reported", "unexpected"],
+)
 async def test_a_failure_is_logged_once_after_its_request_left(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    failure: SyncOutcome | RuntimeError,
+    category: str,
 ) -> None:
     """Nobody waits for the result, but operators still learn of the failure."""
     reader = linked_reader("leynos/ishiban")
@@ -75,7 +86,7 @@ async def test_a_failure_is_logged_once_after_its_request_left(
     started, release = asyncio.Event(), asyncio.Event()
 
     async def _fail(*_args: object) -> SyncOutcome:
-        """Hold the sync open, then report a missing CLI.
+        """Hold the sync open, then report or raise the failure.
 
         Returns
         -------
@@ -84,7 +95,7 @@ async def test_a_failure_is_logged_once_after_its_request_left(
         """
         started.set()
         await release.wait()
-        return SyncOutcome(freshness="stale", error_category="cli")
+        return await mock.AsyncMock(side_effect=[failure])()
 
     try:
         with mock.patch.object(reader, "sync_dispatch_catalogues", _fail):
@@ -99,8 +110,10 @@ async def test_a_failure_is_logged_once_after_its_request_left(
             await asyncio.wait(running, timeout=10)
     finally:
         await service.close()
-    message = "Studio Lody catalogue unavailable category=cli"
-    assert_warning_contract(caplog, [("ishiban.studio_service", message)])
+    message = f"Studio Lody catalogue unavailable category={category}"
+    assert_warning_contract(
+        caplog, [("ishiban.studio_service", message)], secrets=["private path"]
+    )
 
 
 async def _two_waiters(

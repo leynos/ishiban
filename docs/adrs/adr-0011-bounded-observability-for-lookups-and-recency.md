@@ -532,13 +532,15 @@ The disposable Studio remote cache (`remote-cache.sqlite3`) and read-only
 register these allowlisted messages:
 
 - `Remote cache reset category=storage` (`ishiban.storage.remote_cache`);
-- `Studio GitHub sync unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|partial|storage`
+- `Studio GitHub sync unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|partial|storage|unexpected`
   (`ishiban.studio_service`); and
-- `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage`
+- `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage|unexpected`
   (`ishiban.studio_service`).
 
 Each failed sync logs one of these once, however many requests share it, and
-even if all of them have left.
+even if all of them have left. `unexpected` marks a defect rather than a
+provider failure. Waiting requests still receive that error, and the record
+never includes its text.
 
 The cache also reports rows that it deletes before they expire. These warnings
 carry a fixed reason and at most a row count, never a repository, an App ID or

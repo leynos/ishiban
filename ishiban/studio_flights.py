@@ -33,7 +33,9 @@ def log_failed_sync(
 
     The caller supplies its own logger, because ADR 0011 assigns each message to
     one owner. For example, ``Studio GitHub sync unavailable category=deadline``.
-    A damaged cache is reported by the read that rebuilds it.
+    A damaged cache is reported by the read that rebuilds it. Any other error is
+    ``unexpected``. Reading it here silences asyncio's own report, so without a
+    record nobody would learn of it once the last request has left.
     """
     if task.cancelled():
         return
@@ -43,7 +45,7 @@ def log_failed_sync(
     elif isinstance(error, sa_exc.SQLAlchemyError | OSError):
         category = None if is_cache_damage(error) else "storage"
     else:
-        category = None
+        category = "unexpected"
     if category is not None:
         logger.warning("%s category=%s", log_prefix, category)
 
