@@ -486,7 +486,6 @@ prefixes = [
   "ishiban.studio_github_selection",
   "ishiban.studio_lody",
   "ishiban.studio_lody_sync",
-  "ishiban.studio_roadmap_reads",
 ]
 allowed = [
   "studio_providers",
@@ -502,6 +501,19 @@ allowed = [
   "ports",
   "failures",
   "paths",
+  "codec",
+]
+
+# Roadmap reads send decoded queries and record quota. They sync nothing.
+[[tool.hecate.groups]]
+name = "roadmap_reads"
+prefixes = ["ishiban.studio_roadmap_reads"]
+allowed = [
+  "roadmap_reads",
+  "github_decoding",
+  "roadmap_facts",
+  "github",
+  "storage",
   "codec",
 ]
 
@@ -521,6 +533,7 @@ allowed = [
   "studio_config",
   "studio_providers",
   "studio_payloads",
+  "roadmap_reads",
   "roadmap_export",
   "github_decoding",
   "github_facts",

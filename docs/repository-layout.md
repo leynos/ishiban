@@ -35,13 +35,13 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/collector_roadmaps.py` runs the background roadmap task, and
   `roadmap_collection.py` decides when each repository needs a check.
   `studio_roadmap.py` serves linked documents to the API and the collector.
-  `studio_roadmap_github.py` reads them from GitHub and
-  `studio_roadmap_results.py` describes the outcome for the browser and the log.
-  `studio_execplan.py` finds the execution plan for one roadmap task, and
-  `roadmap_plans.py` decides which branches and files identify it.
-  `roadmap_summary.py` judges progress and readiness, and `roadmap_picker.py`
-  translates stored exports for it and for the browser. `repository_access.py`
-  decides what an incomplete discovery still proves, and
+  `studio_roadmap_reads.py` reads them from GitHub, `studio_roadmap_github.py`
+  decodes the replies and `studio_roadmap_results.py` describes the outcome for
+  the browser and the log. `studio_execplan.py` finds the execution plan for
+  one roadmap task, and `roadmap_plans.py` decides which branches and files
+  identify it. `roadmap_summary.py` judges progress and readiness, and
+  `roadmap_picker.py` translates stored exports for it and for the browser.
+  `repository_access.py` decides what an incomplete discovery still proves, and
   `studio_github_binding.py` owns or borrows the GitHub client. `collect` and
   `serve` share the flags in `cli_directories.py`. `roadmap_resolution.py`
   decides when a stored export can be reused, `roadmap_exporter.py` defines the
