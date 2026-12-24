@@ -57,6 +57,18 @@ it.each([
   expect(task?.title).toBe('Annotate the baseline.');
 });
 
+it.each(['1. Run checks', '1) Run checks'])('ends a wrapped title before the ordered item "%s"', (item) => {
+  const [task] = outline(`- [ ] 1.2.3 Ship\n    ${item}\n    2. Publish`);
+  expect(task?.title).toBe('Ship');
+  expect(task?.lines).toEqual(['- [ ] 1.2.3 Ship', `    ${item}`, '    2. Publish']);
+});
+
+it.each(['2. The rest', '1.5 The rest'])('keeps a wrapped title line that starts "%s"', (line) => {
+  // Markdown lets only an item numbered 1 interrupt a paragraph.
+  const [task] = outline(`- [ ] 1.2.3 Upgrade to phase\n  ${line}`);
+  expect(task?.title).toBe(`Upgrade to phase ${line}`);
+});
+
 it.each(['```', '~~~', '~~~~ts'])('ends a wrapped title before the fence "%s"', (fence) => {
   const [task] = outline(`- [ ] 2.2.1. Annotate the\n  baseline.\n  ${fence}\n  code\n  ${fence.slice(0, 4)}`);
   expect(task?.title).toBe('Annotate the baseline.');
@@ -129,5 +141,27 @@ it('preserves generated task order, state and source blocks across the outline',
       expect(tasks.map(({lines}) => lines[0])).toEqual(source);
     }),
     {numRuns: 40}
+  );
+});
+
+it('collects every owned prerequisite once, whatever surrounds or wraps it', () => {
+  const anchor = fc
+    .tuple(fc.integer({min: 1, max: 9}), fc.integer({min: 1, max: 9}), fc.integer({min: 1, max: 9}))
+    .map((parts) => parts.join('.'));
+  const clause = fc.record({
+    anchors: fc.array(anchor, {minLength: 1, maxLength: 4}),
+    separator: fc.constantFrom(', ', ' and ', ',\n    '),
+    // Each decoy names an anchor that the task does not own.
+    decoy: fc.constantFrom('', '  ~~~\n  - Requires 99.9.9\n  ~~~', '  - [ ] 1.1.1.1 Nested\n    - Requires 99.9.9')
+  });
+  fc.assert(
+    fc.property(fc.array(clause, {maxLength: 5}), (clauses) => {
+      const details = clauses.flatMap(({anchors, separator, decoy}) => [
+        `  - Requires ${anchors.join(separator)}.`,
+        ...(decoy ? [decoy] : [])
+      ]);
+      const [task] = outline(['- [ ] 1.1.1 Ship', ...details].join('\n'));
+      expect(task?.requires).toEqual([...new Set(clauses.flatMap(({anchors}) => anchors))]);
+    })
   );
 });

@@ -164,6 +164,20 @@ it('restores a typed branch and an edited prompt after a remount', async () => {
   expect(notice()).toContain('The command uses mine.');
 });
 
+it('keeps an edited prompt visible, editable and copyable after a failed preview', async () => {
+  const {drafts, read, user} = mount();
+  await user.type(await prompt(), ' Edited');
+  read.mockImplementation(async () => Response.json({description: 'Preview refused.'}, {status: 400}));
+  await chooseBranch(user, 'mine');
+  await screen.findByText('Preview refused.');
+  expect(await promptText()).toBe('Work on suggested. Edited');
+  expect(screen.getByRole('button', {name: 'Copy prompt'})).toBeTruthy();
+  await user.type(await prompt(), ' again');
+  expect(drafts.get(task.anchor)?.prompt).toEqual({text: 'Work on suggested. Edited again', branch: 'suggested'});
+  await user.click(screen.getByRole('button', {name: 'Reset template'}));
+  expect(drafts.get(task.anchor)?.prompt).toBeNull();
+});
+
 it('accepts a typed Demo branch without a request or a warning', async () => {
   const {read, user} = mount(undefined, true);
   await chooseBranch(user, 'mine');
