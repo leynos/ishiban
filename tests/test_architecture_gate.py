@@ -1,22 +1,45 @@
 """Exercise the repository policy with the Hecate CLI pinned by make architecture."""
 
+import contextlib
 import json
 import os
 import pathlib
 import shutil
+import typing as typ
 
 import pytest
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("ISHIBAN_TEST_HECATE") != "1",
     reason="make architecture supplies the pinned Hecate CLI",
 )
 
-_POLICY = pathlib.Path(__file__).resolve().parents[1] / "architecture.toml"
+_ROOT = pathlib.Path(__file__).resolve().parents[1]
+_POLICY = _ROOT / "architecture.toml"
+# Assertions and obligations name real modules, which a miniature package lacks.
+_FIRST_ASSERTION = "[[tool.hecate.assertions]]"
+# This stands in for a removed step, both as a statement and after `with`.
+_INERT_STEP = "contextlib.nullcontext()"
 
 
 @pytest.fixture
-def package(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.Path:
+def workdir(tmp_path: pathlib.Path) -> cabc.Iterator[pathlib.Path]:
+    """Run the gate in an empty directory, away from the checkout.
+
+    Yields
+    ------
+    pathlib.Path
+        The working directory, where a test can write architecture.toml.
+    """
+    with contextlib.chdir(tmp_path):
+        yield tmp_path
+
+
+@pytest.fixture
+def package(workdir: pathlib.Path) -> pathlib.Path:
     """Isolate a miniature package without changing the gate's classification rules.
 
     Returns
@@ -24,9 +47,9 @@ def package(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> pathlib.
     pathlib.Path
         The temporary package where a test can add, for example, workflow.py.
     """
-    shutil.copyfile(_POLICY, tmp_path / _POLICY.name)
-    monkeypatch.chdir(tmp_path)
-    root = tmp_path / "ishiban"
+    groups, _, _ = _POLICY.read_text(encoding="utf-8").partition(_FIRST_ASSERTION)
+    (workdir / _POLICY.name).write_text(groups, encoding="utf-8")
+    root = workdir / "ishiban"
     (root / "storage").mkdir(parents=True)
     for module in ("__init__.py", "domain.py", "lody.py"):
         (root / module).touch()
@@ -227,3 +250,80 @@ def test_workspace_marker_rejects_cli_framework(
     assert _check() == 1, "Only the CLI should translate marker failures."
     expected = ("HEC001", "ishiban.workspace_state", "cyclopts", "forbidden")
     assert expected in _forbidden_edges(capsys), "Identify the CLI framework import."
+
+
+@pytest.fixture
+def checkout(workdir: pathlib.Path) -> pathlib.Path:
+    """Copy the real package and its whole policy, so a test can break either.
+
+    Returns
+    -------
+    pathlib.Path
+        The directory holding, for example, architecture.toml and ishiban/cli.py.
+    """
+    shutil.copyfile(_POLICY, workdir / _POLICY.name)
+    shutil.copytree(
+        _ROOT / "ishiban",
+        workdir / "ishiban",
+        ignore=lambda _, names: [name for name in names if not _is_scanned(name)],
+    )
+    return workdir
+
+
+def _is_scanned(name: str) -> bool:
+    """Tell whether Hecate could read a file or directory of this name.
+
+    Returns
+    -------
+    bool
+        True for cli.py and storage, for example, and False for app.js.
+    """
+    return name != "__pycache__" and pathlib.PurePath(name).suffix in {"", ".py"}
+
+
+def _replace(path: pathlib.Path, old: str, new: str) -> None:
+    """Change one known fragment, and fail if the source no longer has it."""
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, f"Expected {old!r} exactly once in {path.name}."
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_widened_permission_rejected(
+    checkout: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Granting policy modules HTTP access fails before any code imports it."""
+    policy_group = 'allowed = ["policy", "domain"]\n\n[[tool.hecate.groups]]'
+    _replace(
+        checkout / _POLICY.name,
+        policy_group,
+        policy_group.replace('"domain"]', '"domain", "web"]'),
+    )
+    assert _check() == 1, "Reject the permission itself."
+    report = json.loads(capsys.readouterr().out)
+    assert not report["violations"], "No import should be needed to detect it."
+    failed = [item["assertion"] for item in report["assertions"] if not item["passed"]]
+    assert failed == ["Board policy stays independent of HTTP"], (
+        "Name the expectation that the new permission breaks."
+    )
+
+
+@pytest.mark.parametrize(
+    ("step", "obligation"),
+    [
+        ("collector_lock(directory)", "Collection holds the state-directory lock"),
+        ("await store.initialize()", "Collection prepares the store"),
+        ("await store.close()", "Collection closes the store"),
+    ],
+)
+def test_missing_startup_step_rejected(
+    checkout: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    step: str,
+    obligation: str,
+) -> None:
+    """Dropping a step from production fails even if its own tests still pass."""
+    _replace(checkout / "ishiban" / "cli.py", step, _INERT_STEP)
+    assert _check() == 1, "Reject a collector that skips the step."
+    report = json.loads(capsys.readouterr().out)
+    unmet = [item["obligation"] for item in report["obligations"] if not item["passed"]]
+    assert unmet == [obligation], "Name only the step that was dropped."
