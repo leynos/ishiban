@@ -17,13 +17,12 @@ from session_history_support import (
 from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot, opened_store
 
-from ishiban import session_history
 from ishiban.api import create_app
 from ishiban.diagnostics import identity_tag
 from ishiban.domain import StorageUnavailableError
 from ishiban.history_facts import TurnEvidence
 from ishiban.lody_history import LodyHistoryReader
-from ishiban.session_history import SessionHistoryReader
+from ishiban.session_history import HistoryKey, SessionHistoryReader
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadResult, ReadStatus
 from ishiban.session_reads import SessionReads
@@ -209,11 +208,8 @@ async def test_missed_deadline_is_reported(
 
 
 @pytest.mark.asyncio
-async def test_cache_decisions_are_counted(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_cache_decisions_are_counted(tmp_path: Path) -> None:
     """Misses, reuse, displacement and stale selections stay distinguishable."""
-    monkeypatch.setattr(session_history, "_CAPACITY", 1)
     load = mock.AsyncMock(return_value=visible_history("child", "Reply"))
     async with opened_store(tmp_path) as store:
         reader, revision = await child_reader(store, load, events=READ_EVENTS)
@@ -227,10 +223,10 @@ async def test_cache_decisions_are_counted(
         )
         with counted_reads("session_history.stale"):
             await reader.read("child", revision + 1)
-        other = session_history.HistoryKey("other", revision)
+        # Seven more revisions fill the eight entries; the next displaces one.
+        for offset in range(1, 8):
+            reader._remember(HistoryKey("other", offset), result)
         with counted_reads("session_history.cache_evicted"):
-            reader._remember(other, result)
+            reader._remember(HistoryKey("other", 8), result)
         with counted_reads():
-            reader.forget("other", revision)
-        assert not reader._recent, "Forgetting a selection releases its text."
-        assert not reader._expiry_timers, "No timer may outlive its entry."
+            reader.forget("other", 8)

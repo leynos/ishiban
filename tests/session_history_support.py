@@ -1,6 +1,6 @@
 """Bind scripted visible history to the original or a peer provider."""
 
-import time
+import dataclasses as dc
 import typing as typ
 
 import msgspec
@@ -23,6 +23,66 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
 type HistoryCallback = cabc.Callable[[str, int], cabc.Awaitable[SessionHistory | None]]
+
+
+@dc.dataclass(eq=False, slots=True)
+class FakeTimer:
+    """Record one scheduled callback and whether it was withdrawn."""
+
+    due: float
+    callback: cabc.Callable[[], None]
+    is_cancelled: bool = False
+
+    def cancel(self) -> None:
+        """Withdraw the callback."""
+        self.is_cancelled = True
+
+
+@dc.dataclass(slots=True)
+class FakeTime:
+    """Drive a cache's clock and timers together without real time."""
+
+    now: float = 100.0
+    timers: list[FakeTimer] = dc.field(default_factory=list)
+
+    def clock(self) -> float:
+        """Report the scripted time.
+
+        Returns
+        -------
+        float
+            Seconds on the scripted clock.
+        """
+        return self.now
+
+    def schedule(self, delay: float, callback: cabc.Callable[[], None]) -> FakeTimer:
+        """Hold a callback until ``fire`` reaches it.
+
+        Returns
+        -------
+        FakeTimer
+            The handle that the cache can cancel.
+        """
+        timer = FakeTimer(self.now + delay, callback)
+        self.timers.append(timer)
+        return timer
+
+    def pending(self) -> list[FakeTimer]:
+        """List the timers that have neither run nor been cancelled.
+
+        Returns
+        -------
+        list[FakeTimer]
+            For example, one for each cached conversation.
+        """
+        return [timer for timer in self.timers if not timer.is_cancelled]
+
+    def fire(self, *, early: bool = False) -> None:
+        """Run each due timer once; ``early`` also runs those not yet due."""
+        for timer in self.pending():
+            if early or timer.due <= self.now:
+                self.timers.remove(timer)
+                timer.callback()
 
 
 def visible_history(session_id: str, *texts: str) -> SessionHistory:
@@ -68,7 +128,7 @@ async def child_reader(
     history: HistoryCallback | None = None,
     *,
     events: ReadEvents | None = None,
-    clock: cabc.Callable[[], float] = time.monotonic,
+    time_source: FakeTime | None = None,
 ) -> tuple[SessionHistoryReader, int]:
     """Build a history reader over the seeded child of ``child_reads``.
 
@@ -78,7 +138,12 @@ async def child_reader(
         The reader and the child's current journal revision.
     """
     reads, revision = await child_reads(store, history, events=events)
-    return SessionHistoryReader(reads, clock=clock), revision
+    if time_source is None:
+        return SessionHistoryReader(reads), revision
+    reader = SessionHistoryReader(
+        reads, clock=time_source.clock, schedule=time_source.schedule
+    )
+    return reader, revision
 
 
 async def revision_of(store: Store, session_id: str) -> int:

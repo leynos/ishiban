@@ -1,6 +1,5 @@
 """Generated visible-history frames and cache transitions keep their bounds."""
 
-import asyncio
 import collections
 import dataclasses as dc
 import json
@@ -11,6 +10,7 @@ import msgspec
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from session_history_support import FakeTime
 
 from ishiban.cache_entries import fresh_cache_entry
 from ishiban.history_facts import HistoryMessage, SessionHistory
@@ -240,15 +240,15 @@ def test_history_message_text_byte_bound(text_bytes: int) -> None:
         max_size=40,
     )
 )
-@pytest.mark.asyncio
-async def test_history_cache_capacity_lru_and_expiry(
+def test_history_cache_capacity_lru_and_expiry(
     selections: list[tuple[int, int]],
 ) -> None:
     """Generated selections evict the oldest used revision and expire on time."""
-    clock = 100.0
+    time_source = FakeTime()
     reader = SessionHistoryReader(
         SessionReads(typ.cast("SessionQueries", mock.Mock(workspace_id="w1")), {}),
-        clock=lambda: clock,
+        clock=time_source.clock,
+        schedule=time_source.schedule,
     )
     expected: collections.OrderedDict[HistoryKey, None] = collections.OrderedDict()
     frame = ReadResult(ReadStatus.EMPTY, 1, SessionHistory("child", 0, ()))
@@ -259,10 +259,9 @@ async def test_history_cache_capacity_lru_and_expiry(
             "The worker must retain at most eight revisions in LRU order."
         )
         assert len(reader._recent) <= 8, "History prose cannot exceed cache capacity."
-    clock += 16
-    for timer in reader._expiry_timers.values():
-        timer.cancel()
-    for key, cached in tuple(reader._recent.items()):
-        reader._expire(key, cached.expires_at)
-    await asyncio.sleep(0)
+    assert len(time_source.pending()) == len(reader._recent), (
+        "Displaced revisions must withdraw their timers."
+    )
+    time_source.now += 16
+    time_source.fire()
     assert not reader._recent, "All cached prose must expire after fifteen seconds."

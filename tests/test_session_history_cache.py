@@ -5,7 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
-from session_history_support import child_reader, visible_history
+from session_history_support import FakeTime, child_reader, visible_history
 from storage_support import opened_store
 
 if typ.TYPE_CHECKING:
@@ -70,16 +70,47 @@ async def test_forget_is_limited_to_one_selection(
 @pytest.mark.asyncio
 async def test_cached_text_expires_by_the_injected_clock(tmp_path: Path) -> None:
     """An early timer keeps the entry, and a read after expiry asks again."""
-    now = 100.0
+    time_source = FakeTime()
     load = mock.AsyncMock(return_value=visible_history("child", "Reply"))
     async with opened_store(tmp_path) as store:
-        reader, revision = await child_reader(store, load, clock=lambda: now)
+        reader, revision = await child_reader(store, load, time_source=time_source)
         await reader.read("child", revision)
-        ((key, cached),) = reader._recent.items()
-        now = 114.0
-        reader._expire(key, cached.expires_at)
+        time_source.now += 14
+        time_source.fire(early=True)
         await reader.read("child", revision)
         assert load.await_count == 1, "Keep the text for fifteen seconds."
-        now = 115.0
+        assert [timer.due for timer in time_source.pending()] == [115.0], (
+            "Wait only for the time that remains."
+        )
+        time_source.now += 1
         await reader.read("child", revision)
         assert load.await_count == 2, "Ask again once the text has expired."
+
+
+@pytest.mark.asyncio
+async def test_idle_text_is_released_by_the_scheduled_timer(tmp_path: Path) -> None:
+    """The timer alone releases a conversation that nobody asks for again."""
+    time_source = FakeTime()
+    load = mock.AsyncMock(return_value=visible_history("child", "Reply"))
+    async with opened_store(tmp_path) as store:
+        reader, revision = await child_reader(store, load, time_source=time_source)
+        await reader.read("child", revision)
+        time_source.now += 15
+        time_source.fire()
+        # Wind the clock back: only the timer's removal can cause a miss now.
+        time_source.now -= 15
+        await reader.read("child", revision)
+    assert load.await_count == 2, "The fired timer must have released the text."
+
+
+@pytest.mark.asyncio
+async def test_refresh_withdraws_the_expiry_timer(tmp_path: Path) -> None:
+    """A forgotten conversation leaves no timer behind."""
+    time_source = FakeTime()
+    load = mock.AsyncMock(return_value=visible_history("child", "Reply"))
+    async with opened_store(tmp_path) as store:
+        reader, revision = await child_reader(store, load, time_source=time_source)
+        await reader.read("child", revision)
+        assert len(time_source.pending()) == 1, "Schedule one expiry per entry."
+        reader.forget("child", revision)
+    assert not time_source.pending(), "No timer may outlive its entry."
