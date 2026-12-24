@@ -23,7 +23,7 @@ const expected = {
   hasMore: false,
   entries: [entry],
   turnEvidence: {},
-  ambiguousTurnIds: []
+  undecoratedTurnIds: []
 };
 /** A source on another machine sends no total. */
 type HistoryFrame = Omit<typeof expected, 'total'> & {readonly total: number | null};
@@ -174,7 +174,7 @@ it('links a visible older reply to exact retained turn evidence', async () => {
   expect(articles[1]?.textContent).not.toContain('Earlier failure');
 });
 
-it('suppresses ambiguous assistant IDs while retaining exact public turn matches', async () => {
+it('suppresses undecorated assistant IDs while retaining exact public turn matches', async () => {
   const reply = {...entry, role: 'assistant'};
   const frame = {
     ...expected,
@@ -190,7 +190,7 @@ it('suppresses ambiguous assistant IDs while retaining exact public turn matches
       {...reply, id: 'exact-latest', text: 'Exact latest', author: {name: 'Agent', turnId: 'latest'}},
       {...reply, id: 'exact-active', text: 'Exact active', author: {name: 'Agent', turnId: 'exact-active'}}
     ],
-    ambiguousTurnIds: ['assistant:shared', 'assistant:active-shared']
+    undecoratedTurnIds: ['assistant:shared', 'assistant:active-shared']
   };
   const withTurns = {
     ...session,

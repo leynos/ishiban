@@ -22,11 +22,11 @@ function matchesTurnId(turn: TurnEvidence, turnId: string): boolean {
 function matchingTurn(
   session: Session,
   retained: HistoryFrame['turnEvidence'],
-  ambiguousIds: ReadonlySet<string>,
+  undecoratedIds: ReadonlySet<string>,
   turnId: string | null | undefined
 ): TurnEvidence | undefined {
   if (!turnId) return undefined;
-  if (ambiguousIds.has(turnId)) return undefined;
+  if (undecoratedIds.has(turnId)) return undefined;
   const matches = (turn: TurnEvidence) => matchesTurnId(turn, turnId);
   if (session.latestTurn && matches(session.latestTurn)) return session.latestTurn;
   const active = session.activeTurns.find(matches);
@@ -50,14 +50,14 @@ function MessageCard({
   message,
   session,
   retained,
-  ambiguousIds
+  undecoratedIds
 }: {
   message: VisibleMessage;
   session: Session;
   retained: HistoryFrame['turnEvidence'];
-  ambiguousIds: ReadonlySet<string>;
+  undecoratedIds: ReadonlySet<string>;
 }) {
-  const turn = matchingTurn(session, retained, ambiguousIds, message.author?.turnId);
+  const turn = matchingTurn(session, retained, undecoratedIds, message.author?.turnId);
   return (
     <article className="mb-4 border-b border-line pb-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -81,7 +81,7 @@ function loadedCount({entries, total, hasMore}: HistoryFrame): string {
 function Messages({data, session}: {data: HistoryFrame; session: Session}) {
   const [query, setQuery] = useState('');
   const visible = data.entries.filter((m) => m.text.toLowerCase().includes(query.toLowerCase()));
-  const ambiguousIds = new Set(data.ambiguousTurnIds);
+  const undecoratedIds = new Set(data.undecoratedTurnIds);
   return (
     <>
       <input
@@ -101,7 +101,7 @@ function Messages({data, session}: {data: HistoryFrame; session: Session}) {
             message={message}
             session={session}
             retained={data.turnEvidence}
-            ambiguousIds={ambiguousIds}
+            undecoratedIds={undecoratedIds}
           />
         ))}
         {visible.length === 0 && (

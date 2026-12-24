@@ -91,5 +91,5 @@ class SessionHistoryResource:
                 turn_id: encode_turn_fields(turn, include_empty_error=True)
                 for turn_id, turn in evidence.facts.items()
             },
-            "ambiguousTurnIds": evidence.undecorated,
+            "undecoratedTurnIds": evidence.undecorated,
         }
