@@ -71,7 +71,7 @@ WARNING_PATTERNS = {
         re.compile(r"Roadmap exporter unavailable category=unreadable\Z"),
         re.compile(
             r"Roadmap export rejected "
-            r"category=(?:deadline|os|oversized|stream|signal|exit|format) "
+            r"category=(?:deadline|os|oversized|stream|signal|exit|format|table_width) "
             r"outcome=(?:final|transient) exit_code=(?:None|-?[0-9]{1,3})\Z"
         ),
     ),

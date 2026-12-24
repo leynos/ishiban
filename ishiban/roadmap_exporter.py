@@ -124,6 +124,10 @@ class MapspliceExporter:
         export = _supported_export(raw)
         if export is None:
             return _rejected("format", is_final=True, exit_code=exit_code)
+        # The browser refuses the whole document for one uneven table, and it
+        # cannot report why. Reject it here, where an operator can see it.
+        if _has_uneven_table(export):
+            return _rejected("table_width", is_final=True, exit_code=exit_code)
         LOGGER.debug("Roadmap export outcome=success")
         return ExportOutcome(export, is_final=True)
 
@@ -185,6 +189,25 @@ def _supported_export(raw: bytes) -> dict[str, object] | None:
         and version in FORMAT_VERSIONS
     )
     return result if is_current and isinstance(result.get("phases"), list) else None
+
+
+def _has_uneven_table(node: object) -> bool:
+    """Look for a table whose rows and header differ in length, at any depth.
+
+    Returns
+    -------
+    bool
+        For example, True for header ``["A", "B"]`` with the row ``["1"]``.
+    """
+    match node:
+        case {"header": list() as header, "rows": list() as rows}:
+            return any(isinstance(r, list) and len(r) != len(header) for r in rows)
+        case dict():
+            return any(map(_has_uneven_table, node.values()))
+        case list():
+            return any(map(_has_uneven_table, node))
+        case _:
+            return False
 
 
 def _identify(
