@@ -292,6 +292,7 @@ def test_shell_quote_stops_before_exponential_growth() -> None:
         render("team/project", _preview(source, options='note: "it\'s"'))
 
 
+@pytest.mark.parametrize("size", [10_000, 500_000], ids=["total", "operand"])
 @pytest.mark.parametrize(
     "source",
     [
@@ -302,9 +303,11 @@ def test_shell_quote_stops_before_exponential_growth() -> None:
         ),
     ],
 )
-def test_concatenation_stops_before_building_oversized_text(source: str) -> None:
+def test_concatenation_stops_before_building_oversized_text(
+    source: str, size: int
+) -> None:
     """Joining long facts must not allocate far more than a prompt can hold."""
-    long = msgspec.convert({**_FACTS, "block": "x" * 500_000}, type=Task)
+    long = msgspec.convert({**_FACTS, "block": "x" * size}, type=Task)
     request = _preview(source, task=long)
     tracemalloc.start()
     try:
@@ -313,7 +316,7 @@ def test_concatenation_stops_before_building_oversized_text(source: str) -> None
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert peak < 5_000_000, "Refuse the text without building all 20 MB of it."
+    assert peak < 5_000_000, "Refuse the text without building all of it."
 
 
 def test_short_concatenation_keeps_its_text() -> None:

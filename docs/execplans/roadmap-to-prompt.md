@@ -214,3 +214,16 @@ records that double as domain records.
 
 The read-through in `StudioService.get_roadmap` stays by the owner's decision.
 Counters and spans stay deferred under ADR 0011.
+
+Final validation, 2026-12-24, after rebasing onto `main` at `61c7c8b6`:
+
+- `make check-fmt`, `make lint`, `make typecheck`, `make markdownlint`,
+  `make nixie`, `make architecture` and `make audit` passed.
+- The suites hold 2,434 passing Python tests, 44 skipped, and 590 passing
+  browser tests. Two Python tests and two browser tests reached time limits
+  while the host was overloaded. All four passed when they ran alone.
+- The CodeScene delta against the parent branch reported no decline.
+- Twelve deliberate faults in the changed behaviour each failed a test. They
+  covered the document cap, the signal outcome, bounded joins, both log
+  messages, the toolbar totals, the edited prompt, list titles and
+  prerequisites.

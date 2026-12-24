@@ -117,7 +117,7 @@ export function Draft({
   const isEdited = draft.prompt !== null;
   function compose(controls: ReactNode, result?: Prepared) {
     const resolved = resolveDraft(draft, result);
-    const {prompt, branch} = resolved;
+    const {prompt, written, branch} = resolved;
     const notice = branchNotice(resolved, isEdited);
     return (
       <>
@@ -131,10 +131,10 @@ export function Draft({
           )}
           {controls}
           {notice && <p role="status">{notice}</p>}
-          {(result || isEdited) && (
+          {written !== undefined && (
             <PromptEditor
               prompt={prompt}
-              edit={(text) => update({prompt: {text, branch: resolved.written ?? branch}})}
+              edit={(text) => update({prompt: {text, branch: written}})}
               reset={() => update({prompt: null})}
             />
           )}
