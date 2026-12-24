@@ -4550,12 +4550,13 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `RoadmapRead`, the `browser_document` wire format and the fixed
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
-`studio_roadmap_github.py` holds the two GraphQL documents and their decoders.
+`studio_roadmap_github.py` holds the GraphQL documents and their decoders.
 `GitHubRoadmaps` sends them for one refresh and records the quota each used.
-`HEAD_QUERY` with `decode_head` finds the default-branch commit without
-downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
-that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB). Both
-decoders reject a partial response or one for another repository.
+`REVISION_QUERIES` with `decode_revision` finds the commit behind the default
+branch, `main` or the latest release without downloading text. `BLOB_QUERY` with
+`decode_roadmap` then reads one path at that commit and refuses truncated text
+or more than `MAX_BYTES` (1 MiB). Both decoders reject a partial response or
+one for another repository.
 
 ### Removing repository text
 
