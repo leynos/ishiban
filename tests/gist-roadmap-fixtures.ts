@@ -5,14 +5,14 @@ import {ExportSchema, indexRoadmap, type Data, type Task} from '../src/ui/gist/m
 
 /**
  * Decode task fixtures through the same boundary used by the viewer.
- * @param tasks Numbered tasks to place in one step.
+ * @param tasks Numbered tasks to place in one step, with any details.
  * @param stepNumber Anchor of the containing step.
  * @returns A schema-checked single-phase roadmap.
  * @example
  * roadmapWithTasks([{number: '2.1', title: 'Ship', state: 'open', requires: []}]);
  */
 export function roadmapWithTasks(
-  tasks: readonly Pick<Task, 'number' | 'title' | 'state' | 'requires'>[],
+  tasks: readonly (Pick<Task, 'number' | 'title' | 'state' | 'requires'> & {details?: Task['details']})[],
   stepNumber = '2.0'
 ): Data {
   return Schema.decodeUnknownSync(ExportSchema)({
@@ -32,12 +32,30 @@ export function roadmapWithTasks(
             requires: [],
             entries: [],
             trailing: [],
-            tasks: tasks.map((task) => ({...task, requires: [...task.requires], entries: [], details: []}))
+            tasks: tasks.map((task) => ({
+              ...task,
+              requires: [...task.requires],
+              entries: [],
+              details: task.details ?? []
+            }))
           }
         ]
       }
     ]
   });
+}
+
+/**
+ * Build one numbered detail for a task fixture.
+ * @param number Anchor of the detail.
+ * @param state Completion of the detail's own checkbox.
+ * @param details Nested details.
+ * @returns A detail with no entries or prerequisites.
+ * @example
+ * roadmapDetail('2.1.9.1', 'done');
+ */
+export function roadmapDetail(number: string, state: 'open' | 'done', details: Task['details'] = []) {
+  return {number, state, details, title: `Detail ${number}`, requires: [], entries: []};
 }
 
 /**

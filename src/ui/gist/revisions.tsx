@@ -64,8 +64,8 @@ function Revision({request}: {request: Request}) {
   const valid = matchesFrame(doc, request);
   useEffect(() => {
     if (!valid || !doc) return;
-    const {tasks, groups} = indexRoadmap(doc.export, new Map());
-    publish((previous) => new Map(previous).set(key, {tasks, groups}));
+    const {items, groups} = indexRoadmap(doc.export, new Map());
+    publish((previous) => new Map(previous).set(key, {items, groups}));
     return () =>
       publish((previous) => {
         const next = new Map(previous);

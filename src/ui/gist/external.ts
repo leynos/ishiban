@@ -2,20 +2,23 @@
 import type {Task} from './model';
 
 export type Requirement = NonNullable<Task['external_requires']>[number];
+/** A task, or a numbered detail that names the task which owns it. */
+export type Item = Pick<Task, 'number' | 'title' | 'state'> & {readonly owner?: Task};
 export interface Fact {
   label: string;
-  open: readonly Task[];
+  open: readonly Item[];
   state: 'unverified' | 'blocked' | 'met';
 }
 export interface Snapshot {
-  tasks: readonly Task[];
+  /** Tasks and numbered details in source order. */
+  items: readonly Item[];
   groups: ReadonlyMap<string, readonly Task[]>;
 }
 
 /** Use source order for inclusive ranges such as 6.9–6.11. Never guess a missing endpoint.
  * @param requirement Project and source endpoints.
  * @param source Selected project snapshot.
- * @returns Completion and open tasks, or unverified evidence.
+ * @returns Completion and open tasks or details, or unverified evidence.
  */
 export function resolve(requirement: Requirement, source?: Snapshot): Fact {
   const {project, start, end} = requirement;
@@ -26,16 +29,23 @@ export function resolve(requirement: Requirement, source?: Snapshot): Fact {
   if (!open) return unknown;
   return {label, open, state: open.length > 0 ? 'blocked' : 'met'};
 }
-/** Expand each endpoint to its boundary task before slicing the upstream order. */
+/** Place a task or section by its boundary task, and otherwise a numbered detail by itself. */
+function position({items, groups}: Snapshot, anchor: string, edge: 0 | -1) {
+  const task = groups.get(anchor)?.at(edge);
+  return task ? items.indexOf(task) : items.findIndex((item) => item.owner !== undefined && item.number === anchor);
+}
+/** Slice the source order between the endpoints, then judge each task by its own checkbox.
+ * A detail counts when it is an endpoint, or when the range does not include its task.
+ */
 function blockers(source: Snapshot, start: string, end: string) {
-  const first = source.groups.get(start)?.at(0);
-  const last = source.groups.get(end)?.at(-1);
-  const {tasks} = source;
-  if (!first || !last) return;
-  const left = tasks.indexOf(first);
-  const right = tasks.indexOf(last);
+  const left = position(source, start, 0);
+  const right = position(source, end, -1);
   if (left === -1 || right < left) return;
-  return tasks.slice(left, right + 1).filter((task) => task.state === 'open');
+  const span = source.items.slice(left, right + 1);
+  const covered = new Set<Item | undefined>(span);
+  const judged = (item: Item, index: number) =>
+    index === 0 || index === span.length - 1 || item.owner === undefined || !covered.has(item.owner);
+  return span.flatMap((item, index) => (item.state === 'open' && judged(item, index) ? [item] : []));
 }
 
 /** Include every open anchor in accessible graph names and the inspector.
