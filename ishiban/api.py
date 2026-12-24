@@ -356,7 +356,7 @@ def create_app(
         middleware=[Lifecycle(store, (activity, show_reader, github, studio))]
     )
     _mount_board(app, store, board, cfg)
-    app.add_route("/api/v1/event-log", EventLogResource(store.event_log))
+    app.add_route("/api/v1/event-log", EventLogResource(store.log.reader))
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )

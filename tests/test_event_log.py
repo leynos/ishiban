@@ -11,12 +11,18 @@ from falcon import testing
 from hypothesis import given as generated
 from hypothesis import strategies as st
 from pytest_bdd import given, scenarios, then, when
-from storage_support import EventOptions, envelope, opened_store
+from storage_support import EventOptions, envelope, ingest_creations, opened_store
 
 from ishiban.api import create_app
 from ishiban.collector_log import log_worker
 from ishiban.domain import CatalogueEntry, ObservedSession
-from ishiban.event_log import Evidence, LogQuery, Observation
+from ishiban.event_log import (
+    Evidence,
+    LatestTurn,
+    LogEntry,
+    LogQuery,
+    Observation,
+)
 
 if typ.TYPE_CHECKING:
     from ishiban.storage import Store
@@ -61,6 +67,26 @@ async def _record(store: Store) -> None:
     )
 
 
+def _failure_row(entry: LogEntry) -> dict[str, object]:
+    """Spell out the browser's row for the fixture's provider failure.
+
+    Returns
+    -------
+    dict
+        The JSON object for ``entry``.
+    """
+    return {
+        "id": entry.id,
+        "sessionId": "s1",
+        "recorded": entry.recorded,
+        "kind": "error",
+        "title": "Straße repair",
+        "detail": "Provider offline",
+        "repository": "org/project",
+        "config": "provider-a",
+    }
+
+
 @pytest.mark.asyncio
 async def test_local_log(tmp_path: Path) -> None:
     """Searching after restart needs neither a collector nor a Lody response."""
@@ -73,12 +99,12 @@ async def test_local_log(tmp_path: Path) -> None:
             assert cold.status_code == 503, "API reads must never launch backfill."
         await _record(store)
         snapshot = await store.snapshot()
-        assert not await store.event_log.collect_batch(), (
+        assert not await store.log.writer.collect_batch(), (
             "One batch covers the fixture."
         )
-        page = await store.event_log.page(LogQuery())
-        entries = page["entries"]
-        assert [row["kind"] for row in entries] == [
+        page = await store.log.reader.page(LogQuery())
+        entries = page.entries
+        assert [row.kind for row in entries] == [
             "archive",
             "error",
             "turn-end",
@@ -86,8 +112,8 @@ async def test_local_log(tmp_path: Path) -> None:
             "send",
             "create",
         ], "Repeated delivery and metadata refresh must not invent transitions."
-        assert not await store.event_log.collect_batch(), "Resume from the checkpoint."
-        assert await store.event_log.page(LogQuery()) == page, (
+        assert not await store.log.writer.collect_batch(), "Resume from the checkpoint."
+        assert await store.log.reader.page(LogQuery()) == page, (
             "Reopening preserves the page."
         )
         assert await store.snapshot() == snapshot, (
@@ -106,7 +132,22 @@ async def test_local_log(tmp_path: Path) -> None:
                 "config": "provider-a",
             },
         )
-        assert result.json["entries"] == entries[1:2], "Combine all filters."
+        assert result.json["entries"] == [_failure_row(entries[1])], (
+            "Combine all filters and keep the browser's field names."
+        )
+        first = (await client.get(url)).json
+        assert set(first) == {
+            "workspaceId",
+            "indexedThrough",
+            "entries",
+            "next",
+            "repositories",
+            "configs",
+        }, "The first page offers the filter choices."
+        older = (await client.get(f"{url}?before={entries[0].id}")).json
+        assert set(older) == {"workspaceId", "indexedThrough", "entries", "next"}, (
+            "Later pages keep the browser's choices."
+        )
         for query in ("config=b", "repository=b", "q=OR", "q=***"):
             empty = await client.get(f"{url}?{query}")
             assert not empty.json["entries"], "Filters must never broaden a search."
@@ -137,9 +178,9 @@ async def test_a_turn_needs_no_lody_evidence(tmp_path: Path, raw: bytes | None) 
         events[2].error = "Provider offline"
         for event in events:
             await journal.ingest(event, generation, raw=raw)
-        await store.event_log.collect_batch()
-        page = await store.event_log.page(LogQuery())
-    assert [row["detail"] for row in page["entries"]] == [
+        await store.log.writer.collect_batch()
+        page = await store.log.reader.page(LogQuery())
+    assert [row.detail for row in page.entries] == [
         "Provider offline",
         "failed · one",
         "Turn started · one",
@@ -154,11 +195,7 @@ async def _collect(directory: Path) -> None:
     """Observe a session population before any browser connects."""
     async with opened_store(Path(directory)) as store:
         generation = await store.begin_generation()
-        for number in range(81):
-            session = ObservedSession(session_id=str(number), title="Example")
-            event = envelope(number + 1, options=EventOptions(session=session))
-            event.session_id = session.session_id
-            await store.ingest(event, generation)
+        await ingest_creations(store, generation, 81)
         complete = asyncio.Event()
 
         async def collect_batch() -> bool:
@@ -169,7 +206,7 @@ async def _collect(directory: Path) -> None:
             bool
                 Whether to continue immediately.
             """
-            pending = await store.event_log.collect_batch()
+            pending = await store.log.writer.collect_batch()
             if not pending:
                 complete.set()
             return pending
@@ -196,12 +233,12 @@ async def _pages(directory: Path) -> list[str]:
         Session IDs from consecutive response pages.
     """
     async with opened_store(directory) as reader:
-        first = await reader.event_log.page(LogQuery())
-        cursor = first["next"]
+        first = await reader.log.reader.page(LogQuery())
+        cursor = first.next_before
         assert isinstance(cursor, int), "The first page needs a continuation."
-        second = await reader.event_log.page(LogQuery(before=cursor))
-        assert second["next"] is None, "No continuation after the last page."
-        return [row["sessionId"] for page in (first, second) for row in page["entries"]]
+        second = await reader.log.reader.page(LogQuery(before=cursor))
+        assert second.next_before is None, "No continuation after the last page."
+        return [row.session_id for page in (first, second) for row in page.entries]
 
 
 @when("an operator reads two pages after the collector stops", target_fixture="ids")
@@ -230,8 +267,9 @@ def test_refresh_never_invents_input(
 ) -> None:
     """Reobserving the same catalogue evidence produces no more activity."""
     state = Evidence(archived=archived, message=message, running=turn)
-    observation = Observation("catalogue.changed", state, "", "", "")
+    latest = LatestTurn(user_turn_id=turn, is_running=True)
+    observation = Observation("catalogue", state, latest)
     assert not observation.changes(state), "Identical input is never a steer."
     delayed = Evidence(archived=archived, message=turn, running=turn)
-    update = Observation("catalogue.changed", delayed, "", "", "")
+    update = Observation("catalogue", delayed, latest)
     assert not update.changes(state), "A delayed turn ID is not a second input."

@@ -59,6 +59,15 @@ _TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]
 _READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
 _PURGED_ROWS = r" rows=[1-9][0-9]{0,5}"
 WARNING_PATTERNS = {
+    "ishiban.collector_log": (
+        re.compile(
+            r"operation=event_log\.index outcome=unavailable "
+            r"error_class=[A-Za-z_][A-Za-z0-9_]{0,63} "
+            r"after=(?:None|[0-9]{1,19}) journal_id=(?:None|[0-9]{1,19}) "
+            r"attempt=[1-9][0-9]{0,9} failures=[1-9][0-9]{0,9} "
+            r"retry_seconds=[0-9]{1,6}(?:\.[0-9]{1,6})?\Z"
+        ),
+    ),
     "ishiban.storage.remote_cache": (
         re.compile(r"Remote cache purged reason=eviction" + _PURGED_ROWS),
         # A new App can find a cache that holds only links, so none is valid.

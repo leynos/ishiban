@@ -1,4 +1,11 @@
-/** @file Window the collector's local chronology independently of board replay. */
+/**
+ * @file Window the collector's local chronology independently of board replay.
+ *
+ * `application.tsx` renders `EventLog` at the `/log` route. It reads pages from
+ * `GET /api/v1/event-log`, which `ishiban/event_log_api.py` serves from the
+ * collector's index. It uses neither the board snapshot nor the event stream.
+ * Each frame is decoded and checked before its rows are shown.
+ */
 import {useVirtualizer} from '@tanstack/react-virtual';
 import {Schema as S} from 'effect';
 import {useEffect, useRef, useState} from 'react';
@@ -16,7 +23,7 @@ const Entry = S.Struct({
   repository: S.String,
   config: S.String
 });
-const Page = S.Struct({
+export const Page = S.Struct({
   workspaceId: S.NonEmptyString,
   indexedThrough: CursorSchema,
   entries: S.Array(Entry).check(S.isMaxLength(80)),
@@ -75,8 +82,13 @@ function Timeline({rows}: {rows: readonly Row[]}) {
   );
 }
 
-/** Reject crossed pages, unstable cursors and foreign workspace responses. */
-function validate(page: typeof Page.Type, workspace: string | undefined, before: number | null) {
+/** Reject crossed pages, unstable cursors and foreign workspace responses.
+ * @param page Decoded frame.
+ * @param workspace Expected workspace, once known.
+ * @param before Cursor that the request asked to read below.
+ * @throws {Error} When the frame belongs elsewhere or breaks the ordering.
+ */
+export function validate(page: typeof Page.Type, workspace: string | undefined, before: number | null) {
   if (workspace && workspace !== page.workspaceId) throw new Error('Foreign workspace');
   validateOrder(page.entries, before ?? Number.POSITIVE_INFINITY);
   if (page.next !== null && page.next !== page.entries.at(-1)?.id) throw new Error('Invalid continuation');
