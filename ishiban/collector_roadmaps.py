@@ -116,11 +116,14 @@ async def collect_pass(
 
     ``clock`` supplies the seconds that date each checkpoint. A rebuilt cache
     has no access evidence and no exports, so the second attempt discovers the
-    repositories again and publishes each one.
+    repositories again and publishes each one. If that attempt finds damage
+    too, the next pass starts from the empty cache.
     """
-    if not await _check_linked(studio, collection, clock):
+    for _attempt in range(2):
+        if await _check_linked(studio, collection, clock):
+            return
+        # The rebuild dropped every export, whichever attempt it followed.
         _retire(collection, lambda _: True)
-        await _check_linked(studio, collection, clock)
 
 
 def _retire(

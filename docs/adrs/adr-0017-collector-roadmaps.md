@@ -25,7 +25,9 @@ unavailable. A restart resets the in-memory checkpoints.
 
 If a check finds that the cache file is damaged, the worker rebuilds it. The
 new file has no access evidence and no documents, so the worker discovers the
-repositories again before it publishes them. A lock does not discard the cache.
+repositories again before it publishes them. It tries that once in a pass. If
+the new file is damaged too, the next pass publishes every roadmap again. A
+lock does not discard the cache.
 
 Discovery returns typed evidence rather than the API's response. It separates
 confirmed access, confirmed refusals and names that no current read vouches

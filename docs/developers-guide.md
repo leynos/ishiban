@@ -3646,7 +3646,7 @@ transition warning.
 | `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>`                                                                                  |
 | `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
 | `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
-| `ishiban.collector_roadmaps`            | An export fails in a way that a retry could improve                               | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
+| `ishiban.collector_roadmaps`            | A retry could improve the export, or a later check stored its result              | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
 | `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
@@ -4640,9 +4640,9 @@ remote-cache schema version 2.
 
 ### Roadmap browser modules
 
-- `gist/sources.tsx` owns the repository picker. It checks the other linked
-  repositories one at a time, so that a page load does not queue many exports.
-  One failure leaves the other rows usable.
+- `gist/sources.tsx` owns the repository picker. It shows the totals that the
+  repository list carries and requests no roadmap for the other rows. The
+  collector checks the linked repositories one at a time.
 - `gist/workspace.tsx` owns the selection, filters and view. After a jump it
   moves focus to the ledger only when the control that was used has gone.
 - `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
@@ -4801,7 +4801,8 @@ checkpoints, because they do not outlive the process. The shared rows use the
 cache's own clock instead, because other processes compare them. When a check
 finds a damaged cache, the pass rebuilds the file, forgets every checkpoint,
 discovers the repositories again and publishes each one. It makes that second
-attempt once.
+attempt once. If the second attempt finds damage too, the pass forgets the
+checkpoints again, so the next pass publishes every roadmap.
 
 `ExecPlans` in `studio_execplan.py` finds the plan for one task. It asks GitHub
 for matching branches, searches the plan directory of the first three by name

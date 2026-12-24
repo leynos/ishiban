@@ -94,12 +94,17 @@ async def test_a_rebuilt_cache_gets_every_roadmap_again() -> None:
         rebuild_cache=mock.AsyncMock(),
     )
     damage = _storage_error(sqlite3.SQLITE_CORRUPT)
-    publisher = mock.AsyncMock(side_effect=[True, damage, True, damage])
+    publisher = mock.AsyncMock(side_effect=[True, damage, True, damage, True, True])
     # Without a push, only a missing checkpoint makes the worker publish again.
     quiet = mock.Mock(changes=mock.AsyncMock(return_value=None))
-    await collect_pass(studio, RoadmapCollection(quiet, publisher))
+    collection = RoadmapCollection(quiet, publisher)
+    await collect_pass(studio, collection)
     names = [call.args[0] for call in publisher.await_args_list]
     assert names == ["a/b", "a/c"] * 2, "Publish both again, and stop after that."
+    publisher.reset_mock()
+    await collect_pass(studio, collection)
+    names = [call.args[0] for call in publisher.await_args_list]
+    assert names == ["a/b", "a/c"], "The second rebuild emptied the cache too."
 
 
 @pytest.mark.asyncio
