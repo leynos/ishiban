@@ -11,12 +11,14 @@ import {
   provisionalSelectionNotice,
   STAGES,
   STAGE_LABELS,
+  type Activity
+} from '../src/ui/board-model';
+import {
   BRANCH_UNAVAILABLE,
   NO_PULL_REQUEST,
   taskTooltipFacts,
-  type Activity,
   type TaskTooltipFacts
-} from '../src/ui/board-model';
+} from '../src/ui/task-tooltip-facts';
 import {createBoardSnapshot, familyOf, firstSession} from './board-fixtures';
 
 /** One evidence-branch case with its expected tooltip provenance text. */

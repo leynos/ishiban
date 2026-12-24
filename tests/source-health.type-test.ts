@@ -1,7 +1,8 @@
 /** @file Compile-only checks for provider-aware board evidence. */
 import type {Collector, Session} from '../src/contracts';
 import type {SessionFamily} from '../src/session-families';
-import {evidenceLabel, taskTooltipFacts} from '../src/ui/board-model';
+import {evidenceLabel} from '../src/ui/board-model';
+import {taskTooltipFacts} from '../src/ui/task-tooltip-facts';
 import {markFacts} from '../src/ui/session-mark';
 
 /**

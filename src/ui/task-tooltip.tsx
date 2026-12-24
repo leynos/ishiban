@@ -23,7 +23,8 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react';
-import {NO_CONDITIONS_LABEL, NO_PULL_REQUEST, type TaskTooltipFacts} from './board-model';
+import {NO_CONDITIONS_LABEL} from './board-model';
+import {NO_PULL_REQUEST, type TaskTooltipFacts} from './task-tooltip-facts';
 
 /**
  * Shared pointer-hover delay before a task tooltip opens.

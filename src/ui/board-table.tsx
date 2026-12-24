@@ -9,12 +9,12 @@ import {
   countStage,
   STAGE_GUIDANCE,
   STAGE_LABELS,
-  taskTooltipFacts,
   WORKFLOW_STAGES,
   type Presentation,
   type RepositorySessions,
   type WorkflowStage
 } from './board-model';
+import {taskTooltipFacts} from './task-tooltip-facts';
 import {isDemoRepository, RepositoryLinks} from './repository-links';
 import {
   CodeRabbitIcon,

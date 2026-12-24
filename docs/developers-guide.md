@@ -3243,15 +3243,15 @@ number and how many more there are.
 
 Tooltip facts are pure.
 `taskTooltipFacts(family, repositoryName, currentGeneration)` in
-`src/ui/board-model.ts` reads the family's root context for the title and
-workflow stage and its selected tab for activity, condition and evidence.
+`src/ui/task-tooltip-facts.ts` reads the family's root context for the title
+and workflow stage and its selected tab for activity, condition and evidence.
 Workflow stage, activity, condition and evidence provenance stay independent
 fields; nothing is inferred from another. `conditionOf` and
-`provisionalSelectionNotice` also live there, and the inspector reuses the
-notice formatter so its wording and the tooltip's agree. Opening a tooltip
-makes no Lody, GitHub, recency or activity request, so it cannot move the
-durable cursor, create a pulse or take over bounded enrichment. Synthetic demo
-families stay outside every live read.
+`provisionalSelectionNotice` live in `src/ui/board-model.ts`, and the inspector
+reuses the notice formatter so its wording and the tooltip's agree. Opening a
+tooltip makes no Lody, GitHub, recency or activity request, so it cannot move
+the durable cursor, create a pulse or take over bounded enrichment. Synthetic
+demo families stay outside every live read.
 
 `BoardFilters` contains the query, activity and archive controls and an
 optional provider label. `filterSessions` checks that label against the owner
