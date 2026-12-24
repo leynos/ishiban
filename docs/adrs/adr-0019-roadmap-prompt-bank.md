@@ -26,11 +26,11 @@ number and a shortened title locally. The user can review the resulting command
 before copying it.
 
 The bank depends on a storage port, `BankStore`, rather than on paths.
-`BankFiles` implements it with one lock for each instance. The API creates one
-instance for its configuration root and shares it between requests. A read or a
-conditional save holds that lock from the first read to the last write. Two
-instances over the same root would not exclude each other, so do not create a
-second one in the worker.
+`BankFiles` implements it with one lock for each instance. `api.py` creates one
+instance for its configuration root and passes it to the prompt resource, which
+shares it between requests. A read or a conditional save holds that lock from
+the first read to the last write. Two instances over the same root would not
+exclude each other, so do not create a second one in the worker.
 
 The browser owns the choice of task. It outlines the Markdown itself when no
 export is available, and sends the selected task as data with each preview. The
@@ -48,8 +48,12 @@ response always matches what the next read would return.
 ## Consequences
 
 The configuration resource can write one user document per save. A revision
-check and atomic file replacement protect edits in the single worker. External
-editors should finish writing before the operator reloads. There is no
-distributed lock, journal mutation, inference or remote dispatch. Portable
-files may contain private instructions and belong in the local operator's
-configuration directory. Removing those files restores the starter settings.
+check and atomic file replacement protect edits in the single worker. They do
+not protect against other programs completely. A save refuses an external edit
+that was finished before it read the files, but replaces one made to the same
+file between that read and the write. External editors should finish writing
+before the operator reloads. A file lock would not close the gap, because
+ordinary editors would not take it. There is no distributed lock, journal
+mutation, inference or remote dispatch. Portable files may contain private
+instructions and belong in the local operator's configuration directory.
+Removing those files restores the starter settings.

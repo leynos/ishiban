@@ -58,6 +58,10 @@ Bun. Assume GitHub resolves HEAD to the default branch. Run `make fmt`,
   exports in the remote cache, keyed by the default-branch commit and the
   `mapsplice` binary digest, so a read fetches text and exports again only when
   one of them changes.
+- [x] 2026-12-12. Delivered read-only completion, selection across the task and
+  the prompt bank.
+- [x] 2026-12-23. Answered the first review follow-up below.
+- [x] 2026-12-24. Answered the second and third review follow-ups below.
 
 ## Surprises & discoveries
 
@@ -120,6 +124,9 @@ revision to about 3000 lines including reference styles and examples. The
 operator requested unattended delivery.
 
 ### Read-only completion and task selection
+
+- [x] 2026-12-12. Delivered. `tests/app-navigation.test.tsx` and the packaged
+  browser journey cover source-only checkboxes and row selection.
 
 The operator requested source-only checkboxes and selection across each task.
 Remove the simulation state and inspector action. Extend the title button
@@ -189,3 +196,21 @@ records that double as domain records.
   repeated shell quoting stops at the prompt limit.
 - The branch notice, wrapped titles and graph selection handle further valid
   branch characters, tilde fences and keyboard focus.
+
+### Third review follow-up, 2026-12-24
+
+- [x] A `mapsplice` run ended by a signal is transient, so the next read tries
+  again.
+- [x] Joining text with `~` stops at the prompt limit before it allocates the
+  result.
+- [x] An edited prompt stays visible and copyable when its preview fails, and a
+  numbered list under a task no longer joins its title.
+- [x] `Roadmaps` keeps only reuse, locking and logging. GitHub reads and
+  outcome mapping have their own modules, and composition supplies the exporter
+  and the bank store.
+- [x] Identity purges report a row count, and a refused save is logged.
+- [x] ADR 0019 and the module text state that an outside edit made during a
+  save can be replaced. A test holds that limit.
+
+The read-through in `StudioService.get_roadmap` stays by the owner's decision.
+Counters and spans stay deferred under ADR 0011.

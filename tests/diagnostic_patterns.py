@@ -61,6 +61,8 @@ _PURGED_ROWS = r" rows=[1-9][0-9]{0,5}"
 WARNING_PATTERNS = {
     "ishiban.storage.remote_cache": (
         re.compile(r"Remote cache purged reason=eviction" + _PURGED_ROWS),
+        # A new App can find a cache that holds only links, so none is valid.
+        re.compile(r"Remote cache purged reason=identity rows=(?:0|[1-9][0-9]{0,5})\Z"),
     ),
     "ishiban.studio_github": (
         re.compile(r"Remote cache purged reason=access_revoked" + _PURGED_ROWS),
@@ -69,7 +71,7 @@ WARNING_PATTERNS = {
         re.compile(r"Roadmap exporter unavailable category=unreadable\Z"),
         re.compile(
             r"Roadmap export rejected "
-            r"category=(?:deadline|os|oversized|stream|exit|format) "
+            r"category=(?:deadline|os|oversized|stream|signal|exit|format) "
             r"outcome=(?:final|transient) exit_code=(?:None|-?[0-9]{1,3})\Z"
         ),
     ),

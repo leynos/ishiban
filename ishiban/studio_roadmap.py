@@ -3,12 +3,13 @@
 ``Roadmaps.recent`` answers from worker memory without any effect.
 ``Roadmaps.refresh`` asks GitHub for the default-branch commit, then lets
 ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
-:class:`RoadmapRead`; ``studio_api`` chooses the HTTP status.
+:class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. This module owns
+only reuse, locking and logging. ``studio_roadmap_github`` reads GitHub and
+``studio_roadmap_results`` shapes the outcome.
 """
 
 import asyncio
 import collections
-import dataclasses as dc
 import functools
 import logging
 import time
@@ -19,28 +20,21 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban.cache_entries import peek_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
-from ishiban.roadmap_exporter import MapspliceExporter
-from ishiban.roadmap_resolution import ResolutionPorts, RoadmapSource
+from ishiban.roadmap_resolution import ResolutionPorts
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_github_readers import record_graphql_quota
-from ishiban.studio_roadmap_github import (
-    BLOB_QUERY,
-    HEAD_QUERY,
-    decode_head,
-    decode_roadmap,
+from ishiban.studio_roadmap_github import GitHubRoadmaps
+from ishiban.studio_roadmap_results import (
+    RoadmapRead,
+    browser_document,
+    failure_category,
 )
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.roadmap_resolution import (
-        ExporterIdentity,
-        ExportOutcome,
-        RoadmapKey,
-    )
+    from ishiban.roadmap_exporter import RoadmapExporter
     from ishiban.storage.remote_cache import RemoteCacheStore
 
 LOGGER = logging.getLogger(__name__)
@@ -55,18 +49,6 @@ _READ_ERRORS = (
     sa_exc.SQLAlchemyError,
     OSError,
 )
-
-
-@dc.dataclass(frozen=True, slots=True)
-class RoadmapRead:
-    """What a read established, for example ``RoadmapRead("missing")``.
-
-    ``unlinked`` means the workspace has no access to the repository. The HTTP
-    adapter reports it exactly like ``missing``.
-    """
-
-    status: typ.Literal["found", "missing", "unlinked", "unavailable"]
-    document: dict[str, object] = dc.field(default_factory=dict)
 
 
 async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
@@ -84,20 +66,6 @@ async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
         return RoadmapRead("unavailable")
 
 
-class RoadmapExporter(typ.Protocol):
-    """Turn roadmap text into an export, for example with ``mapsplice``."""
-
-    async def identity(self) -> ExporterIdentity | None:
-        """Return the binary that would run, or None when there is none to use."""
-        ...
-
-    async def export(
-        self, markdown: str, identity: ExporterIdentity, *, directory: pathlib.Path
-    ) -> ExportOutcome:
-        """Export one document, keeping temporary files under ``directory``."""
-        ...
-
-
 class _Document(msgspec.Struct):
     """A worker-local document with a monotonic expiry."""
 
@@ -112,14 +80,14 @@ class Roadmaps:
         self,
         workspace: str,
         store: RemoteCacheStore,
-        exporter: RoadmapExporter | None = None,
+        exporter: RoadmapExporter,
         *,
         clock: cabc.Callable[[], float] | None = None,
     ) -> None:
         """Keep at most twelve recent documents for this workspace."""
         self._workspace = workspace
         self._store = store
-        self._exporter = exporter or MapspliceExporter()
+        self._exporter = exporter
         self._clock = time.monotonic if clock is None else clock
         self._recent: collections.OrderedDict[str, _Document] = (
             collections.OrderedDict()
@@ -163,7 +131,8 @@ class Roadmaps:
                 if is_cache_damage(error):
                     raise
                 LOGGER.warning(
-                    "Studio roadmap read unavailable category=%s", _category(error)
+                    "Studio roadmap read unavailable category=%s",
+                    failure_category(error),
                 )
                 return RoadmapRead("unavailable")
             # A superseded copy must not return on the next unforced read.
@@ -172,7 +141,7 @@ class Roadmaps:
                 LOGGER.debug("Studio roadmap read outcome=absent")
                 return RoadmapRead("missing")
             LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
-            payload = self._payload(repository, resolved.source)
+            payload = browser_document(self._workspace, repository, resolved.source)
             if resolved.is_final:
                 remember_cache_entry(
                     self._recent,
@@ -190,89 +159,13 @@ class Roadmaps:
         ResolutionPorts
             GitHub, SQLite and exporter operations for one read.
         """
+        github = GitHubRoadmaps(transport, self._store)
         return ResolutionPorts(
-            head=functools.partial(self._head, transport),
-            text=functools.partial(self._text, transport),
+            head=github.head,
+            text=github.text,
             identify=self._exporter.identity,
             render=functools.partial(
                 self._exporter.export, directory=self._store.cache_directory / "tmp"
             ),
             publications=SharedPublications(self._store),
         )
-
-    async def _head(self, transport: GitHubAppTransport, repository: str) -> str | None:
-        """Return the default-branch commit without downloading roadmap text.
-
-        Returns
-        -------
-        str or None
-            Commit object ID, or None for an empty repository.
-        """
-        owner, name = repository.split("/")
-        response = await transport.execute_graphql(
-            owner, HEAD_QUERY, variables={"owner": owner, "name": name}
-        )
-        await record_graphql_quota(self._store, repository, response.rate_limit)
-        return decode_head(response.body, repository)
-
-    async def _text(
-        self, transport: GitHubAppTransport, key: RoadmapKey, path: str
-    ) -> RoadmapSource | None:
-        """Read one path at the keyed commit.
-
-        Returns
-        -------
-        RoadmapSource or None
-            The complete text, or None when the path does not exist.
-        """
-        owner, name = key.repository.split("/")
-        response = await transport.execute_graphql(
-            owner,
-            BLOB_QUERY,
-            variables={
-                "owner": owner,
-                "name": name,
-                "expression": f"{key.commit_oid}:{path}",
-            },
-        )
-        await record_graphql_quota(self._store, key.repository, response.rate_limit)
-        blob = decode_roadmap(response.body, key.repository)
-        return None if blob is None else RoadmapSource(path, blob.oid, blob.text)
-
-    def _payload(self, repository: str, source: RoadmapSource) -> dict[str, object]:
-        """Return the browser document for one source.
-
-        Returns
-        -------
-        dict
-            Repository, workspace, path, blob, Markdown and export.
-        """
-        return {
-            "repository": repository,
-            "workspaceId": self._workspace,
-            "path": source.path,
-            "oid": source.blob_oid,
-            "markdown": source.markdown,
-            "export": source.export,
-        }
-
-
-def _category(error: Exception) -> str:
-    """Reduce a failure to a fixed label that carries no request detail.
-
-    Returns
-    -------
-    str
-        A GitHub category, or ``deadline``, ``storage``, ``os`` or ``protocol``.
-    """
-    match error:
-        case GitHubAppError():
-            return error.category
-        case TimeoutError():
-            return "deadline"
-        case sa_exc.SQLAlchemyError():
-            return "storage"
-        case OSError():
-            return "os"
-        case _:
-            return "protocol"

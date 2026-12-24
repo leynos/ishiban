@@ -9,6 +9,7 @@ from the read-only Studio routes in ``studio_api``.
 """
 
 import asyncio
+import dataclasses as dc
 import logging
 import typing as typ
 
@@ -25,43 +26,42 @@ from ishiban.roadmap_bank import (
     read_bank,
     save_bank,
 )
-from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_render import Preview, render
 from ishiban.studio_github import parse_repo_slug
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
     from falcon import asgi
+
+    from ishiban.roadmap_bank import BankStore
 
 
 LOGGER = logging.getLogger(__name__)
 
 
+@dc.dataclass(frozen=True, slots=True)
 class RoadmapPrompts:
-    """Expose one local configuration resource, for example a profile GET."""
+    """Expose one local configuration resource, for example a profile GET.
 
-    def __init__(self, root: pathlib.Path | None, workspace: str) -> None:
-        """Bind local files and responses to the configured worker.
+    Without a ``store``, only bank reads and saves fail. Rendering still works.
+    """
 
-        Without a root, only the bank is unavailable. Rendering still works.
-        """
-        self._files = None if root is None else BankFiles(root)
-        self._workspace = workspace
+    store: BankStore | None
+    workspace: str
 
     @property
-    def _bank(self) -> BankFiles:
-        """The operator's files, for example under ``~/.config/ishiban``.
+    def _bank(self) -> BankStore:
+        """The operator's documents, for example under ``~/.config/ishiban``.
 
         Raises
         ------
         FileNotFoundError
             No configuration directory could be resolved.
         """
-        if self._files is None:
+        if self.store is None:
             raise FileNotFoundError
-        return self._files
+        return self.store
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Read one repository's bank, for example ``?repo=leynos/statelet``."""
@@ -153,7 +153,7 @@ class RoadmapPrompts:
                 else "Check template syntax, variables and YAML types."
             )
             raise falcon.HTTPBadRequest(description=detail) from error
-        resp.media = {"repository": repo, "workspaceId": self._workspace, **data}
+        resp.media = {"repository": repo, "workspaceId": self.workspace, **data}
 
 
 def _preview(repo: str, body: bytes) -> dict[str, object]:

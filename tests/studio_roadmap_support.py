@@ -21,20 +21,22 @@ FIRST_COMMIT = "1" * 40
 SECOND_COMMIT = "2" * 40
 
 
-def _frame(repository_object: object) -> GitHubGraphQLResponse:
-    """Wrap one repository object in a complete a/b response.
+def _frame(repository_object: object, name: str) -> GitHubGraphQLResponse:
+    """Wrap one repository object in a complete response for ``name``.
 
     Returns
     -------
     GitHubGraphQLResponse
         A response with no errors and an empty quota snapshot.
     """
-    repository = {"nameWithOwner": "a/b", "object": repository_object}
+    repository = {"nameWithOwner": name, "object": repository_object}
     body = json.dumps({"data": {"repository": repository}}).encode()
     return GitHubGraphQLResponse(body, GitHubRateLimitSnapshot())
 
 
-def head_frame(commit: str | None = FIRST_COMMIT) -> GitHubGraphQLResponse:
+def head_frame(
+    commit: str | None = FIRST_COMMIT, *, name: str = "a/b"
+) -> GitHubGraphQLResponse:
     """Return the default-branch commit, or none for an empty repository.
 
     Returns
@@ -42,10 +44,10 @@ def head_frame(commit: str | None = FIRST_COMMIT) -> GitHubGraphQLResponse:
     GitHubGraphQLResponse
         The cheap commit check that precedes any text download.
     """
-    return _frame(None if commit is None else {"oid": commit})
+    return _frame(None if commit is None else {"oid": commit}, name)
 
 
-def roadmap_frame(markdown: str | None) -> GitHubGraphQLResponse:
+def roadmap_frame(markdown: str | None, *, name: str = "a/b") -> GitHubGraphQLResponse:
     """Return a complete roadmap or absent object for a GitHub path.
 
     Returns
@@ -54,21 +56,25 @@ def roadmap_frame(markdown: str | None) -> GitHubGraphQLResponse:
         One repository object with a present or absent text blob.
     """
     if markdown is None:
-        return _frame(None)
-    return _frame({
+        return _frame(None, name)
+    blob = {
         "oid": "abc",
         "text": markdown,
         "byteSize": len(markdown.encode()),
         "isTruncated": False,
-    })
+    }
+    return _frame(blob, name)
 
 
-async def link_repository(cache: RemoteCacheStore, name: str = "a/b") -> None:
-    """Link one repository, because exports are kept only for readable ones."""
+async def link_repository(cache: RemoteCacheStore, *names: str) -> None:
+    """Link a/b or the named repositories, because only those keep exports."""
     await replace_workspace_repositories(
         cache,
         "w",
-        [CachedWorkspaceRepoLink(name, 1, is_private=True)],
+        [
+            CachedWorkspaceRepoLink(name, index, is_private=True)
+            for index, name in enumerate(names or ("a/b",), start=1)
+        ],
         "2026-12-11T21:00:00Z",
     )
 

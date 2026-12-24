@@ -54,8 +54,8 @@ class ExporterIdentity(typ.NamedTuple):
 class ExportOutcome(typ.NamedTuple):
     """One export attempt, for example ``ExportOutcome(None, is_final=False)``.
 
-    ``is_final`` is false after a timeout or spawn failure, which a later
-    attempt with the same binary might not repeat.
+    ``is_final`` is false after a timeout, a signal or a spawn failure, which a
+    later attempt with the same binary might not repeat.
     """
 
     export: dict[str, object] | None

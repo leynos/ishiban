@@ -44,6 +44,7 @@ from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResourc
 from ishiban.lazy_activity import LazyActivity
 from ishiban.lody_links import is_native_linkable
 from ishiban.pull_request_details import PullRequestTitles
+from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
@@ -289,11 +290,11 @@ def _mount_pull_requests(
 def _mount_prompts(app: asgi.App, cfg: AppConfig, workspace_id: str) -> None:
     """Serve portable prompt files from the operator's configuration root."""
     try:
-        root = resolve_config_path(cfg.config_directory, environ=os.environ)
+        bank = BankFiles(resolve_config_path(cfg.config_directory, environ=os.environ))
     except ValueError:
         # Prompt requests report the missing directory. The board needs none.
-        root = None
-    app.add_route("/api/v1/roadmap-prompts", RoadmapPrompts(root, workspace_id))
+        bank = None
+    app.add_route("/api/v1/roadmap-prompts", RoadmapPrompts(bank, workspace_id))
 
 
 def _mount_board(

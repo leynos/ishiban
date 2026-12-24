@@ -4,8 +4,9 @@
 are ``templates/<name>.md`` and profiles are ``projects/<owner>/<name>.proj.md``.
 Reads and writes refuse symbolic links and files over 64 KiB, and a write
 replaces its file atomically. ``exclusive`` is a lock within one instance, and
-the API worker creates only one. Another program's edit is caught by the
-revision check in ``save_bank`` instead.
+the API worker creates only one. Other programs do not take that lock. The
+revision check in ``save_bank`` sees an edit that was finished before the save
+read the files. A later edit to the same file is replaced.
 """
 
 import contextlib

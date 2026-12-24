@@ -259,3 +259,23 @@ def test_save_cannot_exceed_the_bank_limit() -> None:
     with pytest.raises(ValueError, match="at most 64 templates"):
         save_bank(store, _REPO, update)
     assert "Extra" not in store.documents, "Refuse the template before writing."
+
+
+class _EditedDuringSave(BankFiles):
+    """Files that another program edits after the save has checked them."""
+
+    def write_profile(self, repository: str, source: str) -> None:
+        """Let an external edit land just before the replacement."""
+        super().write_profile(repository, "---\nfocus: external\n---\n")
+        super().write_profile(repository, source)
+
+
+def test_external_edit_during_a_save_is_replaced(tmp_path: pathlib.Path) -> None:
+    """Hold the limit that ADR 0019 states: the lock covers only this worker."""
+    store = _EditedDuringSave(tmp_path)
+    revision = str(read_bank(store, _REPO)["revision"])
+    saved = save_bank(store, _REPO, SaveProfile(revision, "Implement", None, "a: b"))
+    stored = store.profile(_REPO)
+    assert stored is not None, "The save must store a profile."
+    assert "external" not in stored, "The save replaces the late edit completely."
+    assert read_bank(store, _REPO) == saved, "The response describes the final file."

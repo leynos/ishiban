@@ -105,7 +105,9 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.live_background_probe": frozenset(),
     "ishiban.storage.remote_cache": frozenset({
         "Remote cache reset category=storage",
-        "Remote cache purged reason=identity",
+    }),
+    "ishiban.storage.remote_cache_roadmaps": frozenset({
+        "Roadmap export not saved reason=access",
     }),
     "ishiban.studio_roadmap": frozenset({
         "Studio roadmap read unavailable category=deadline",
