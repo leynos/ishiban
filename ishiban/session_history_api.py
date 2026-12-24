@@ -10,7 +10,6 @@ import typing as typ
 import falcon
 import msgspec
 
-from ishiban import session_read_diagnostics
 from ishiban.domain import StorageUnavailableError
 from ishiban.inspector_api import requested_session_id
 from ishiban.session_read_results import ReadStatus
@@ -18,11 +17,9 @@ from ishiban.session_read_results import ReadStatus
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.history_facts import SessionHistory
+    from ishiban.history_facts import SessionHistory, TurnEvidence
     from ishiban.session_history import SessionHistoryReader
-    from ishiban.session_read_results import ReadResult
-
-type TurnEvidence = tuple[dict[str, dict[str, object]], list[str]]
+    from ishiban.session_read_results import ReadEvents, ReadResult
 
 _FAILURES: typ.Final = {
     ReadStatus.MISSING: (falcon.HTTP_404, "No history owner is registered."),
@@ -88,9 +85,14 @@ class SessionHistoryResource:
     """Translate owner-routed history into the board's public identities."""
 
     def __init__(
-        self, reader: SessionHistoryReader, turn_evidence: TurnEvidenceReader
+        self,
+        reader: SessionHistoryReader,
+        turn_evidence: TurnEvidenceReader,
+        *,
+        events: ReadEvents,
     ) -> None:
         """Retain readers only; for example, never invoke a provider directly."""
+        self._events = events
         self._reader = reader
         self._turn_evidence = turn_evidence
 
@@ -113,7 +115,7 @@ class SessionHistoryResource:
             self._reader.forget(session, revision)
         result = await self._reader.read(session, revision)
         history = _published(result)
-        evidence, ambiguous_ids = await self._evidence(session, revision, history)
+        evidence = await self._evidence(session, revision, history)
         _published(await self._reader.confirm(session, revision, result))
         resp.media = {
             "workspaceId": self._reader.workspace_id,
@@ -122,8 +124,8 @@ class SessionHistoryResource:
             "total": history.total,
             "hasMore": history.has_more,
             "entries": msgspec.to_builtins(history.entries),
-            "turnEvidence": evidence,
-            "ambiguousTurnIds": ambiguous_ids,
+            "turnEvidence": evidence.facts,
+            "ambiguousTurnIds": evidence.undecorated,
         }
 
     async def _evidence(
@@ -142,13 +144,14 @@ class SessionHistoryResource:
             When the retained turns cannot be read.
         """
         try:
-            return await self._turn_evidence.read(
+            evidence = await self._turn_evidence.read(
                 session_id, revision, _visible_turn_ids(history)
             )
         except StorageUnavailableError as error:
-            session_read_diagnostics.turn_evidence_failure(
-                self._reader.workspace_id, session_id, error
-            )
+            self._events.evidence_failure(self._reader.workspace_id, session_id, error)
             raise falcon.HTTPServiceUnavailable(
                 description="Session history is unavailable."
             ) from error
+        if evidence.limit is not None:
+            self._events.evidence_limited(evidence.limit)
+        return evidence

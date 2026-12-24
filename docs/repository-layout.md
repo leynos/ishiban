@@ -235,6 +235,9 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/session_history_api.py` maps each outcome to an HTTP response.
   `ishiban/storage/turn_evidence.py` attaches its exact-ID turn lookups to
   `Store` as `store.turn_evidence`, beside `store.enrichment`.
+- `src/ui/session-viewer/` holds the Sessions page: `viewer.tsx` lists the
+  sessions, `history.tsx` renders one conversation, `history-frame.ts` builds
+  its request and checks the reply, and `demo-history.ts` supplies Demo text.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` adapts single-session GET requests, including the

@@ -3,16 +3,17 @@
 ``Store`` exposes this as ``store.turn_evidence`` in the same way as
 ``store.enrichment``, so history reads keep their own boundary without adding
 another public method to the journal store. Reuse it only for exact-ID turn
-lookups made by the session history reader.
+lookups made by the session history reader. A lookup returns the limit that it
+met, and its caller decides how to report it.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban import diagnostics, domain
+from ishiban import domain
+from ishiban.history_facts import TurnEvidence
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.models import turns
 from ishiban.storage.serialization import decode_object
@@ -24,7 +25,6 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.engine import RowMapping
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-_LOGGER = logging.getLogger(__name__)
 _MAX_TURN_EVIDENCE_IDS = 250
 _MAX_TURN_EVIDENCE_ID_BYTES = 2 * 1024 * 1024
 
@@ -36,20 +36,6 @@ class TurnEvidenceScope:
     workspace_id: str
     session_id: str
     revision: int
-
-
-def _limited_evidence(
-    outcome: typ.Literal[
-        "turn_evidence.empty_scope",
-        "turn_evidence.oversize",
-        "turn_evidence.incomplete",
-        "turn_evidence.ambiguous",
-    ],
-) -> None:
-    """Count a lookup that cannot decorate every requested message."""
-    diagnostics.record_read_outcome(outcome)
-    category = outcome.removeprefix("turn_evidence.")
-    _LOGGER.debug("operation=turn_evidence category=%s", category)
 
 
 def _exceeds_evidence_limits(wanted: set[str]) -> bool:
@@ -71,33 +57,28 @@ async def read_turn_evidence(
     connection: AsyncConnection,
     scope: TurnEvidenceScope,
     turn_ids: frozenset[str],
-) -> tuple[dict[str, dict[str, object]], list[str]]:
+) -> TurnEvidence:
     """Find only requested retained turn IDs within one selected revision.
 
     Returns
     -------
-    tuple[dict[str, dict[str, object]], list[str]]
-        Bounded public facts and ambiguous visible author IDs.
+    TurnEvidence
+        Bounded public facts, the author IDs without any and the limit met.
     """
     wanted = {turn_id for turn_id in turn_ids if turn_id}
     if not wanted:
-        _limited_evidence("turn_evidence.empty_scope")
-        return {}, []
+        return TurnEvidence({}, [], "empty_scope")
     if _exceeds_evidence_limits(wanted):
-        _limited_evidence("turn_evidence.oversize")
-        return {}, sorted(wanted)
+        return TurnEvidence({}, sorted(wanted), "oversize")
     rows = (
         (await connection.execute(_turn_evidence_statement(scope, wanted)))
         .mappings()
         .all()
     )
     if len(rows) > 2 * len(wanted):
-        _limited_evidence("turn_evidence.incomplete")
-        return {}, sorted(wanted)
+        return TurnEvidence({}, sorted(wanted), "incomplete")
     matches, ambiguous = _unambiguous_turn_matches(rows, wanted)
-    if ambiguous:
-        _limited_evidence("turn_evidence.ambiguous")
-    return matches, ambiguous
+    return TurnEvidence(matches, ambiguous, "ambiguous" if ambiguous else None)
 
 
 def _unambiguous_turn_matches(
@@ -187,7 +168,7 @@ class StoreTurnEvidence:
 
     async def read(
         self, session_id: str, revision: int, turn_ids: frozenset[str]
-    ) -> tuple[dict[str, dict[str, object]], list[str]]:
+    ) -> TurnEvidence:
         """Read bounded historical turn facts for exact selected author IDs.
 
         For example, ``await store.turn_evidence.read("s1", 4, frozenset({"t1"}))``
@@ -195,8 +176,8 @@ class StoreTurnEvidence:
 
         Returns
         -------
-        tuple[dict[str, dict[str, object]], list[str]]
-            Matching public turn facts and ambiguous IDs, without message text.
+        TurnEvidence
+            Matching public turn facts, without message text.
             ``storage_call`` reports an unreadable journal as
             ``StorageUnavailableError``.
         """
@@ -206,12 +187,12 @@ class StoreTurnEvidence:
 
     async def _read(
         self, scope: TurnEvidenceScope, turn_ids: frozenset[str]
-    ) -> tuple[dict[str, dict[str, object]], list[str]]:
+    ) -> TurnEvidence:
         """Run one lookup inside its own read transaction.
 
         Returns
         -------
-        tuple[dict[str, dict[str, object]], list[str]]
+        TurnEvidence
             For example, an ID with no retained turn appears in neither value.
         """
         async with self.engine.connect() as connection, connection.begin():

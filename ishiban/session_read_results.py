@@ -24,6 +24,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import ProbeFailureCategory
+    from ishiban.history_facts import EvidenceLimit
     from ishiban.session_registry import ExternalSessionRef
 
 type HistoryOutcome = typ.Literal[
@@ -92,6 +93,8 @@ class ReadEvents:
     activity_skipped: cabc.Callable[[str, str, ReadStatus], None] = _discard
     history_failure: cabc.Callable[[str, str, Exception], None] = _discard
     history_outcome: cabc.Callable[[HistoryOutcome], None] = _discard
+    evidence_failure: cabc.Callable[[str, str, Exception], None] = _discard
+    evidence_limited: cabc.Callable[[EvidenceLimit], None] = _discard
 
 
 def verified[T](value: T | None, external_id: str) -> T | None:

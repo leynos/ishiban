@@ -58,22 +58,20 @@ class SessionHistoryReader:
         reads: SessionReads,
         *,
         clock: cabc.Callable[[], float] = time.monotonic,
+        deadline_seconds: float = DEADLINE_SECONDS,
     ) -> None:
         """Reserve separate slots so history cannot starve other session reads.
 
         For example, two slow conversations leave activity reads unaffected.
-        The clock decides when a cached conversation expires.
+        The clock decides when a cached conversation expires, and the deadline
+        bounds one read including its wait for a slot.
         """
+        self._deadline_seconds = deadline_seconds
         self._clock = clock
         self._events = reads.events
         self.workspace_id = reads.queries.workspace_id
         self._queries = reads.queries
-        self._reads = dc.replace(
-            reads,
-            semaphore=asyncio.Semaphore(_SLOTS),
-            source_budgets={},
-            timeout=DEADLINE_SECONDS,
-        )
+        self._reads = reads.isolated(slots=_SLOTS, timeout=deadline_seconds)
         self._slots = asyncio.Semaphore(_SLOTS)
         self._recent: collections.OrderedDict[HistoryKey, _Cached] = (
             collections.OrderedDict()
@@ -97,7 +95,9 @@ class SessionHistoryReader:
     async def read(self, session_id: str, revision: int) -> ReadResult[SessionHistory]:
         """Read visible history for one exact board revision.
 
-        One deadline covers the wait for a slot and the provider read.
+        This is a cached query: it may fill the worker's short cache, but it
+        writes nothing to the journal or the activity sidecar. One deadline
+        covers the wait for a slot and the provider read.
 
         Returns
         -------
@@ -106,7 +106,10 @@ class SessionHistoryReader:
             never reaches the default provider.
         """
         try:
-            async with asyncio.timeout(DEADLINE_SECONDS), read_permit(self._slots):
+            async with (
+                asyncio.timeout(self._deadline_seconds),
+                read_permit(self._slots),
+            ):
                 return await self._read(session_id, revision)
         except TimeoutError as error:
             self._events.history_failure(self.workspace_id, session_id, error)

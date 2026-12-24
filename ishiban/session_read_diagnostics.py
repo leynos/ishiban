@@ -13,6 +13,7 @@ from ishiban.diagnostics import identity_tag, record_read_outcome
 from ishiban.session_read_results import ReadEvents, ReadStatus
 
 if typ.TYPE_CHECKING:
+    from ishiban.history_facts import EvidenceLimit
     from ishiban.session_read_results import ReadSummary, SweepSkip
     from ishiban.session_registry import ExternalSessionRef
 
@@ -96,6 +97,20 @@ batch_projection_failure = functools.partial(
 
 
 turn_evidence_failure = functools.partial(_member_storage_failure, "turn_evidence")
+
+
+def _turn_evidence_limited(limit: EvidenceLimit) -> None:
+    """Count a lookup that cannot decorate every requested message."""
+    match limit:
+        case "empty_scope":
+            record_read_outcome("turn_evidence.empty_scope")
+        case "oversize":
+            record_read_outcome("turn_evidence.oversize")
+        case "incomplete":
+            record_read_outcome("turn_evidence.incomplete")
+        case "ambiguous":
+            record_read_outcome("turn_evidence.ambiguous")
+    LOGGER.debug("operation=turn_evidence category=%s", limit)
 
 
 def history_failure(workspace: str, session_id: str, error: Exception) -> None:
@@ -190,4 +205,6 @@ READ_EVENTS = ReadEvents(
     activity_skipped=_activity_skipped,
     history_failure=history_failure,
     history_outcome=record_read_outcome,
+    evidence_failure=turn_evidence_failure,
+    evidence_limited=_turn_evidence_limited,
 )

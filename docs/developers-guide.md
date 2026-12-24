@@ -836,7 +836,8 @@ session identifiers.
   `turn_evidence.incomplete` count lookups that exceeded the request or row
   limit. `turn_evidence.ambiguous` counts lookups with an ID that more than one
   turn supplies. The last four also produce a debug record that names only the
-  category.
+  category. Storage returns the limit in `TurnEvidence.limit`, and the history
+  route reports it through `ReadEvents.evidence_limited`.
 
 Supply only supported activity, agent, recency and native background reads.
 Each accepts an external session ID and an opaque integer cache revision. Cache
@@ -847,11 +848,10 @@ projection event ID. The public watermark stays unchanged. Recency accepts only
 verified metadata with a null history time or an aware ISO timestamp of at most
 64 characters. This is the full recency contract for
 [issue #139](https://github.com/leynos/ishiban/issues/139). Interactive history
-belongs to [PR #112](https://github.com/leynos/ishiban/pull/112). Its
-integration defers owner routing to
-[issue #170](https://github.com/leynos/ishiban/issues/170). Resolve the
-selected public ID to the recorded upstream session and workspace. Do not give
-the observer access to transcript content.
+uses the same owner route through `ReadCapabilities.history`, as
+[issue #170](https://github.com/leynos/ishiban/issues/170) requires. Only the
+Lody adapter supplies that capability; a peer without it reports the read as
+unsupported. Do not give the observer access to transcript content.
 
 `SessionReads.lookup` resolves ownership before consulting an adapter and
 rechecks relevant revisions after a successful read. Each API application
@@ -2562,7 +2562,9 @@ eyebrow, a level-one title, a one-sentence description, right-hand edition
 notes and optional actions. Use it for every Studio page so headings stay
 consistent with the shared brand bar and tabs in `src/ui/application.tsx`. Its
 classes are prefixed `page-heading__` because page-scoped rules such as
-`.gist .eyebrow` would otherwise override it. The board keeps its own
+`.gist .eyebrow` would otherwise override it. The Issue and Roadmap pages take
+their copy from `ISSUE_HEADING` and `ROADMAP_HEADING` in
+`src/ui/issue-studio/studio-headings.ts`. The board keeps its own
 `.board-heading`, which follows the same layout but also carries workspace
 identity and source health. Keep heading copy truthful to each page's read-only
 or copy-only boundary.
@@ -3231,6 +3233,13 @@ peer's evidence uses 2. Pass a number only in an isolated primary view. A
 numeric scope gives no generation for a peer. The `SourceHealth` component
 takes the snapshot and browser connection separately so a connected browser can
 display a disconnected peer.
+
+`TaskTooltipFacts.title` is the trimmed title of the primary PR, which
+`primaryPullRequest` selects, or the session title when that PR has none.
+`isPullRequestTitle` records which one was used. `branch` and `pullRequest` are
+always display text: the exported `BRANCH_UNAVAILABLE` and `NO_PULL_REQUEST`
+constants name an absent value, and a task with several PRs shows the primary
+number and how many more there are.
 
 Tooltip facts are pure.
 `taskTooltipFacts(family, repositoryName, currentGeneration)` in
@@ -4249,16 +4258,20 @@ earlier Lody release omits `hasMore`, the adapter compares `total` with
 
 `SessionHistoryReader` allows two concurrent reads, separate from the budget of
 other live reads. One 30-second deadline covers both the wait for a slot and
-the read. It owns an eight-entry, fifteen-second visible-history cache. The key
-includes the owner and its connection generation, so a rebound or reconnected
-session never reuses earlier messages. Its timer callback retains only the
-selection key and expiry, never message text. `read` is a query. The route
-calls the separate `forget` command for `refresh=1`, which drops the cached
-entry and its timer and stops a load that is already running from filling the
-cache. LRU eviction also cancels displaced timers. Tests inject the cache
-clock, and `LodyHistoryReader` accepts a replacement for its bounded CLI
-runner. The reader tracks only the two concurrent load tokens allowed by its
-semaphore and lets the newest read for a key populate the cache. The worker
+the read. `SessionReads.isolated(slots=..., timeout=...)` derives that separate
+budget while sharing ownership, fences and events; reuse it when an operation
+must not take permits from the other reads. The reader owns an eight-entry,
+fifteen-second visible-history cache. The key includes the owner and its
+connection generation, so a rebound or reconnected session never reuses earlier
+messages. Its timer callback retains only the selection key and expiry, never
+message text. `read` is a cached query: it may fill this in-memory cache, but
+it writes nothing to the journal or the activity sidecar. The route calls the
+separate `forget` command for `refresh=1`, which drops the cached entry and its
+timer and stops a load that is already running from filling the cache. LRU
+eviction also cancels displaced timers. The constructor takes the cache clock
+and the deadline, and `LodyHistoryReader` accepts a replacement for its bounded
+CLI runner. The reader tracks only the two concurrent load tokens allowed by
+its semaphore and lets the newest read for a key populate the cache. The worker
 queries retained turn rows for at most 250 explicit visible `author.turnId`
 values, scoped to the selected workspace, session and board revision. It checks
 the revision after the query. A two-mebibyte UTF-8 budget bounds the combined
@@ -4278,7 +4291,34 @@ exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
 `store.enrichment`, so the history reader has its own boundary without adding a
 public method to `Store`. Its `read` method checks initialization, opens one
 read transaction per lookup and raises `StorageUnavailableError` when the
-journal cannot be read; reuse it only for the session history reader.
+journal cannot be read; reuse it only for the session history reader. It returns
+`history_facts.TurnEvidence`: the facts by turn ID, the IDs to leave
+undecorated and the limit met, if any. It logs nothing itself.
+`session_history_api.TurnEvidenceReader` is the protocol that the route depends
+on, so a test can supply another source of retained turns.
+
+The browser side lives in `src/ui/session-viewer/`. `application.tsx` mounts
+`SessionViewer` from `viewer.tsx` at `/studio/sessions`. The page reads one
+snapshot, searches it locally by repository, title, branch and session ID, and
+reads no conversation until the operator selects a session. **Refresh
+sessions** remounts the list and clears the selection. The modules divide the
+work as follows:
+
+- `history-frame.ts` holds the request and acceptance policy. `HistorySchema`
+  decodes a reply. `acceptedFrame` then rejects a foreign workspace, session or
+  revision, more entries than `total`, or more than 250 entries. `historyUrl`
+  keeps the session ID in the query, because an ID can contain a slash.
+- `history.tsx` renders `Conversation`. It sends no request for a session whose
+  `supportedActions` lack `history`, and explains whether the owner is missing
+  or offers no history. Message text and turn errors render literally, never as
+  Markdown or HTML.
+- `demo-history.ts` builds the two illustrative messages for a Demo session.
+  Demo sends no history request.
+
+`SessionActionSchema` in `src/contracts.ts` lists `history` beside the other
+owner actions. `TurnSchema` carries the optional `assistantTurnId` and
+`durationMs`, so the viewer can match a message by either turn ID and show how
+long the turn took.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain
