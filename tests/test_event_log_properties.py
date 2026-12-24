@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
+import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from storage_support import EventOptions, envelope, ingest_creations, opened_store
@@ -57,6 +58,23 @@ def test_token_spans_are_utf8_byte_offsets(text: str) -> None:
     assert folded == document(text).split(), "The document keeps every token."
 
 
+async def _follow(reader: LogReader) -> list[list[str]]:
+    """Follow every continuation from the newest page.
+
+    Returns
+    -------
+    list
+        Session IDs, page by page.
+    """
+    pages, before = [], None
+    while True:
+        page = await reader.page(LogQuery(before=before))
+        pages.append([entry.session_id for entry in page.entries])
+        before = page.next_before
+        if before is None:
+            return pages
+
+
 async def _walk(directory: Path, sessions: int, size: int) -> list[list[str]]:
     """Index one creation per session, then follow every continuation.
 
@@ -71,13 +89,7 @@ async def _walk(directory: Path, sessions: int, size: int) -> list[list[str]]:
         while await store.log.writer.collect_batch():
             pass
         reader = LogReader(store.log.reader._index, store.workspace_id, page_size=size)
-        pages, before = [], None
-        while True:
-            page = await reader.page(LogQuery(before=before))
-            pages.append([entry.session_id for entry in page.entries])
-            before = page.next_before
-            if before is None:
-                return pages
+        return await _follow(reader)
 
 
 @settings(max_examples=15, deadline=None)
@@ -91,6 +103,42 @@ def test_paging_returns_every_entry_once(*, sessions: int, size: int) -> None:
     assert seen == [str(number) for number in reversed(range(sessions))], "Keep order."
     assert all(len(page) == size for page in pages[:-1]), "Only the last is short."
     assert pages[-1] or sessions == 0, "Offer no continuation to an empty page."
+
+
+@pytest.mark.parametrize(
+    ("sessions", "batches", "pages"),
+    # Opening the generation adds one journal row to those of the sessions.
+    [
+        pytest.param(255, [False], [80, 80, 80, 15], id="one-full-batch"),
+        pytest.param(256, [True, False], [80, 80, 80, 16], id="one-over"),
+    ],
+)
+def test_production_limits_keep_every_entry(
+    tmp_path: Path, sessions: int, batches: list[bool], pages: list[int]
+) -> None:
+    """The shipped batch and page sizes hold at the edge of a full batch."""
+
+    async def read() -> tuple[list[bool], list[list[str]]]:
+        """Index with the default batch size, then read default pages.
+
+        Returns
+        -------
+        tuple
+            Whether each batch left more work, and session IDs by page.
+        """
+        async with opened_store(tmp_path) as store:
+            generation = await store.begin_generation()
+            await ingest_creations(store, generation, sessions)
+            pending = [await store.log.writer.collect_batch()]
+            while pending[-1]:
+                pending.append(await store.log.writer.collect_batch())
+            return pending, await _follow(store.log.reader)
+
+    pending, found = asyncio.run(read())
+    assert pending == batches, "Only a longer backlog needs another batch."
+    assert [len(page) for page in found] == pages, "Fill each page but the last."
+    seen = list(itertools.chain.from_iterable(found))
+    assert seen == [str(number) for number in reversed(range(sessions))], "Keep order."
 
 
 def _turn(user_turn_id: str, state: str, error: str) -> LatestTurn:
