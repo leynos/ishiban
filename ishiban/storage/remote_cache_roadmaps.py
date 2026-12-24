@@ -4,6 +4,9 @@ Each repository keeps one row per revision. ``lookup`` returns it only
 when both the resolved commit and the exporter digest still match, so a new
 commit or a replaced binary always yields a fresh export. ``recent`` trusts a
 row that was checked within a given age, which spares a GitHub request.
+
+``forget`` leaves an empty row with the time of its check. No key matches that
+row, but it still refuses an older check that finishes later.
 """
 
 import dataclasses as dc
@@ -29,6 +32,8 @@ LOGGER = logging.getLogger(__name__)
 
 # Stored in place of a digest when no exporter could run.
 _NO_EXPORTER = "unavailable"
+# Stored in place of a commit and a digest when a check retires the document.
+_RETIRED = ""
 
 # The access check shares the statement, so a revocation cannot fall between them.
 _SAVE_IF_READABLE = sa.text(
@@ -137,22 +142,8 @@ class SharedPublications:
         bool
             Whether the row was written.
         """
-        export = None
-        if source is not None and source.export is not None:
-            export = msgspec.json.encode(source.export).decode()
         async with self.store.engine.begin() as conn:
-            saved = await conn.execute(
-                _SAVE_IF_READABLE,
-                {
-                    **self._key(key),
-                    "name": key.repository,
-                    "path": None if source is None else source.path,
-                    "blob": None if source is None else source.blob_oid,
-                    "markdown": None if source is None else source.markdown,
-                    "export": export,
-                    "now": self.checked_at,
-                },
-            )
+            saved = await conn.execute(_SAVE_IF_READABLE, self._row(key, source))
             is_saved = saved.rowcount > 0
             is_refused = not is_saved and not await conn.scalar(
                 _IS_READABLE, {"host": DEFAULT_GITHUB_HOST, "name": key.repository}
@@ -162,14 +153,40 @@ class SharedPublications:
         return is_saved
 
     async def forget(self, repository: str) -> None:
-        """Remove the row unless a later check has already replaced it."""
+        """Retire the document unless a later check has already replaced it.
+
+        For example, a check from 10:01 retires the row, and a check from 10:00
+        that finishes afterwards cannot store its older document.
+        """
         parameters = {
-            "host": DEFAULT_GITHUB_HOST,
-            "repo": self._scope(repository),
-            "now": self.checked_at,
+            **self._row(RoadmapKey(repository, _RETIRED, None), None),
+            "exporter": _RETIRED,
         }
         async with self.store.engine.begin() as conn:
+            # The save skips a refused repository, whose text must still go.
             await conn.execute(_FORGET, parameters)
+            await conn.execute(_SAVE_IF_READABLE, parameters)
+
+    def _row(self, key: RoadmapKey, source: RoadmapSource | None) -> dict[str, object]:
+        """Return SQL parameters for a complete row.
+
+        Returns
+        -------
+        dict
+            Bound values, with no text when ``source`` is None.
+        """
+        export = None
+        if source is not None and source.export is not None:
+            export = msgspec.json.encode(source.export).decode()
+        return {
+            **self._key(key),
+            "name": key.repository,
+            "path": None if source is None else source.path,
+            "blob": None if source is None else source.blob_oid,
+            "markdown": None if source is None else source.markdown,
+            "export": export,
+            "now": self.checked_at,
+        }
 
     def _scope(self, repository: str) -> str:
         """Name the row for this revision, for example ``a/b@main``.

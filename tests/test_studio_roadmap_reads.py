@@ -19,6 +19,7 @@ from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_github import read_cached_repositories
 from ishiban.studio_responses import ReadableRepositories
 from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from ishiban.studio_service import StudioService
@@ -309,3 +310,29 @@ async def test_slow_refresh_cannot_roll_back_a_newer_publication(
     )
     assert current.source == source, "Late negative results must not erase newer text."
     assert_warning_contract(caplog, [])
+
+
+@pytest.mark.parametrize("has_copy", [False, True], ids=["empty", "stored"])
+@pytest.mark.asyncio
+async def test_retired_roadmap_refuses_an_older_check(
+    store: RemoteCacheStore, *, has_copy: bool
+) -> None:
+    """A slow check may finish after a newer one has retired the document."""
+    slow = SharedPublications(store, "2026-12-15T10:00:00Z")
+    fast = SharedPublications(store, "2026-12-15T10:01:00Z")
+    key = RoadmapKey("a/b", support.FIRST_COMMIT, "digest")
+    source = RoadmapSource("roadmap.md", "blob", "# Old")
+    # The picker describes only roadmaps that the App can read.
+    await support.grant_access(store)
+    if has_copy:
+        await slow.save(key, source)
+    await fast.forget("a/b")
+    assert not await slow.save(key, source), "Refuse the superseded document."
+    assert await fast.lookup(key) is None, "Keep nothing to answer a read."
+    assert await fast.recent("a/b", "digest", 900) is None, "Require a new check."
+    (row,) = await read_cached_repositories(store, "w")
+    assert row["roadmapProgress"] is None, "Claim nothing about a retired roadmap."
+    later = SharedPublications(store, "2026-12-15T10:02:00Z")
+    assert await later.save(key, source), "Accept the next check."
+    (row,) = await read_cached_repositories(store, "w")
+    assert row["roadmapProgress"] == "Markdown only", "Describe the new document."

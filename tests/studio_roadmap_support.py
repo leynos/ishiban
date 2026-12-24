@@ -90,6 +90,20 @@ async def link_repository(cache: RemoteCacheStore, *names: str) -> None:
     )
 
 
+async def grant_access(cache: RemoteCacheStore) -> None:
+    """Record one installation that can read every linked repository."""
+    async with cache.engine.begin() as conn:
+        await conn.exec_driver_sql(
+            "INSERT INTO github_app_installations (installation_id, app_id, "
+            "account_login, account_type, repository_selection, fetched_at) "
+            "VALUES (1, 1, 'a', 'User', 'all', '2026-12-11T21:00:00Z')"
+        )
+        await conn.exec_driver_sql(
+            "UPDATE github_repositories "
+            "SET access_status = 'accessible', installation_id = 1"
+        )
+
+
 def scripted_github(*frames: GitHubGraphQLResponse) -> mock.AsyncMock:
     """Return a transport mock that answers GraphQL calls in order.
 

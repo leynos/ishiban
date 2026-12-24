@@ -1523,9 +1523,11 @@ exporter through ports. `Roadmaps.recent` answers from the shared cache without
 a GitHub request, and `Roadmaps.refresh` performs the check. Both return a
 `RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. The collector
 calls `Roadmaps.collect`. A check that ends in a transient export failure, or
-finds an empty repository, deletes the stored row. An older document therefore
-cannot return after a newer one was served. A missing `mapsplice` is not an
-outage: the read succeeds with Markdown and no export.
+finds an empty repository, retires the stored row: its text, commit and digest
+become empty, and the time of the check stays. An older document therefore
+cannot return after a newer one was served, even when an older check finishes
+last. The picker treats a retired row as if none were stored. A missing
+`mapsplice` is not an outage: the read succeeds with Markdown and no export.
 
 Rows for private repositories follow the same access rules as cached issues. A
 change of App ID deletes every private row, and an installation sync that no

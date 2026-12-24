@@ -276,6 +276,8 @@ async def read_cached_repositories(
                     " AND i.installation_id = r.installation_id "
                     "LEFT JOIN roadmap_exports m ON m.github_host = r.github_host "
                     " AND m.repository = r.repository "
+                    # An empty commit marks a retired document, not an absence.
+                    " AND m.commit_oid <> '' "
                     " AND r.access_status = 'accessible' "
                     "WHERE w.workspace_id = :ws "
                     "ORDER BY r.repository"
