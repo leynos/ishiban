@@ -42,8 +42,10 @@ A revision is the SHA-256 digest of the sorted JSON array
 included, to its source. Two consequences follow. A shared template edit
 invalidates open editors for every project, and a change to a starter template
 does the same after an upgrade. In both cases the operator reloads and nothing
-is lost. A save returns the bank it wrote with its new revision, so the
-response always matches what the next read would return.
+is lost. A save returns the bank it wrote with its new revision. That response
+matches the next read unless another program edits any bank file while the save
+runs. The next save then reports a conflict, because its revision is out of
+date.
 
 ## Consequences
 

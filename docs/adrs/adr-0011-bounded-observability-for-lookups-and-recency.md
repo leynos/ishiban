@@ -615,7 +615,8 @@ operator tell the causes apart:
 - `Roadmap exporter unavailable category=unreadable`
   (`ishiban.roadmap_exporter`);
 - `Roadmap export not saved reason=access`
-  (`ishiban.storage.remote_cache_roadmaps`), when the App lost the repository
+  (`ishiban.storage.remote_cache_roadmaps`), when the App cannot read the
+  repository by the time the result is stored, usually because access ended
   while the read ran; and
 - `Roadmap prompt request rejected category=conflict|storage`
   (`ishiban.roadmap_prompt_api`).

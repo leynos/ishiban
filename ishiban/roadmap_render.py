@@ -115,6 +115,9 @@ def _shell_quote(value: object) -> str:
 def _concat(*values: object) -> str:
     """Join values as text, stopping before the result outgrows a prompt.
 
+    The limit counts characters and applies in conditions too. A finished prompt
+    is measured in UTF-8 bytes, so one that fits never contains a refused join.
+
     Returns
     -------
     str
