@@ -101,6 +101,9 @@ prefix. This RFC adopts the most common choices:
   each process.
 - `ishiban/github_app_diagnostics.py` times each GitHub batch and logs a fixed
   outcome.
+- `ishiban/github_app_http.py` reads `x-ratelimit-remaining` and
+  `x-ratelimit-reset` from each response. The reset value stays as text, and
+  the remaining count is used only when GitHub refuses a request.
 - `CachedLodyReads` shares pending reads, caches results and warns when it
   refuses one at capacity. It counts neither hits nor durations.
 - `ishiban/commands.py` is the only module that starts external commands.
@@ -207,6 +210,8 @@ that a histogram or summary needs.
 | `ishiban_github_batches_total`                     | Counter   | `outcome` (10)                 | 10    | GitHub refusals         |
 | `ishiban_github_batch_duration_seconds`            | Histogram | None                           | 9     | Q5                      |
 | `ishiban_github_token_retries_total`               | Counter   | `outcome` (9)                  | 9     | GitHub sign-in problems |
+| `ishiban_github_quota_remaining`                   | Gauge     | `resource` (1)                 | 1     | Quota headroom          |
+| `ishiban_github_quota_reset_timestamp_seconds`     | Gauge     | `resource` (1)                 | 1     | Quota headroom          |
 | `ishiban_collector_passes_total`                   | Counter   | `pass` (4), `outcome` (4)      | 16    | Failing collection      |
 | `ishiban_collector_pass_duration_seconds`          | Summary   | `pass` (4)                     | 8     | Slow collection         |
 | `ishiban_collector_last_success_timestamp_seconds` | Gauge     | `pass` (4)                     | 4     | Freshness               |
@@ -221,8 +226,9 @@ that a histogram or summary needs.
 
 _Table 2: Proposed metrics._
 
-The first ten rows apply to both processes, the next four to `collect`, and the
-last seven to `serve`. The Studio rows depend on [pull request #108][pr-108].
+The first twelve rows apply to both processes, the next four to `collect`, and
+the last seven to `serve`. The Studio rows depend on
+[pull request #108][pr-108].
 
 Label values are:
 
@@ -236,7 +242,9 @@ Label values are:
 - `area`: `board`, `session`, `roadmap`, `studio` or `other`. It comes from the
   matched route, never the requested path. Streaming routes are excluded.
 - `status`: `2xx`, `3xx`, `4xx` or `5xx`.
-- `resource`: the five Studio resource kinds, such as `github_issues_list`.
+- `resource`: on the Studio metrics, the five Studio resource kinds, such as
+  `github_issues_list`. On the quota gauges, the GitHub quota resource, which is
+  `graphql` at present.
 - Studio `result`: `cached`, `refreshed`, `revalidated`, `stale` or `deferred`.
   `deferred` means that a retry delay held back the read.
 
@@ -251,13 +259,71 @@ them therefore points to queueing in Ishiban, not a slow command.
 Histograms share six boundaries, in seconds: 0.1, 0.5, 1, 5, 20 and 45. The
 last two match existing deadlines.
 
+### GitHub quota
+
+Two gauges show the GitHub request quota that remains. They use only the
+response headers that the GitHub transport already receives, so Ishiban makes
+no request of its own to learn the quota.
+
+- `ishiban_github_quota_remaining` is the lowest remaining count across the
+  installations that this process has heard from in their current windows.
+- `ishiban_github_quota_reset_timestamp_seconds` is the Unix time at which the
+  window of that same installation resets.
+
+Each installation has its own quota, so the transport keeps one reading for
+each installation. A reading holds the remaining count, the reset time and the
+installation that sent them. The implementation selects the reading with the
+lowest remaining count in one step and takes both gauge values from it, so the
+reset time always belongs to the installation whose count is reported. A tie
+goes to the earlier reset time.
+
+A reading stops counting once its window has reset. It is replaced only when
+that installation sends a newer response. When no reading counts, both series
+are absent together. An absent series means that Ishiban has no information. It
+must not be zero, because zero would mean that the quota is exhausted.
+
+A window can reset without any event, so the value is judged when Prometheus
+reads it, not when the response arrives. This is the one gauge that does not
+follow the rule that gauges are set when their value changes. The stored
+reading is immutable and replaced as a whole, so the render thread reads it
+without waiting on the event loop.
+
+The `resource` label is a closed set. At this base it has one value, `graphql`.
+Every production GitHub call is a GraphQL batch. `collect` passes
+`read_pr_batch` to its collector in `ishiban/cli.py`, and `serve` reaches it
+through `ishiban/github_app_lookup.py`. REST calls exist only in `get_rest`,
+which no production code calls, so `core` is not in the set. A later REST
+caller must add its resource to this set, and to the budget, in the same commit.
+
+The current code does not supply everything that this design needs, so the
+implementation must capture three things:
+
+- The reset header is kept as text. The implementation parses it as a whole
+  Unix time, and a value that is not a whole number gives no reading.
+- The header snapshot has no installation identity. The call site that resolves
+  the installation stores that identity with each reading.
+- The response does not name the resource. The GraphQL call site supplies the
+  fixed `graphql` label.
+
+The gauges have three limits:
+
+- They cannot say which installation is low. Ishiban must not add an
+  installation, owner or repository label to find out.
+- `collect` and `serve` share one quota, but each reports only what it last
+  saw, so the two values may differ. A reader should take the minimum of the
+  two.
+- They show headroom, not refusals. To count refusals, use
+  `ishiban_github_batches_total` with `outcome="rate_limited"`, and the existing
+  `rate_limited` log event.
+
 ### Series budget
 
-Table 2 allows 190 series in `collect` and 312 in `serve`, 502 in total. A
-local Prometheus server is likely to have a budget for the whole host, so
-Ishiban must stay a small part of it. The first draft of this RFC would have
-needed about 4,300 series in Prometheus. Adding a metric or label value
-requires a change to this budget in the same commit.
+Table 2 allows 192 series in `collect` and 314 in `serve`, 506 in total. The
+twelve shared rows contribute 162 series to each process, `collect` adds 30 and
+`serve` adds 152. A local Prometheus server is likely to have a budget for the
+whole host, so Ishiban must stay a small part of it. The first draft of this
+RFC would have needed about 4,300 series in Prometheus. Adding a metric or
+label value requires a change to this budget in the same commit.
 
 Two layers enforce it:
 
@@ -376,6 +442,10 @@ possibly contact other hosts. Nothing here depends on it.
 - Names, keys and values come only from `ishiban/metrics.py`.
 - Tests render the registry and cover success, each failure category,
   cancellation, shared reads and reads refused at capacity.
+- Quota tests cover the lowest of several installations, a tie, a reading whose
+  window has reset, a newer response that replaces a reading, a reset header
+  that is not a whole number, and a response without headers. Both quota gauges
+  must be absent together.
 - Property tests confirm that arbitrary identities, paths and error text never
   reach the rendered text.
 - Listener tests cover a foreign `Host` header, an unknown path, another method,
@@ -391,7 +461,7 @@ change. Each phase is a separate pull request that can ship alone:
 1. **Decide.** Record the accepted choices in an ADR that amends ADR 0011's
    deferral of metrics and its Q5 to Q7 answers.
 2. **Establish the boundary.** Add the no-op default, setting, listener and
-   limits, with the lookup and GitHub metrics.
+   limits, with the lookup and GitHub metrics, including the quota gauges.
 3. **Cover both processes.** Add command, collector, journal, HTTP and event
    stream metrics.
 4. **Cover Studio.** Add its three metrics after pull request #108 merges.
@@ -444,18 +514,8 @@ _Table 4: Comparison of options. All but Option D also need a metrics store._
 - Any program on the host can read a loopback listener.
 - Values since the last read are lost when a process stops.
 - A percentile from a histogram is an estimate between two boundaries.
-- A shared Prometheus server may have too little room for 502 more series. Its
+- A shared Prometheus server may have too little room for 506 more series. Its
   operator should agree the figure before phase 3.
-
-## Open questions
-
-The survey settled three questions from the first draft. A shared Prometheus
-server gives metrics a reader, `instance` separates copies of a command, and
-retention belongs to the monitoring system. One question remains:
-
-1. Should the remaining GitHub request quota be a gauge? Each installation has
-   its own quota and an installation label is forbidden, so only the lowest
-   value could be reported. This RFC leaves it out.
 
 ## Recommendation
 
