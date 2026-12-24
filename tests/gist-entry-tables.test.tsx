@@ -7,7 +7,7 @@ import {Ledger} from '../src/ui/gist/ledger';
 import {ExportSchema, type Data} from '../src/ui/gist/model';
 import {detailText} from '../src/ui/gist/search-text';
 import v3Export from './fixtures/mapsplice-export-v3.json';
-import {gistControls} from './gist-roadmap-fixtures';
+import {gistControls, withExternalRequires} from './gist-roadmap-fixtures';
 
 afterEach(cleanup);
 
@@ -24,8 +24,14 @@ it('keeps a version 2 export without tables readable and rejects an unknown vers
   const v2Entry = {key: 'Idea', value: 'Keep Markdown canonical.', entries: []};
   const phase = {number: '1', title: 'P', requires: [], entries: [v2Entry], steps: [], trailing: []};
   expect(Option.isSome(decode({format_version: 2, phases: [phase]}))).toBe(true);
-  expect(Option.isNone(decode({...v3Export, format_version: 4}))).toBe(true);
   expect(Option.isNone(decode({...v3Export, format_version: 5}))).toBe(true);
+});
+
+it('requires external_requires on tasks in version 4 and rejects it in version 3', () => {
+  const external = withExternalRequires(tableRoadmap(), () => []);
+  expect(Option.isSome(decode(external))).toBe(true);
+  expect(Option.isNone(decode({...external, format_version: 3}))).toBe(true);
+  expect(Option.isNone(decode({...v3Export, format_version: 4}))).toBe(true);
 });
 
 it('rejects a table whose cells are not text', () => {
