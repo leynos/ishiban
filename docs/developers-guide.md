@@ -4285,20 +4285,20 @@ resolved uniquely; an exceeded ID, byte or row limit suppresses all requested
 IDs. The browser rejects these IDs before considering even current public turn
 facts, then matches remaining rows by exact user or assistant turn ID. It never
 infers outcomes from message text. This query serves only the selected session
-viewer and does not mutate the journal.
-`storage.turn_fields.encode_turn_fields` is the shared public-fact encoder for
-current projections and retained history. The encoder omits a duration that
-JavaScript cannot represent, bounds failed errors and preserves an empty stored
-error for retained history only. This storage module is reused only by the
-projection writer and retained-history reader; it performs no database access.
-`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
-exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
-`store.enrichment`, so the history reader has its own boundary without adding a
-public method to `Store`. Its `read` method checks initialization, opens one
+viewer and does not mutate the journal. `turn_fields.encode_turn_fields` is the
+only encoder of the public turn shape. It omits a duration that JavaScript
+cannot represent, bounds failed errors and, on request, preserves an empty
+stored error. The projection writer stores its output, which snapshots, replay
+and session detail serve unchanged, and the history route calls it to render
+retained turns. It performs no database access; do not write a second turn
+encoder. `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for
+these exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding
+a public method to `Store`. Its `read` method checks initialization, opens one
 read transaction per lookup and raises `StorageUnavailableError` when the
 journal cannot be read; reuse it only for the session history reader. It returns
-`history_facts.TurnEvidence`: the facts by turn ID, the IDs to leave
-undecorated and the limit met, if any. It logs nothing itself.
+`history_facts.TurnEvidence`: typed `domain.Turn` facts by turn ID, the IDs to
+leave undecorated and the limit met, if any. It logs nothing itself.
 `session_history_api.TurnEvidenceReader` is the protocol that the route depends
 on, so a test can supply another source of retained turns.
 
