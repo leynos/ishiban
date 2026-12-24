@@ -83,16 +83,12 @@ function composer(parents: readonly CommandParent[]) {
   return <DemoComposer parents={parents} />;
 }
 /** Find the controls that a chosen parent takes over. */
-function projectSelect() {
-  return screen.getByLabelText<HTMLSelectElement>('Project');
-}
-/** Find the local worktree toggle. */
-function worktreeToggle() {
-  return screen.getByLabelText<HTMLInputElement>('Local worktree');
-}
-/** Find the shared branch field. */
-function branchField() {
-  return screen.getByLabelText<HTMLInputElement>('Branch');
+function workContext() {
+  return {
+    project: screen.getByLabelText<HTMLSelectElement>('Project'),
+    worktree: screen.getByLabelText<HTMLInputElement>('Local worktree'),
+    branch: screen.getByLabelText<HTMLInputElement>('Branch')
+  };
 }
 
 it('forgets a parent that leaves the catalogue until it is chosen again', async () => {
@@ -123,12 +119,12 @@ it('disables project, worktree and branch while a parent is chosen, then restore
   const parent: CommandParent = {sessionId: 'public', externalId: 'upstream', title: 'Original'};
   const user = userEvent.setup();
   render(<DemoComposer parents={[parent]} catalogue={demoCatalogue} />);
-  await user.selectOptions(projectSelect(), 'paper');
-  await user.clear(branchField());
-  await user.type(branchField(), 'feature-x');
+  await user.selectOptions(workContext().project, 'paper');
+  await user.clear(workContext().branch);
+  await user.type(workContext().branch, 'feature-x');
 
   await user.selectOptions(parentSelect(), 'public');
-  const [project, worktree, branch] = [projectSelect(), worktreeToggle(), branchField()];
+  const {project, worktree, branch} = workContext();
   const note = screen.getByText("A child session reuses its parent's project and branch.");
   expect([project.disabled, worktree.disabled, branch.disabled]).toEqual([true, true, true]);
   for (const control of [project, worktree, branch]) {
