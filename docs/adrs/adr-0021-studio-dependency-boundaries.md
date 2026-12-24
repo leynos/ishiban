@@ -19,20 +19,27 @@ Assign each Studio responsibility to its own group in `architecture.toml`:
 
 Table 1. Studio groups and the dependencies that they may not take.
 
-| Groups                                                                        | Responsibility                                                      | Cannot import                     |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------- | --------------------------------- |
-| `issue_text`, `log_facts`, `github_facts`, `catalogue_facts`, `roadmap_facts` | Plain values and the rules over them                                | Any adapter, framework or decoder |
-| `github_decoding`, `lody_decoding`                                            | Turn provider responses into facts                                  | Storage, SQL or HTTP              |
-| `prompt_rendering`, `prompt_bank`, `prompt_files`, `roadmap_export`           | Jinja sandbox, conditional saves, local files and Mapsplice process | Journal, cache or HTTP            |
-| `studio_providers`, `roadmap_reads`                                           | Provider sync, roadmap queries, quota and partial outcomes          | SQLAlchemy or HTTP                |
-| `studio_payloads`, `studio`                                                   | Response projection and service orchestration                       | Falcon                            |
-| `studio_http`, `studio_workers`                                               | Falcon resources and collector workers                              | Each other                        |
+| Groups                                                                        | Responsibility                                                      | Cannot import                             |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------- |
+| `issue_text`, `log_facts`, `github_facts`, `catalogue_facts`, `roadmap_facts` | Plain values and the rules over them                                | Any adapter, framework or decoder         |
+| `github_decoding`, `lody_decoding`                                            | Turn provider responses into facts                                  | Storage, SQL or HTTP                      |
+| `prompt_rendering`, `prompt_bank`, `prompt_files`, `roadmap_export`           | Jinja sandbox, conditional saves, local files and Mapsplice process | Journal, cache or HTTP                    |
+| `studio_providers`, `roadmap_reads`                                           | Provider sync, roadmap queries, quota and partial outcomes          | SQLAlchemy or HTTP                        |
+| `studio_payloads`, `studio`                                                   | Response projection and service orchestration                       | Falcon, roadmap queries or stored exports |
+| `roadmap_service`                                                             | Roadmap reuse, locking, logging and result shaping                  | Roadmap queries, stored exports or HTTP   |
+| `roadmap_storage`                                                             | Stored roadmap exports, apart from the rest of the cache            | GitHub, HTTP or the roadmap reader        |
+| `studio_http`, `studio_workers`                                               | Falcon resources and collector workers                              | Each other                                |
 
 `studio_config` names the types that the service receives, so it may refer to
 the providers, the `RoadmapExporter` port in `roadmap_exporter.py` and
 `cache_clock`. That last group holds only the cache's time source, so
 configuration can replace the clock without access to the cache. No provider
 may import the exporter.
+
+`studio_config.compose_roadmaps` is the one place that binds a roadmap read to
+GitHub and to the stored exports, for the service and the collector alike. It
+may therefore import `roadmap_reads` and `roadmap_storage`, which
+`studio_roadmap.py` may not.
 
 Keep GitHub SQL in `ishiban/storage/remote_cache*`. Decoders return the types in
 `github_facts.py`, and the cache returns records from the same module. The
