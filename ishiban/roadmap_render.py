@@ -1,4 +1,11 @@
-"""Render portable Markdown prompts from plain data and a restricted Jinja grammar."""
+"""Render portable Markdown prompts from plain data and a restricted Jinja grammar.
+
+``roadmap_context`` supplies the task facts, ``roadmap_documents`` splits the
+YAML header from the body and ``roadmap_profile`` merges the settings.
+``roadmap_prompt_api`` previews with ``render``, and ``roadmap_bank`` checks a
+template with ``validate_template`` before saving it. Every operation that can
+grow text checks its size first, so a small template cannot exhaust memory.
+"""
 
 import re
 import typing as typ
@@ -7,6 +14,7 @@ import msgspec
 from jinja2 import StrictUndefined, nodes
 from jinja2.filters import do_default
 from jinja2.sandbox import ImmutableSandboxedEnvironment
+from jinja2.visitor import NodeTransformer
 
 from ishiban.roadmap_context import Task, facts, slugify
 from ishiban.roadmap_documents import options, split_document
@@ -104,6 +112,54 @@ def _shell_quote(value: object) -> str:
     return "'" + text.replace("'", "'\\''") + "'"
 
 
+def _concat(*values: object) -> str:
+    """Join values as text, stopping before the result outgrows a prompt.
+
+    Returns
+    -------
+    str
+        The values in order, for example ``"Plan 2"`` for ``"Plan "`` and 2.
+    """
+    parts = []
+    size = 0
+    for value in values:
+        text = str(value)
+        size += len(text)
+        if size > _LIMIT:
+            problem("Concatenated text is too long.")
+        parts.append(text)
+    return "".join(parts)
+
+
+class _BoundConcatenation(NodeTransformer):
+    """Replace Jinja's ``~``, which joins every operand before any size check."""
+
+    def visit(self, node: nodes.Node) -> nodes.Node:
+        """Rewrite ``a ~ b`` as a ``_concat`` filter call, innermost first.
+
+        Returns
+        -------
+        nodes.Node
+            The same node, or a call that templates cannot name themselves.
+        """
+        self.generic_visit(node)
+        if not isinstance(node, nodes.Concat):
+            return node
+        first, *rest = node.nodes
+        return nodes.Filter(
+            first,
+            _CONCAT,
+            rest,
+            [],
+            None,
+            None,
+            lineno=node.lineno,
+            environment=node.environment,
+        )
+
+
+# ``_validate`` runs first and refuses this name, because it is not in _FILTERS.
+_CONCAT = "_concat"
 _FILTERS: dict[str, cabc.Callable[..., object]] = {
     "default": do_default,
     "prefix": _each,
@@ -126,7 +182,7 @@ def _environment() -> ImmutableSandboxedEnvironment:
     env = ImmutableSandboxedEnvironment(autoescape=False, undefined=StrictUndefined)
     env.globals.clear()
     env.filters.clear()
-    env.filters.update(_FILTERS)
+    env.filters.update(_FILTERS, **{_CONCAT: _concat})
     return env
 
 
@@ -190,6 +246,7 @@ def _compile(
     env = _environment()
     tree = env.parse(body)
     _validate(tree)
+    _BoundConcatenation().visit(tree)
     return defaults, tree, env
 
 
