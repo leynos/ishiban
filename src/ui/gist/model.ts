@@ -1,7 +1,7 @@
 /** @file Decode Mapsplice v2–v4 and derive progress without changing canonical tasks. */
 import {Schema as S} from 'effect';
 import type {Session} from '../../contracts';
-import {resolve, type Snapshot} from './external';
+import {resolve, type Item, type Snapshot} from './external';
 import examples from './examples.json';
 
 /** A GFM table from phase or step content, normalized by Mapsplice to the header width. */
@@ -175,15 +175,16 @@ function anchorStatus(
   return sessions.has(node.number) ? 'in flight' : 'ready';
 }
 /** Register only numbered nested details as selectable dependency anchors. */
-function registerDetails(items: readonly Detail[], register: (node: Anchor, tasks: readonly Task[]) => void): void {
-  for (const item of items) {
-    if (item.number !== null) register({...item, number: item.number}, []);
-    registerDetails(item.details, register);
+function registerDetails(details: readonly Detail[], register: (node: NumberedDetail) => void): void {
+  for (const detail of details) {
+    if (detail.number !== null) register({...detail, number: detail.number});
+    registerDetails(detail.details, register);
   }
 }
 /** Visit every task and numbered detail while keeping section task groups intact. */
-function visitRoadmap(data: Data, register: (node: Anchor, items: readonly Task[]) => void): readonly Task[] {
+function visitRoadmap(data: Data, register: (node: Anchor, items: readonly Task[]) => void) {
   const tasks: Task[] = [];
+  const items: Item[] = [];
   for (const phase of data.phases) {
     register(
       phase,
@@ -193,12 +194,16 @@ function visitRoadmap(data: Data, register: (node: Anchor, items: readonly Task[
       register(step, step.tasks);
       for (const task of step.tasks) {
         tasks.push(task);
+        items.push(task);
         register(task, [task]);
-        registerDetails(task.details, register);
+        registerDetails(task.details, (detail) => {
+          items.push({number: detail.number, title: detail.title, state: detail.state, owner: task});
+          register(detail, []);
+        });
       }
     }
   }
-  return tasks;
+  return {tasks, items};
 }
 /**
  * Index sections and direct dependency edges in source order.
@@ -228,7 +233,7 @@ export function indexRoadmap(
       children.set(parent, dependents);
     }
   }
-  const tasks = visitRoadmap(data, register);
+  const {tasks, items} = visitRoadmap(data, register);
   const counts = (number: string) => progress(groups.get(number) ?? []);
   const complete = (number: string) => {
     const node = nodes.get(number);
@@ -244,6 +249,7 @@ export function indexRoadmap(
     counts,
     children,
     tasks,
+    items,
     sessions,
     complete,
     status,
