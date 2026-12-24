@@ -141,14 +141,16 @@ export function useNavigation(input: {
   return {options, repository, ...summaries(available, sessions), anchor, visit, setChoice: pick};
 }
 
-/** Pin an implicit selection before a picker change or native portfolio link.
+/** Pin the visible selection before a picker change or native portfolio link.
+ * An address that names another project cannot describe what is on screen.
  * @param repository Current project, for example owner/tools.
- * @param previous Task to restore on Back when the URL has no anchor.
+ * @param previous Task to restore on Back when the URL has no anchor here.
  */
 export function pinSelection(repository: string, previous: string) {
   const target = fragment();
-  if (!target.repository || !target.anchor) {
-    globalThis.history.replaceState(globalThis.history.state, '', address(repository, target.anchor || previous));
+  const anchor = fragmentAnchor(target, repository);
+  if (!target.repository || !anchor) {
+    globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
   }
 }
 
