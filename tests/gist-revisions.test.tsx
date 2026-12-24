@@ -4,7 +4,7 @@ import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {Schema} from 'effect';
 import {resolve} from '../src/ui/gist/external';
 import {ExportSchema, indexRoadmap} from '../src/ui/gist/model';
-import {binding} from '../src/ui/gist/revisions';
+import {binding, matchesFrame} from '../src/ui/gist/revision-rules';
 import {Workspace} from '../src/ui/gist/workspace';
 import {roadmapDetail, roadmapWithTasks} from './gist-roadmap-fixtures';
 
@@ -40,11 +40,45 @@ function local() {
 it('resolves sections and ranges by source position without guessing missing endpoints', () => {
   const upstream = indexRoadmap(roadmapWithTasks([task, {...task, number: '2.1.10', state: 'done'}], '2.1'), new Map());
   expect(resolve(selector, upstream).open.map((t) => t.number)).toEqual(['2.1.9']);
-  expect(resolve({...selector, start: '2.1.9', end: '2.1.10'}, upstream).state).toBe('blocked');
   expect(resolve({...selector, start: '2.1.10', end: '2.1.9'}, upstream).state).toBe('unverified');
   expect(resolve({...selector, end: '2.1.11'}, upstream).state).toBe('unverified');
-  expect(binding(project, {...scope, options: [...scope.options, 'other/orthoconfig']})).toBe('');
-  expect(binding(project, {...scope, isDemo: true})).toBe('');
+});
+
+it.each([
+  ['open', 'done', '2.1.9'],
+  ['done', 'open', '2.1.10']
+] as const)('includes both range ends when 2.1.9 is %s and 2.1.10 is %s', (first, last, open) => {
+  const tasks = [
+    {...task, state: first},
+    {...task, number: '2.1.10', state: last}
+  ];
+  const upstream = indexRoadmap(roadmapWithTasks(tasks, '2.1'), new Map());
+  const fact = resolve({...selector, start: '2.1.9', end: '2.1.10'}, upstream);
+  expect(fact.state).toBe('blocked');
+  expect(fact.open.map((t) => t.number)).toEqual([open]);
+});
+
+it.each([
+  [{}, 'team/ortho-config'],
+  [{options: [...scope.options, 'other/orthoconfig']}, ''],
+  [{repository: 'team/ortho-config'}, ''],
+  [{isDemo: true}, '']
+])('binds a project to its one other linked repository, given %o', (change, expected) => {
+  expect(binding(project, {...scope, ...change})).toBe(expected);
+});
+
+const selection = {workspace: 'ws', repository: 'team/tools', revision: 'main'};
+const identity = {workspaceId: 'ws', repository: 'team/tools', revision: 'main', refName: 'main'};
+
+it.each([
+  [{}, 'main', true],
+  [{workspaceId: 'other'}, 'main', false],
+  [{repository: 'team/weaver'}, 'main', false],
+  [{revision: 'release'}, 'main', false],
+  [{refName: 'v1'}, 'main', false],
+  [{revision: 'release', refName: 'v1'}, 'release', true]
+])('accepts a frame %o for %s only when it answers that selection', (change, revision, expected) => {
+  expect(matchesFrame({...identity, ...change}, {...selection, revision})).toBe(expected);
 });
 
 /** Nest open and done details under a done task, between two tasks. */
