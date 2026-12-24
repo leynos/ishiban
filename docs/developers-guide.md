@@ -2629,6 +2629,10 @@ The Studio service owns its clients and cache for one API worker. See the
   when the cache closes receives an `InterruptedError`. Its `on_end` callback
   runs once when the sync finishes, even if every request has left.
   `StudioService` passes `log_failed_sync` there, with its own logger.
+- Call `SyncFlights.reuse(key, force=...)` before you start a sync. It reads
+  the watermark and returns the cached or stale outcome, or None when a read is
+  due. `force=True` skips the freshness check but still respects a provider's
+  backoff.
 - `LinkedRepositories.listable` selects the cached rows that a workspace may
   list. Judge availability by those rows, not by everything in the cache.
 - `LinkedRepositories.from_rows` builds that selection from the cached
@@ -4563,10 +4567,13 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
 `studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
-`architecture.toml` forbids `studio_api.py` from importing it. `GitHubRoadmaps`
-sends them for one refresh and records the quota each used. `REVISION_QUERIES`
-with `decode_revision` finds the commit behind the default branch, `main` or
-the latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
+only the `studio` group may import it. In `architecture.toml`, the group
+`studio_http` holds the routes in `studio_api.py`, which parse a request and
+call the service, and the group `roadmap_github` holds this module. The routes
+therefore cannot name a GraphQL document. `GitHubRoadmaps` sends them for one
+refresh and records the quota each used. `REVISION_QUERIES` with
+`decode_revision` finds the commit behind the default branch, `main` or the
+latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
 then reads one path at that commit and refuses truncated text or more than
 `MAX_BYTES` (1 MiB). Both decoders reject a partial response or one for another
 repository.

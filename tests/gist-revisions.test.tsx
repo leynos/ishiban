@@ -118,7 +118,7 @@ it.each(['open', 'done'] as const)('leaves local progress alone when the upstrea
 });
 
 /** Respond with a different completion state on the release. */
-function showRoadmap(change: Record<string, string> = {}) {
+function showRoadmap(change: Record<string, string> = {}, refresh = false) {
   const read = mock(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
     const repository = url.searchParams.get('repo');
@@ -140,7 +140,7 @@ function showRoadmap(change: Record<string, string> = {}) {
   render(
     <Workspace
       data={local()}
-      scope={scope}
+      scope={{...scope, refresh}}
       source={null}
       sessions={new Map()}
       path="docs/roadmap.md"
@@ -163,6 +163,17 @@ it('shares the selected tag between graph and ledger and leaves the second repos
   expect(screen.getByLabelText<HTMLSelectElement>('OrthoConfig revision').value).toBe('release');
   expect(screen.getByLabelText<HTMLSelectElement>('Tools revision').value).toBe('main');
   expect(read).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  [false, null],
+  [true, '1']
+])('asks each project for %p as its forced refresh', async (refresh, expected) => {
+  const read = showRoadmap({}, refresh);
+  await screen.findByText('Upstream work');
+  const sent = read.mock.calls.map(([input]) => new URL(String(input), 'http://localhost').searchParams);
+  expect(sent.map((query) => query.get('repo'))).toEqual(['team/ortho-config', 'team/tools']);
+  expect(sent.map((query) => query.get('refresh'))).toEqual([expected, expected]);
 });
 
 it.each<[string, Record<string, string>]>([
