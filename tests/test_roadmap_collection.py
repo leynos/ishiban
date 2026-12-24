@@ -189,6 +189,8 @@ def test_checkpoints_follow_only_confirmed_work(
             continue
         repository, elapsed, model.world.page, model.world.is_published = step
         model.check(repository, elapsed)
+
+
 @given(names=st.permutations(("Z.md", "data.JSON", "Z.md", "a.html", "x-roadmap.md")))
 def test_document_selection_is_stable(names: list[str]) -> None:
     """Ordering and duplicates cannot affect the suggested paths."""
