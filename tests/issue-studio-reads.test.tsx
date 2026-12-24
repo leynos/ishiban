@@ -2,9 +2,9 @@
 import {expect, it, mock} from 'bun:test';
 import {act, render, renderHook, screen} from '@testing-library/react';
 import {Schema} from 'effect';
-import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {useRead} from '../src/ui/use-studio-read';
 import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {StudioPage} from './studio-page';
 
 resetStudioAfterEach();
 
@@ -40,7 +40,7 @@ it.each([
   {repository: 'leynos/ishiban', issueNumber: 108}
 ])('keeps the summary when the detail names $repository#$issueNumber', async (identity) => {
   installStudioFetchMock({detail: () => foreignDetail(identity)});
-  render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+  render(<StudioPage isDemo={false} />);
   await screen.findByText(/Issue detail unavailable · using issue summaries/);
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt').value;
   expect(prompt).toContain('Implement roadmap milestone 4.2.1.');

@@ -83,7 +83,8 @@ export function Application({feeds, initialMode}: ApplicationProps) {
       };
   /** Select the current page. A Studio page never depends on the board snapshot. */
   function page() {
-    if (studio) return <IssueStudio key={path} roadmap={roadmap} isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
+    if (studio)
+      return <IssueStudio key={path} roadmap={roadmap} isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
     if (snapshot)
       return (
         <Board

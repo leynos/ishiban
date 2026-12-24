@@ -3,10 +3,10 @@ import {expect, it} from 'bun:test';
 import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {Session} from '../src/contracts';
-import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {boardWith, owned, expectOriginalParent, parentSelect, peer, preview, scope} from './command-parent-support';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 import {expectReadOnly, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {StudioPage} from './studio-page';
 
 resetStudioAfterEach();
 
@@ -39,7 +39,7 @@ function openRoadmap(sessions: readonly Session[]) {
         Response.json(method === 'POST' ? {...identity, prompt: 'Ship it', branch: '2-1-1-target'} : bank)
     }
   });
-  render(<IssueStudio roadmap isDemo={false} workspaceSlug="leynos" />);
+  render(<StudioPage roadmap isDemo={false} />);
   return spy;
 }
 
