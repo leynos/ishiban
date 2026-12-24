@@ -6,7 +6,7 @@ import {resolve} from '../src/ui/gist/external';
 import {ExportSchema, indexRoadmap} from '../src/ui/gist/model';
 import {binding} from '../src/ui/gist/revisions';
 import {Workspace} from '../src/ui/gist/workspace';
-import {roadmapWithTasks} from './gist-roadmap-fixtures';
+import {roadmapDetail, roadmapWithTasks} from './gist-roadmap-fixtures';
 
 const original = globalThis.fetch;
 afterEach(() => {
@@ -45,6 +45,40 @@ it('resolves sections and ranges by source position without guessing missing end
   expect(resolve({...selector, end: '2.1.11'}, upstream).state).toBe('unverified');
   expect(binding(project, {...scope, options: [...scope.options, 'other/orthoconfig']})).toBe('');
   expect(binding(project, {...scope, isDemo: true})).toBe('');
+});
+
+/** Nest open and done details under a done task, between two tasks. */
+function detailed() {
+  const nested = roadmapDetail('2.1.9.2', 'open', [roadmapDetail('2.1.9.2.1', 'open')]);
+  const details = [roadmapDetail('2.1.9.1', 'done'), nested, roadmapDetail('2.1.9.3', 'done')];
+  const tasks = [
+    {...task, number: '2.1.8'},
+    {...task, state: 'done' as const, details},
+    {...task, number: '2.1.10', state: 'done' as const}
+  ];
+  return indexRoadmap(roadmapWithTasks(tasks, '2.1'), new Map());
+}
+
+it.each([
+  ['2.1.9.1', null, 'met', []],
+  ['2.1.9.2', null, 'blocked', ['2.1.9.2']],
+  ['2.1.9.1', '2.1.9.3', 'blocked', ['2.1.9.2', '2.1.9.2.1']],
+  ['2.1.9.3', '2.1.10', 'met', []],
+  ['2.1.8', '2.1.9.1', 'blocked', ['2.1.8']],
+  ['2.1.9', '2.1.9.2', 'blocked', ['2.1.9.2']],
+  ['2.1.9', '2.1.10', 'met', []],
+  ['2.1', null, 'blocked', ['2.1.8']],
+  ['2.1.9.3', '2.1.9.1', 'unverified', []],
+  ['2.1.9.1', '2.1.9', 'unverified', []],
+  ['2.1.9.9', null, 'unverified', []]
+])('judges upstream details for %s to %s by source position', (start, end, state, open) => {
+  const fact = resolve({project, start, end}, detailed());
+  expect(fact.state).toBe(state as typeof fact.state);
+  expect(fact.open.map((t) => t.number)).toEqual(open);
+});
+
+it('keeps upstream details out of progress totals', () => {
+  expect(detailed().overall).toEqual({done: 2, total: 3, percent: 67});
 });
 
 /** Respond with a different completion state on the release. */
