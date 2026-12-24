@@ -110,7 +110,7 @@ async def test_evidence_limits_are_counted_without_ids(
             caplog.clear()
             with counted_reads("session_history.cache_miss", *labels):
                 result = await request_history(api, store, "child")
-    assert result.json["ambiguousTurnIds"] == ["private-turn"], (
+    assert result.json["undecoratedTurnIds"] == ["private-turn"], (
         "A limit must still tell the browser which IDs to leave alone."
     )
     messages = [
