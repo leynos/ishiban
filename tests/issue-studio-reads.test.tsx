@@ -39,7 +39,7 @@ it.each([
   {repository: 'leynos/other', issueNumber: 104},
   {repository: 'leynos/ishiban', issueNumber: 108}
 ])('keeps the summary when the detail names $repository#$issueNumber', async (identity) => {
-  installStudioFetchMock({routes: {'/api/v1/studio/issue': () => foreignDetail(identity)}});
+  installStudioFetchMock({detail: () => foreignDetail(identity)});
   render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
   await screen.findByText(/Issue detail unavailable · using issue summaries/);
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt').value;

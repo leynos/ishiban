@@ -43,7 +43,7 @@ function wrappedTitle(lines: string[], first: string | undefined) {
   const title = [first];
   for (const line of lines.slice(1)) {
     const trimmed = line.trim();
-    if (!/^\s+[^\s*+\-#>`]/.test(line) || /^(?:Requires\b|Depends on:|Prerequisites?:)/i.test(trimmed)) break;
+    if (!/^\s+(?!~{3})[^\s*+\-#>`]/.test(line) || /^(?:Requires\b|Depends on:|Prerequisites?:)/i.test(trimmed)) break;
     title.push(trimmed);
   }
   return title.join(' ');
