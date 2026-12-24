@@ -537,6 +537,17 @@ register these allowlisted messages:
 - `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage`
   (`ishiban.studio_service`).
 
+The cache also reports rows that it deletes before they expire. These warnings
+carry a fixed reason and at most a row count, never a repository, an App ID or
+a host:
+
+- `Remote cache purged reason=identity` (`ishiban.storage.remote_cache`), when
+  the GitHub App or its host changes;
+- `Remote cache purged reason=eviction rows=<n>`
+  (`ishiban.storage.remote_cache`), when the cache exceeds its issue limit; and
+- `Remote cache purged reason=access_revoked rows=<n>`
+  (`ishiban.studio_github`), when the App loses access to a private repository.
+
 The `partial` category means that at least one installation's selected
 repositories could not be listed. Accessible repositories remain readable.
 

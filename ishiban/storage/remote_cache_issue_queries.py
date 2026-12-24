@@ -115,6 +115,25 @@ FORGET_REFUSED_SYNC = sa.text(
 )
 
 
+async def forget_repository(conn: AsyncConnection, repository: str) -> int:
+    """Delete one repository's cached text and sync state after access ends.
+
+    Returns
+    -------
+    int
+        Number of rows of text deleted.
+    """
+    key = {"host": DEFAULT_GITHUB_HOST, "repo": repository}
+    deleted = await conn.execute(
+        sa.text(
+            "DELETE FROM github_issues WHERE github_host = :host AND repository = :repo"
+        ),
+        key,
+    )
+    await conn.execute(FORGET_ISSUE_SYNC, {"repo": repository})
+    return int(deleted.rowcount or 0)
+
+
 async def prune_lru_issues(store: RemoteCacheStore) -> int:
     """Evict oldest ``last_accessed_at`` issues and clear affected list watermarks.
 

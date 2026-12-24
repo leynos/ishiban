@@ -275,7 +275,9 @@ class RemoteCacheStore:
             now = self.clock.now_iso()
             for key, value in identity.items():
                 await conn.execute(_WRITE_META, {"key": key, "val": value, "now": now})
-            return is_changed
+        if is_changed:
+            LOGGER.warning("Remote cache purged reason=identity")
+        return is_changed
 
     async def read_watermark(
         self, resource_kind: str, scope_key: str
@@ -369,7 +371,9 @@ class RemoteCacheStore:
             prune_lru_issues as _prune,
         )
 
-        return await _prune(self)
+        if evicted := await _prune(self):
+            LOGGER.warning("Remote cache purged reason=eviction rows=%d", evicted)
+        return evicted
 
     async def count_orphan_comments(self) -> int:
         """Return the number of ``github_issue_comments`` lacking a parent issue.

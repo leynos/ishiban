@@ -1,11 +1,13 @@
 """Prove that Studio's cache reports and recovers from writes it could not keep."""
 
 import contextlib
+import logging
 import typing as typ
 from unittest import mock
 
 import httpx2
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from studio_support import app_transport, studio_transport
 from test_github_pr_support import make_installation_payload
 
@@ -91,18 +93,26 @@ async def test_refused_issue_write_is_not_a_successful_sync(
 
 @pytest.mark.asyncio
 async def test_revoked_access_forgets_revalidation_state(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Returning access refetches issues instead of trusting the purged ETag."""
     async with _private_sync(tmp_path) as (cache, sync):
         await sync.sync_installations(_WS)
         await sync.sync_repository_issues(_REPO)
         await sync.sync_issue_detail(_REPO, 104)
+        count = len(await list_cached_issues(cache, repository=_REPO))
+        caplog.set_level(logging.WARNING, logger="ishiban.studio_github")
         revoked = studio_transport(installed=False)
         try:
-            await StudioGitHubSync(cache, revoked).sync_installations(_WS)
+            for _ in range(2):
+                await StudioGitHubSync(cache, revoked).sync_installations(_WS)
         finally:
             await revoked.close()
+        # The second sync finds nothing left to delete, so it reports nothing.
+        purged = f"Remote cache purged reason=access_revoked rows={count}"
+        assert_warning_contract(
+            caplog, [("ishiban.studio_github", purged)], secrets=(_REPO,)
+        )
         assert not await list_cached_issues(cache, repository=_REPO), "Purge issues."
         for kind, key in (
             (_LIST, _REPO),
@@ -115,6 +125,29 @@ async def test_revoked_access_forgets_revalidation_state(
         restored = await sync.sync_repository_issues(_REPO)
         assert restored.freshness == "refreshed", "A purged list cannot revalidate."
         assert await list_cached_issues(cache, repository=_REPO), "Restore issues."
+
+
+@pytest.mark.asyncio
+async def test_eviction_reports_how_many_issues_left(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A cache that is too small must say so, without naming a repository."""
+    caplog.set_level(logging.WARNING, logger="ishiban.storage.remote_cache")
+    async with _private_sync(tmp_path) as (cache, sync):
+        await sync.sync_installations(_WS)
+        await sync.sync_repository_issues(_REPO)
+        assert not caplog.messages, "Report nothing while every issue fits."
+        count = len(await list_cached_issues(cache, repository=_REPO))
+        small = RemoteCacheStore(tmp_path / "cache", max_cached_issues=0)
+        await small.initialize()
+        try:
+            assert await small.prune_lru_issues() == count, "Evict every issue."
+        finally:
+            await small.close()
+    evicted = f"Remote cache purged reason=eviction rows={count}"
+    assert_warning_contract(
+        caplog, [("ishiban.storage.remote_cache", evicted)], secrets=(_REPO,)
+    )
 
 
 @pytest.mark.asyncio

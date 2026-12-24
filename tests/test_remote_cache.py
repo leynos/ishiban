@@ -8,6 +8,7 @@ import typing as typ
 
 import pytest
 import sqlalchemy as sa
+from diagnostic_assertions import assert_warning_contract
 from sqlalchemy.exc import IntegrityError
 
 from ishiban.storage.remote_cache import (
@@ -202,7 +203,9 @@ async def test_strict_schema_constraints_reject_malformed_rows(
     ids=["app", "host"],
 )
 async def test_identity_change_purges_cached_private_repo_issues(
-    tmp_path: pathlib.Path, identity: tuple[int, str]
+    tmp_path: pathlib.Path,
+    identity: tuple[int, str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """GAP-006: Another App, or another host, never sees the old private issues."""
     cache = RemoteCacheStore(tmp_path / "cache")
@@ -229,7 +232,9 @@ async def test_identity_change_purges_cached_private_repo_issues(
                 ),
                 {"now": now},
             )
+        caplog.set_level(logging.WARNING, logger="ishiban.storage.remote_cache")
         assert not await cache.ensure_github_app_id(6169224, _GITHUB), "Keep rows."
+        assert not caplog.messages, "Report nothing while the identity stays."
         purged = await cache.ensure_github_app_id(*identity)
         assert purged is True, "A new identity must trigger a private-row purge."
         async with cache.engine.connect() as conn:
@@ -242,6 +247,11 @@ async def test_identity_change_purges_cached_private_repo_issues(
         assert remaining == 0, "Private repo issues must vanish on a change."
         stored = [await cache.meta_value(k) for k in ("github_app_id", "github_host")]
         assert stored == [str(part) for part in identity], "Bind the new identity."
+        assert_warning_contract(
+            caplog,
+            [("ishiban.storage.remote_cache", "Remote cache purged reason=identity")],
+            secrets=("secret-repo", *(str(part) for part in identity)),
+        )
     finally:
         await cache.close()
 

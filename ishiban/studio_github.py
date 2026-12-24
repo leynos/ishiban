@@ -2,6 +2,7 @@
 
 import dataclasses as dc
 import json
+import logging
 import re
 import typing as typ
 from http import HTTPStatus
@@ -20,10 +21,10 @@ from ishiban.storage.remote_cache import (
     SyncWatermark,
 )
 from ishiban.storage.remote_cache_queries import (
-    FORGET_ISSUE_SYNC,
     FORGET_REFUSED_SYNC,
     CachedInstallationWrite,
     forget_issue,
+    forget_repository,
     save_issue_detail,
     upsert_installation,
     upsert_issues,
@@ -54,6 +55,8 @@ from ishiban.studio_lody_sync import PARTIAL_ACCESS
 if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
     from ishiban.github_app_transport import GitHubAppTransport
+
+LOGGER = logging.getLogger(__name__)
 
 __all__ = [
     "INSTALLATIONS_TTL_SECONDS",
@@ -136,15 +139,10 @@ class StudioGitHubSync:
         )
         return SyncOutcome(freshness="refreshed")
 
-    async def _persist_installations_and_access(
-        self,
-        workspace_id: str,
-        installations: tuple[InstallationInfo, ...],
-        inventory: SelectionInventory,
-        now: str,
+    async def _persist_installations(
+        self, installations: tuple[InstallationInfo, ...], now: str
     ) -> None:
-        """Upsert installations, update repo access, and purge revoked private rows."""
-        by_owner = {info.account_login.lower(): info for info in installations}
+        """Store each installation, for access decisions to refer to."""
         for info in installations:
             await upsert_installation(
                 self._store,
@@ -158,6 +156,18 @@ class StudioGitHubSync:
                     fetched_at=now,
                 ),
             )
+
+    async def _persist_installations_and_access(
+        self,
+        workspace_id: str,
+        installations: tuple[InstallationInfo, ...],
+        inventory: SelectionInventory,
+        now: str,
+    ) -> None:
+        """Upsert installations, update repo access, and purge revoked private rows."""
+        by_owner = {info.account_login.lower(): info for info in installations}
+        await self._persist_installations(installations, now)
+        purged = 0
         async with self._store.engine.begin() as conn:
             repo_rows = (
                 await conn.execute(
@@ -197,14 +207,9 @@ class StudioGitHubSync:
                 if status == "accessible":
                     await conn.execute(FORGET_REFUSED_SYNC, {"repo": repo})
                 elif row["is_private"]:
-                    await conn.execute(
-                        sa.text(
-                            "DELETE FROM github_issues "
-                            "WHERE github_host = :host AND repository = :repo"
-                        ),
-                        {"host": DEFAULT_GITHUB_HOST, "repo": repo},
-                    )
-                    await conn.execute(FORGET_ISSUE_SYNC, {"repo": repo})
+                    purged += await forget_repository(conn, repo)
+        if purged:
+            LOGGER.warning("Remote cache purged reason=access_revoked rows=%d", purged)
 
     async def _failure(self, kind: str, key: str, error: Exception) -> SyncOutcome:
         """Retain the last usable data on a failed refresh.
