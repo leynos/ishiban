@@ -115,6 +115,7 @@ function vertices(context: Context) {
     }
   }
   connect(graph);
+  settle(graph);
   return graph;
 }
 
@@ -127,6 +128,22 @@ function connect(graph: Map<string, Vertex>) {
       else vertex.unknown = true;
     }
   }
+}
+
+/** Trust a task only when its whole prerequisite chain is known and free of cycles. */
+function settle(graph: ReadonlyMap<string, Vertex>) {
+  // An unknown gate never opens, so its count can never reach zero.
+  const pending = new Map([...graph.values()].map((v) => [v, v.unknown ? Number.POSITIVE_INFINITY : v.waiting.size]));
+  const settled = [...graph.values()].filter((vertex) => pending.get(vertex) === 0);
+  for (const parent of settled) {
+    for (const child of parent.children) {
+      const remaining = (pending.get(child) ?? 0) - 1;
+      pending.set(child, remaining);
+      if (remaining === 0) settled.push(child);
+    }
+  }
+  const trusted = new Set(settled);
+  for (const vertex of graph.values()) vertex.unknown = !trusted.has(vertex);
 }
 
 /** Ignore unknown gates, even in the most speculative outlook. */

@@ -38,6 +38,16 @@ it('halves credit per independent blocker and carries the discount through joins
   expect(unlocks(scope, index, 'Ambitious').scores.get(key(1))?.score).toBe(0);
 });
 
+it('withholds shared credit when an outside blocker has unknown or circular prerequisites', () => {
+  const shared = (edges: number[][]) => unlocks(scope, local(edges), 'Ikarean').scores.get(key(1))?.shared;
+  expect(shared([[], [], [1, 2]])).toEqual([{id: key(3), credit: 0.5}]);
+  expect(shared([[], [], [2], [1, 3]])).toEqual([{id: key(4), credit: 0.5}]);
+  expect(shared([[], [99], [1, 2]])).toEqual([]);
+  expect(shared([[], [99], [2], [1, 3]])).toEqual([]);
+  expect(shared([[], [2], [1, 2]])).toEqual([]);
+  expect(shared([[], [3], [2], [3], [1, 4]])).toEqual([]);
+});
+
 it('joins cross-project ranges and overlapping selectors without guessing ambiguous names', () => {
   const index = local([[], [1]]);
   const project = 'OrthoConfig';

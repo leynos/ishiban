@@ -1603,15 +1603,16 @@ The roadmap-only `gist/unlocks.ts` model replaces the current cached graph with
 the displayed export. It reuses the revision picker's unique repository binding
 and inclusive source-order range resolution. A vertex represents an open task
 qualified by repository. Sets collapse overlapping requirements. Unresolved
-selectors and immutable open release prerequisites are barriers. The model
-traces each actionable candidate through its reverse edges, then processes
-reachable joins after every reachable parent has contributed. Cycles remain
-pending. A join inherits the minimum incoming credit multiplied by one half per
-distinct outside prerequisite. A single task contributes once, regardless of
-the number of paths. Immediate, Ambitious and Ikarean rank direct, fully
-enabled and weighted work respectively. The ledger, graph and inspector share
-the resulting ranking. The overlay and outlook use the existing roadmap display
-preferences.
+selectors and immutable open release prerequisites are barriers. A topological
+pass then trusts only tasks whose whole prerequisite chain is known and free of
+cycles. Every task behind a barrier earns no credit. The model traces each
+actionable candidate through its reverse edges, then processes reachable joins
+after every reachable parent has contributed. A join inherits the minimum
+incoming credit multiplied by one half per distinct outside prerequisite. A
+single task contributes once, regardless of the number of paths. Immediate,
+Ambitious and Ikarean rank direct, fully enabled and weighted work
+respectively. The ledger, graph and inspector share the resulting ranking. The
+overlay and outlook use the existing roadmap display preferences.
 
 The roadmap uses qualified fragments for browser history. Before pushing a new
 selection it pins any implicit starting project or task to the current entry.

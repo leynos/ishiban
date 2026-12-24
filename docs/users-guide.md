@@ -1284,9 +1284,9 @@ number. The inspector lists the five highest positive scores across the
 portfolio. Follow a link to inspect a candidate, or expand the lists of
 affected tasks. The browser remembers the overlay and selected outlook.
 
-- **Immediate** (default) counts open tasks that would become ready if you
-  completed this one task now.
-- **Ambitious** adds later tasks that could become ready if you completed
+- **Immediate** (default) counts open tasks that would become ready after
+  completing this one task now.
+- **Ambitious** adds later tasks that could become ready after completing
   each newly available task in turn. No independent blocker can remain.
 - **Ikarean** also credits tasks that need other work. Each outside blocker
   halves the credit. Later tasks inherit the lowest credit among their incoming
@@ -1301,8 +1301,8 @@ roadmap and accessible structured roadmaps in the collector cache, including
 projects hidden in the picker. The current document uses the selected upstream
 revisions. Other projects use cached default branches. Completing a task on a
 branch cannot change an existing release. Missing evidence and unresolved
-cycles do not earn credit. Scores describe dependencies, not estimates of
-effort, urgency or delivery dates.
+cycles do not earn credit, and neither does any task that waits on one. Scores
+describe dependencies, not estimates of effort, urgency or delivery dates.
 
 ### Prepare a task brief
 
