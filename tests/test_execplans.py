@@ -1,21 +1,27 @@
 """Test plan matching, branch bounds, quota and diagnostics of the plan lookup."""
 
+import contextlib
 import itertools
 import json
 import logging
 import typing as typ
 from unittest import mock
 
+import httpx2
 import pytest
 from diagnostic_assertions import drain
+from studio_support import app_transport, linked_reader
+from test_github_pr_support import make_installation_payload
 
 from ishiban.github_app_config import GitHubAppAuthError, GitHubRateLimitError
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
 from ishiban.studio_execplan import TASK_NUMBER, ExecPlans
+from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.studio_responses import StudioResponse
@@ -169,6 +175,54 @@ async def test_every_answer_records_the_quota() -> None:
         record_quota.await_args_list
         == [mock.call(GitHubRateLimitSnapshot(remaining=42))] * 2
     ), "Record after the branch query and after the listing."
+
+
+@pytest.mark.asyncio
+async def test_the_service_stores_the_quota_that_a_lookup_used(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The next repository list shows the points left after a plan lookup."""
+    no_branches: dict[str, object] = {"nodes": []}
+    empty = {"dashed": no_branches, "dotted": no_branches, "main": _ref("main", MAIN)}
+
+    def answer(_request: httpx2.Request) -> httpx2.Response:
+        """Answer each query without branches or plans, and with a quota.
+
+        Returns
+        -------
+        httpx2.Response
+            An empty repository and 4321 remaining points.
+        """
+        return httpx2.Response(
+            200,
+            headers={"x-ratelimit-remaining": "4321"},
+            content=_response({**empty, "object": None}).body,
+        )
+
+    installations = [make_installation_payload(101, "a")]
+    config = StudioServiceConfig(
+        "w",
+        "a",
+        tmp_path,
+        transport_factory=lambda: app_transport(installations, answer),
+        lody_reader=linked_reader("a/b"),
+    )
+    studio = StudioService(config)
+    async with contextlib.AsyncExitStack() as stack:
+        stack.push_async_callback(studio.close)
+        await studio.initialize()
+        await studio.discover_repositories()
+        before = await studio.get_repositories()
+        response = await studio.get_execplan("a/b", "1.2.3")
+        after = await studio.get_repositories()
+    remaining = [
+        typ.cast("list[dict[str, object]]", read.payload["repositories"])[0][
+            "graphqlRemaining"
+        ]
+        for read in (before, after)
+    ]
+    assert response.result == "found", "Finding no plan is a successful lookup."
+    assert remaining == [None, 4321], "Only the lookup reports a quota."
 
 
 @pytest.mark.asyncio
