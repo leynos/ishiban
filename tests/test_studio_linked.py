@@ -8,11 +8,11 @@ from falcon import testing
 from studio_support import linked_reader, stub_lody_catalogues, studio_service
 
 from ishiban.api import AppConfig, create_app
+from ishiban.github_facts import IssueQueryFilters
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import SyncWatermark
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_github import StudioGitHubSync
-from ishiban.studio_github_readers import IssueQueryFilters
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 
 if typ.TYPE_CHECKING:

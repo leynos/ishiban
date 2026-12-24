@@ -341,9 +341,7 @@ class StudioService:
         cached = await list_cached_issues(self.cache, repository=repo_key)
         listed = linked.listable(cached)
         issues = [
-            issue_payload(record)
-            for record in listed
-            if matches_issue_filters(record, filters)
+            issue_payload(r) for r in listed if matches_issue_filters(r, filters)
         ]
         payload = {"repository": repo_key, "issues": issues}
         outcomes = (outcome, *linked.failures)
