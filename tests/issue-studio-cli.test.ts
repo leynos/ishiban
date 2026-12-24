@@ -92,3 +92,108 @@ describe('buildLodyCreateCommand (lody 0.118.1 GAP-004)', () => {
     expect(cmd.endsWith('\nISHIBAN_PROMPT_1')).toBe(true);
   });
 });
+
+/** Match one shell word: quoted text, an escaped character, or a bare run without separators. */
+const SHELL_WORD = String.raw`(?:'[^']*'|\\.|[^\s'\\<])+`;
+
+/** Return the raw words of the command head, stopping before the heredoc operator. */
+function commandWords(command: string): string[] {
+  const head = new RegExp(`^lody session create((?:\\s+${SHELL_WORD})*)`).exec(command)?.[1] ?? '';
+  return [...head.matchAll(new RegExp(SHELL_WORD, 'g'))].map((match) => match[0]);
+}
+
+/** List option names in order, skipping quoted values that merely spell an option. */
+function commandOptions(command: string): string[] {
+  // Every value is quoted, so a title of `--branch` is a value, never a flag.
+  const words = commandWords(command);
+  const names: string[] = [];
+  for (let i = 0; i < words.length; i += words[i] === '--worktree' ? 1 : 2) names.push(words[i] ?? '');
+  return names;
+}
+
+type ParentedInput = Omit<Parameters<typeof buildLodyCreateCommand>[0], 'workspaceSlug'>;
+const nullableText = fc.option(fc.string(), {nil: null});
+const arbitraryProject = fc.record({
+  projectId: fc.string(),
+  name: fc.string(),
+  kind: fc.constantFrom('local', 'github'),
+  repoFullName: nullableText,
+  localPath: nullableText
+});
+/** Arbitrary parented sessions, including values that spell option names. */
+const parentedInput: fc.Arbitrary<ParentedInput> = fc.record({
+  parent: fc.string({minLength: 1}),
+  repository: fc.string(),
+  branch: fc.string(),
+  title: fc.string(),
+  prompt: fc.string(),
+  useWorktree: fc.boolean(),
+  project: fc.option(arbitraryProject, {nil: null})
+});
+const WORK_CONTEXT_FLAGS = ['--repo', '--local-project', '--worktree', '--branch'];
+/** Assert that a parented command names no work-context option before its prompt. */
+function assertNoWorkContext(input: ParentedInput) {
+  const names = commandOptions(buildLodyCreateCommand({workspaceSlug: 'leynos', ...input}));
+  for (const flag of WORK_CONTEXT_FLAGS) expect(names).not.toContain(flag);
+  expect(names).toContain('--parent');
+}
+const localProject = {
+  projectId: 'p1',
+  name: 'ishiban',
+  kind: 'local',
+  repoFullName: 'leynos/ishiban',
+  localPath: '/srv/ishiban'
+};
+
+describe('buildLodyCreateCommand with a parent session', () => {
+  const contexts = {
+    'a GitHub repository': {},
+    'a local project and worktree': {project: localProject, useWorktree: true}
+  };
+  for (const [name, context] of Object.entries(contexts)) {
+    it(`omits ${name} and the branch`, () => {
+      const cmd = buildLodyCreateCommand({
+        workspaceSlug: 'leynos',
+        repository: 'leynos/ishiban',
+        ...context,
+        parent: 'upstream-1',
+        branch: 'issue-104-studio',
+        title: 'Child task',
+        prompt: 'Continue.'
+      });
+      expect(commandOptions(cmd)).toEqual(['--workspace', '--title', '--parent', '--prompt-file']);
+      expect(cmd).toContain("--parent 'upstream-1'");
+    });
+  }
+
+  it('never emits a work-context flag before the prompt when a parent is set', () => {
+    fc.assert(fc.property(parentedInput, assertNoWorkContext));
+  });
+});
+
+describe('buildLodyCreateCommand without a parent session', () => {
+  it('keeps the existing flags, byte for byte', () => {
+    const cmd = buildLodyCreateCommand({
+      workspaceSlug: 'leynos',
+      repository: 'leynos/ishiban',
+      branch: 'issue-104-studio',
+      title: 'Child task',
+      prompt: 'Ship it.'
+    });
+    expect(cmd).toBe(
+      "lody session create --workspace 'leynos' --repo 'leynos/ishiban' --branch 'issue-104-studio' " +
+        "--title 'Child task' --prompt-file - <<'ISHIBAN_PROMPT'\nShip it.\nISHIBAN_PROMPT"
+    );
+  });
+
+  it('keeps a local project and worktree', () => {
+    const cmd = buildLodyCreateCommand({
+      workspaceSlug: 'leynos',
+      repository: 'leynos/ishiban',
+      project: localProject,
+      useWorktree: true,
+      prompt: 'Ship it.'
+    });
+    expect(commandOptions(cmd)).toEqual(['--workspace', '--local-project', '--worktree', '--prompt-file']);
+  });
+});

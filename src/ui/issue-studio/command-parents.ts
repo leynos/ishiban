@@ -30,8 +30,11 @@ function isLocalRoute(route: NonNullable<Session['navigation']>, scope: Scope): 
   return route.workspace === (route.kind === 'lody-native' ? scope.workspaceId : scope.workspaceSlug);
 }
 
-/** Resolve the upstream ID, or undefined when the board does not prove its owner and workspace. */
+/** Resolve the upstream ID, or undefined when the board cannot prove it for this scope. */
 function upstreamId(session: Session, scope: Scope): string | undefined {
+  // Lody rejects a child of a child. A present parent link is enough to know it, even
+  // when the parent itself is not on this board.
+  if (session.parentSessionId) return undefined;
   if (isLegacy(session)) return session.sessionId;
   if (session.isPrimarySource === false) return undefined;
   if (session.providerInstance !== COMMAND_PROVIDER) return undefined;
@@ -50,7 +53,7 @@ function isCommandOperand(value: string | undefined): value is string {
  * Narrow a repository's sessions to parents whose upstream identity is proven.
  * @param sessions Active sessions already matched to the selected repository.
  * @param scope Board workspace that the command will address.
- * @returns Parents in board order. Unproven sessions are omitted.
+ * @returns Parents in board order. Unproven sessions and child sessions are omitted.
  * @example
  * commandParents([peerSession], {workspaceId: 'w1'}); // []
  */

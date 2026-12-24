@@ -237,9 +237,16 @@ Lody. **Observatory** returns to the board.
    or configure the machine, agent and model directly. A role overrides those
    settings. Only a local project can use a worktree. **Parent session** lists
    only sessions whose Lody identity is known in this workspace, so another
-   provider's sessions never appear. If a chosen parent disappears, choose it
-   again. Review the branch, parent session and complete command before using
-   **Copy CLI command**.
+   provider's sessions never appear. Child sessions never appear, because Lody
+   rejects nested children. A chosen parent replaces the work context. The
+   command then passes `--parent` and omits `--repo`, `--local-project`,
+   `--worktree` and `--branch`, because the new session reuses the parent's
+   repository, project and branch. **Project**, **Local worktree** and
+   **Branch** are disabled while a parent is chosen, and their earlier choices
+   return when the parent is cleared. Machine, agent and model settings are
+   still sent, so Lody rejects a machine that differs from the parent's. If a
+   chosen parent disappears, choose it again. Review the branch, parent session
+   and complete command before using **Copy CLI command**.
 
 Studio never starts a session or changes an issue. Running a copied command
 creates a Lody session. Review all issue and comment text first.

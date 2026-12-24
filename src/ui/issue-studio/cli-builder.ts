@@ -28,6 +28,18 @@ interface Command {
 export function shellSingleQuote(value: string) {
   return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
+/** Append one option with a quoted value, leaving out an empty value. */
+function pushFlag(parts: string[], name: string, value: string | undefined) {
+  if (value) parts.push(`--${name}`, shellSingleQuote(value));
+}
+/** Append the repository, project, worktree and branch that a new session starts from. */
+function pushWorkContext(parts: string[], input: Command) {
+  if (input.project?.kind === 'local') {
+    pushFlag(parts, 'local-project', input.project.projectId);
+    if (input.useWorktree) parts.push('--worktree');
+  } else pushFlag(parts, 'repo', input.repository);
+  pushFlag(parts, 'branch', input.branch);
+}
 /** Choose a heredoc marker absent from the literal prompt lines. */
 function promptDelimiter(prompt: string) {
   const lines = new Set(prompt.split(/\r?\n/));
@@ -37,29 +49,28 @@ function promptDelimiter(prompt: string) {
 }
 /**
  * A role overrides machine and model. A local project alone permits a worktree.
+ * A parent replaces the work context: Lody rejects `--parent` with `--repo`,
+ * `--local-project`, `--worktree` or `--branch`, because the child reuses its
+ * parent's repository, project and branch.
  * @param input Session options and prompt.
  * @returns Copyable command with quoted standard input.
+ * @example
+ * buildLodyCreateCommand({workspaceSlug: 'leynos', repository: 'o/r', parent: 'p1', prompt: 'Go.'});
+ * // lody session create --workspace 'leynos' --parent 'p1' --prompt-file - <<'ISHIBAN_PROMPT' ...
  */
 export function buildLodyCreateCommand(input: Command) {
   const parts = ['lody session create'];
-  function flag(name: string, value: string | undefined) {
-    if (value) parts.push(`--${name}`, shellSingleQuote(value));
-  }
-  flag('workspace', input.workspaceSlug);
-  if (input.agentRole) flag('agent-role', input.agentRole);
+  pushFlag(parts, 'workspace', input.workspaceSlug);
+  if (input.agentRole) pushFlag(parts, 'agent-role', input.agentRole);
   else {
-    flag('machine', input.machine);
-    flag('agent-config', input.agentConfig);
-    flag('model', input.model);
+    pushFlag(parts, 'machine', input.machine);
+    pushFlag(parts, 'agent-config', input.agentConfig);
+    pushFlag(parts, 'model', input.model);
   }
-  if (input.project?.kind === 'local') {
-    flag('local-project', input.project.projectId);
-    if (input.useWorktree) parts.push('--worktree');
-  } else flag('repo', input.repository);
-  flag('branch', input.branch);
-  flag('title', input.title);
-  flag('parent', input.parent);
-  if (input.mcpServers?.length) flag('mcp-server-ids', JSON.stringify(input.mcpServers));
+  if (!input.parent) pushWorkContext(parts, input);
+  pushFlag(parts, 'title', input.title);
+  pushFlag(parts, 'parent', input.parent);
+  if (input.mcpServers?.length) pushFlag(parts, 'mcp-server-ids', JSON.stringify(input.mcpServers));
   const delimiter = promptDelimiter(input.prompt);
   return `${parts.join(' ')} --prompt-file - <<'${delimiter}'\n${input.prompt}\n${delimiter}`;
 }

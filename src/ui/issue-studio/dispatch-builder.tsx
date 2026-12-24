@@ -3,6 +3,7 @@ import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
 import type {CommandParent} from './command-parents';
+import {WorkContextSettings} from './work-context';
 
 /**
  * Report clipboard refusal inline so the operator can copy manually.
@@ -153,6 +154,7 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, b
   const [config, setConfig] = useState('');
   const [model, setModel] = useState('');
   const {parent, setParent} = useParent(parents);
+  const hasParent = Boolean(parent.externalId);
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
   const [title, setTitle] = useState(`#${issue.issueNumber} ${issue.title}`);
@@ -206,30 +208,17 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, b
         setConfig={setConfig}
         setModel={setModel}
       />
-      <label>
-        Project
-        <select value={project ? project.projectId : ''} onChange={(e) => setProject(e.target.value)}>
-          <option value="">GitHub · {issue.repository}</option>
-          {projects.map((item) => (
-            <option key={item.projectId} value={item.projectId}>
-              {item.name} · {item.localPath}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          disabled={!project}
-          checked={!!project && worktree}
-          onChange={(e) => setWorktree(e.target.checked)}
-        />{' '}
-        Local worktree
-      </label>
-      <label>
-        Branch
-        <input value={branch} onChange={(e) => setBranch(e.target.value)} />
-      </label>
+      <WorkContextSettings
+        hasParent={hasParent}
+        repository={issue.repository}
+        projects={projects}
+        project={project}
+        setProject={setProject}
+        worktree={worktree}
+        setWorktree={setWorktree}
+        branch={branch}
+        setBranch={setBranch}
+      />
       <label>
         Session title
         <input value={title} onChange={(e) => setTitle(e.target.value)} />

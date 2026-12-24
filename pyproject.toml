@@ -1208,7 +1208,7 @@ unit = "ishiban/studio_api.py::on_get"
 reason = "Each Falcon on_get handler names its own service operation and delegates to the shared response writer. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["src/ui/issue-studio/dispatch-builder.tsx::option", "src/ui/issue-studio/issue-studio.tsx::option"]
+members = ["src/ui/issue-studio/issue-studio.tsx::option", "src/ui/issue-studio/work-context.tsx::option"]
 reason = "Repository access and local project options present different secondary information in native option elements. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
