@@ -1,6 +1,8 @@
 """Check explicit history reads against a real journal and a scripted CLI."""
 
 import asyncio
+import contextlib
+import inspect
 import json
 import typing as typ
 from unittest import mock
@@ -12,6 +14,7 @@ from cmd_mox import Invocation, Response
 from falcon import testing
 from session_history_support import (
     child_reader,
+    child_reads,
     observe_newer,
     visible_history,
 )
@@ -21,6 +24,7 @@ from ishiban.api import create_app
 from ishiban.history_facts import SessionHistory
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.protocol import ProtocolError
+from ishiban.session_history import SessionHistoryReader
 from ishiban.session_read_results import ReadStatus
 
 if typ.TYPE_CHECKING:
@@ -268,16 +272,17 @@ async def test_late_read_cannot_replace_newer_refresh(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_one_deadline_covers_queueing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_one_deadline_covers_queueing(tmp_path: Path) -> None:
     """A third reader gives up while both slots are still held."""
     release = asyncio.Event()
     both_held = asyncio.Event()
     active = 0
 
     async def hold(session_id: str, _revision: int) -> SessionHistory:
-        """Occupy a slot until the test releases it.
+        """Occupy a slot until the test releases it, even past its deadline.
+
+        A provider that is slow to honour cancellation keeps its slot, so the
+        queued reader's deadline passes while it is still waiting.
 
         Returns
         -------
@@ -288,18 +293,20 @@ async def test_one_deadline_covers_queueing(
         active += 1
         if active == 2:
             both_held.set()
-        await release.wait()
+        while not release.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await release.wait()
         return visible_history(session_id)
 
     async with storage_support.opened_store(tmp_path) as store:
-        reader, revision = await child_reader(store, hold)
+        reads, revision = await child_reads(store, hold)
+        reader = SessionHistoryReader(reads, deadline_seconds=0.5)
         async with asyncio.timeout(5):
             holders = [
                 asyncio.create_task(reader.read("child", revision)) for _ in range(2)
             ]
             try:
                 await both_held.wait()
-                monkeypatch.setattr(reader, "_deadline_seconds", 0.05)
                 queued = await reader.read("child", revision)
                 assert (queued.status, queued.reason) == (
                     ReadStatus.UNAVAILABLE,
@@ -318,8 +325,8 @@ async def test_one_deadline_covers_queueing(
 
 
 @pytest.mark.asyncio
-async def test_default_runner_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Production reads pass fixed output, time and framing limits to the CLI."""
+async def test_adapter_sends_a_fixed_argument_vector() -> None:
+    """The runner receives the bounded history command and nothing else."""
     reply = {
         "ok": True,
         "workspaceId": "w1",
@@ -328,29 +335,28 @@ async def test_default_runner_is_bounded(monkeypatch: pytest.MonkeyPatch) -> Non
         "entries": [],
         "hasMore": False,
     }
-    read = mock.AsyncMock(return_value=json.dumps(reply).encode())
-    monkeypatch.setattr(lody, "read_json_value", read)
-    history = await LodyHistoryReader("w1", "w1").read("child", 1)
+    runner = mock.AsyncMock(return_value=json.dumps(reply).encode())
+    history = await LodyHistoryReader("w1", "w1", runner=runner).read("child", 1)
     assert history == SessionHistory("child", None, ()), "Decode the bounded reply."
-    read.assert_awaited_once_with(
-        (
-            "lody",
-            "session",
-            "history",
-            "child",
-            "--workspace",
-            "w1",
-            "--limit",
-            "250",
-            "--json",
-        ),
-        lody.JsonReadOptions(
-            max_bytes=4 * 1024 * 1024,
-            deadline_seconds=30.0,
-            allow_transport_logs=True,
-            allow_array=False,
-        ),
-    )
+    runner.assert_awaited_once_with((
+        "session",
+        "history",
+        "child",
+        "--workspace",
+        "w1",
+        "--limit",
+        "250",
+        "--json",
+    ))
+
+
+def test_default_runner_is_bounded() -> None:
+    """Production reads get fixed output, time and framing limits."""
+    runner = inspect.signature(LodyHistoryReader).parameters["runner"].default
+    limits = lody.ReadLimits(4 * 1024 * 1024, 30.0, allow_transport_logs=True)
+    assert runner.func is lody.read_json_object, "Use the bounded object reader."
+    assert not runner.args, "Pass nothing but the limits."
+    assert runner.keywords == {"limits": limits}, "Bound the output, time and framing."
 
 
 @pytest.mark.asyncio
