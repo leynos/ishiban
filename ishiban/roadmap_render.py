@@ -88,6 +88,33 @@ def _join(value: object, conjunction: str = "and") -> str:
     return f"{', '.join(items[:-1])}, {conjunction} {items[-1]}"
 
 
+def _shell_quote(value: object) -> str:
+    """Quote a value for a POSIX shell, limiting expansion before allocating.
+
+    Returns
+    -------
+    str
+        One shell word that restores the exact text.
+    """
+    text = str(value)
+    # Each apostrophe gains three characters, so a chain of filters would
+    # otherwise grow exponentially before the prompt limit applies.
+    if len(text) + 3 * text.count("'") + 2 > _LIMIT:
+        problem("Shell-quoted text is too long.")
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+_FILTERS: dict[str, cabc.Callable[..., object]] = {
+    "default": do_default,
+    "prefix": _each,
+    "suffix": lambda v, p: _each(v, suffix=p),
+    "code": lambda v: _each(v, "`", "`"),
+    "sentence_join": _join,
+    "shq": _shell_quote,
+    "slugify": lambda v: slugify(str(v)),
+}
+
+
 def _environment() -> ImmutableSandboxedEnvironment:
     """Expose the six vault filters and default without a loader or globals.
 
@@ -99,15 +126,7 @@ def _environment() -> ImmutableSandboxedEnvironment:
     env = ImmutableSandboxedEnvironment(autoescape=False, undefined=StrictUndefined)
     env.globals.clear()
     env.filters.clear()
-    env.filters.update({
-        "default": do_default,
-        "prefix": _each,
-        "suffix": lambda v, p: _each(v, suffix=p),
-        "code": lambda v: _each(v, "`", "`"),
-        "sentence_join": _join,
-        "shq": lambda v: "'" + str(v).replace("'", "'\\''") + "'",
-        "slugify": lambda v: slugify(str(v)),
-    })
+    env.filters.update(_FILTERS)
     return env
 
 
@@ -139,7 +158,13 @@ def _validate_test(node: nodes.Test) -> None:
 
 
 def _validate_filter(node: nodes.Filter) -> None:
-    """Allow variable fallbacks only for default."""
+    """Allow known filters, with variable fallbacks only for default.
+
+    Jinja reports an unknown filter inside a condition only when that branch
+    runs, which is too late for a saved template.
+    """
+    if node.name not in _FILTERS:
+        problem("Use one of the documented template filters.")
     if node.name != "default" and any(
         not isinstance(v, nodes.Const) for v in node.args
     ):

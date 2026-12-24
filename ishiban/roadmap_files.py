@@ -1,4 +1,12 @@
-"""Keep the prompt bank as private Markdown files under one operator root."""
+"""Keep the prompt bank as private Markdown files under one operator root.
+
+``BankFiles`` implements the ``BankStore`` port of ``roadmap_bank``. Templates
+are ``templates/<name>.md`` and profiles are ``projects/<owner>/<name>.proj.md``.
+Reads and writes refuse symbolic links and files over 64 KiB, and a write
+replaces its file atomically. ``exclusive`` is a lock within one instance, and
+the API worker creates only one. Another program's edit is caught by the
+revision check in ``save_bank`` instead.
+"""
 
 import contextlib
 import pathlib
@@ -24,7 +32,7 @@ class BankFiles:
 
     @contextlib.contextmanager
     def exclusive(self) -> cabc.Iterator[None]:
-        """Hold a revision check and its write together. Other roots stay free.
+        """Hold a revision check and its write together within this instance.
 
         Yields
         ------

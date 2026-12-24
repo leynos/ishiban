@@ -313,13 +313,14 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
 
     Raises
     ------
-    ProtocolError
-        If stdout exceeds ``read.max_bytes`` or the live stdout stream fails
-        before the child's output is complete.
+    OutputBoundError
+        If stdout exceeds ``read.max_bytes``. The same child would exceed it
+        again. A live stdout stream that fails first raises the more general
+        ``ProtocolError`` through :func:`stream_failure_guard`.
     """
     # Imported here so this module stays free of the Lody protocol's exceptions
     # at import time while still raising the repository's own error type.
-    from ishiban.protocol import ProtocolError
+    from ishiban.protocol import OutputBoundError
 
     chunks = bytearray()
     received = 0
@@ -333,7 +334,7 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
                         # Leaving the ``live_bytes`` block on this raise tears the
                         # child down, so a stalled over-long response cannot sit
                         # until the deadline.
-                        raise ProtocolError(read.overrun_message)
+                        raise OutputBoundError(read.overrun_message)
                     chunks.extend(chunk.data)
                 result = await handle.wait()
     return bytes(chunks), result.exit_code

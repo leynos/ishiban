@@ -54,6 +54,7 @@ async def store(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]:
     """
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
+    await support.link_repository(cache)
     async with contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(cache.close)
         yield cache
@@ -187,6 +188,7 @@ async def test_service_uses_the_configured_exporter(tmp_path: pathlib.Path) -> N
             ),
         ):
             await service._get_github_sync()
+            await support.link_repository(service.cache, "leynos/ishiban")
             result = await service.get_roadmap("leynos/ishiban", refresh=False)
             again = await service.get_roadmap("leynos/ishiban", refresh=False)
             foreign = await service.get_roadmap("leynos/other", refresh=False)

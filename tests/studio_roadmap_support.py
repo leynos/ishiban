@@ -6,13 +6,15 @@ from unittest import mock
 
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
-from ishiban.roadmap_exporter import MapspliceExporter
 from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
+from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
 if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 
 FIRST_COMMIT = "1" * 40
@@ -61,6 +63,16 @@ def roadmap_frame(markdown: str | None) -> GitHubGraphQLResponse:
     })
 
 
+async def link_repository(cache: RemoteCacheStore, name: str = "a/b") -> None:
+    """Link one repository, because exports are kept only for readable ones."""
+    await replace_workspace_repositories(
+        cache,
+        "w",
+        [CachedWorkspaceRepoLink(name, 1, is_private=True)],
+        "2026-12-11T21:00:00Z",
+    )
+
+
 def scripted_github(*frames: GitHubGraphQLResponse) -> mock.AsyncMock:
     """Return a transport mock that answers GraphQL calls in order.
 
@@ -102,12 +114,11 @@ def requested_expressions(github: mock.AsyncMock) -> list[str]:
     ]
 
 
-class ScriptedExporter(MapspliceExporter):
-    """An exporter whose binary digest and results the test controls."""
+class ScriptedExporter:
+    """A ``RoadmapExporter`` whose binary digest and results the test controls."""
 
     def __init__(self, digest: str | None = "a" * 64) -> None:
         """Start with one binary digest and transient failures disabled."""
-        super().__init__()
         self.digest = digest
         self.is_transient = False
         self.exported: list[str] = []

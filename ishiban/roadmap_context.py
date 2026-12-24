@@ -81,7 +81,11 @@ def _short_name(title: str) -> str:
 
 
 def facts(repository: str, task: Task) -> dict[str, object]:
-    """Supply source-owned keys after defaults, for example 'task.checked'.
+    """Supply the selected task's keys after defaults, for example 'task.checked'.
+
+    The browser chooses the task from the source that it was served and sends it
+    back. The result is text for the operator to review, so this function checks
+    the anchor and does not read the roadmap again.
 
     Returns
     -------

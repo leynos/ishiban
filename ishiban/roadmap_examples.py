@@ -1,4 +1,10 @@
-"""Portable starter bank adapted from the supplied Statelet vault documents."""
+"""Ship the starter templates and the example project profile.
+
+``BUILTINS`` maps each template name to its source. ``roadmap_bank`` lays the
+operator's templates over it and refuses to replace a built-in. ``STATELET`` is
+the profile that ``leynos/statelet`` has before its first save. Both are
+adapted from the supplied Statelet vault documents and hold no code.
+"""
 
 STATELET = (
     "---\n"

@@ -6,7 +6,6 @@ without mutating ``observatory.sqlite3`` or spawning write operations.
 """
 
 import asyncio
-import dataclasses as dc
 import functools
 import logging
 import typing as typ
@@ -39,7 +38,7 @@ from ishiban.studio_responses import (
     missing_issue_response,
     studio_response,
 )
-from ishiban.studio_roadmap import RoadmapRead, Roadmaps
+from ishiban.studio_roadmap import RoadmapRead, Roadmaps, or_unavailable
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -105,38 +104,28 @@ class StudioService:
         await self.cache.ensure_github_app_id(transport.app_id, transport.api_base_url)
 
     async def _get_github_sync(self) -> tuple[StudioGitHubSync | None, str | None]:
-        """Serialize the first App binding before concurrent cache lookups.
-
-        Returns
-        -------
-        tuple
-            Shared sync adapter or a redacted configuration error.
-        """
-        async with self._init_lock:
-            return await self._bind_github()
-
-    async def _bind_github(self) -> tuple[StudioGitHubSync | None, str | None]:
-        """Lazily construct the shared GitHub App transport for Studio reads.
+        """Build and bind the shared GitHub App client once, on first use.
 
         Returns
         -------
         tuple[StudioGitHubSync or None, str or None]
             Active sync adapter, or ``(None, category)`` when auth config fails.
         """
-        if self._github is not None:
+        async with self._init_lock:
+            if self._github is not None:
+                return self._github, None
+            try:
+                transport = self._config.build_transport()
+            except GitHubAppError as error:
+                return None, error.category
+            try:
+                await self._bind_identity(transport)
+            except BaseException:
+                await transport.close()
+                raise
+            self._transport = transport
+            self._github = StudioGitHubSync(self.cache, transport)
             return self._github, None
-        try:
-            transport = self._config.build_transport()
-        except GitHubAppError as error:
-            return None, error.category
-        try:
-            await self._bind_identity(transport)
-        except BaseException:
-            await transport.close()
-            raise
-        self._transport = transport
-        self._github = StudioGitHubSync(self.cache, transport)
-        return self._github, None
 
     async def _reuse(self, key: tuple[str, str], *, force: bool) -> SyncOutcome | None:
         """Respect provider backoff even during an explicit refresh.
@@ -276,13 +265,9 @@ class StudioService:
         ws_id = self._config.workspace_id
         lody_out, gh_out = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
-        return studio_response(
-            {"workspaceId": ws_id, "repositories": repos},
-            (lody_out, gh_out),
-            is_empty=not repos,
-        )
+        payload = {"workspaceId": ws_id, "repositories": repos}
+        return studio_response(payload, (lody_out, gh_out), is_empty=not repos)
 
-    @recovers_cache
     async def get_roadmap(self, repo: str, *, refresh: bool) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
@@ -292,6 +277,17 @@ class StudioService:
             The document or why there is none.
         """
         repository = "/".join(parse_repo_slug(repo))
+        return await or_unavailable(self._read_roadmap(repository, refresh=refresh))
+
+    @recovers_cache
+    async def _read_roadmap(self, repository: str, *, refresh: bool) -> RoadmapRead:
+        """Check access before any roadmap read, for example of leynos/mapsplice.
+
+        Returns
+        -------
+        RoadmapRead
+            The document or why there is none.
+        """
         linked = await self._linked()
         if repository not in linked.names:
             return RoadmapRead("unlinked" if linked.is_known else "unavailable")
@@ -395,7 +391,7 @@ class StudioService:
             force=force_refresh,
         )
         catalogues = await read_cached_lody_catalogues(self.cache, ws_id)
-        is_empty = not any(bool(rows) for rows in catalogues.values())
+        payload = {"workspaceId": ws_id, **catalogues}
         return studio_response(
-            {"workspaceId": ws_id, **catalogues}, (outcome,), is_empty=is_empty
+            payload, (outcome,), is_empty=not any(catalogues.values())
         )

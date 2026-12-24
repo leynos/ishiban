@@ -51,7 +51,7 @@ class BankStore(typ.Protocol):
     """Hold documents by name. Implementations own paths, limits and atomicity."""
 
     def exclusive(self) -> contextlib.AbstractContextManager[object]:
-        """Serialize a read or a checked write with every other caller."""
+        """Serialize a read or a checked write with other callers of this store."""
         ...
 
     def templates(self) -> cabc.Iterable[tuple[str, str]]:

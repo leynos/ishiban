@@ -200,10 +200,12 @@ Device Flow disabled) authenticating strictly as an **app installation**
   purge also drops the issue watermarks and ETags, so issues are fetched again
   when access returns. Each check covers every cached repository, including
   those no longer linked to a workspace, so a later link cannot restore purged
-  access. Until a private repository's access is proven, an issue sync reports
-  `not_installed` and stores neither issues nor an ETag. If the repository row
-  is missing, the writer cannot establish public visibility or private access.
-  It refuses both detail writes and list replacements, even for an empty list.
+  access. A roadmap read that was in progress when access ended cannot store its
+  text afterwards. Until a private repository's access is proven, an issue sync
+  reports `not_installed` and stores neither issues nor an ETag. If the
+  repository row is missing, the writer cannot establish public visibility or
+  private access. It refuses both detail writes and list replacements, even
+  for an empty list.
 
   Issue detail, comments and their success watermark commit together. Only an
   explicit GitHub answer that an issue is missing permits a 404 for a linked

@@ -19,6 +19,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
 _WS = "ws-1"
+_API = "https://api.github.com"
 _NOW = "2026-12-11T21:00:00Z"
 _REPOSITORIES = ("df12/public", "df12/secret", "leynos/secret")
 
@@ -34,7 +35,7 @@ async def seeded(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]
     """
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
-    await cache.ensure_github_app_id(6169224)
+    await cache.ensure_github_app_id(6169224, _API)
     await replace_workspace_repositories(
         cache,
         _WS,
@@ -71,7 +72,7 @@ async def test_app_change_purges_every_roadmap(
     seeded: RemoteCacheStore,
 ) -> None:
     """Another App may not have access to text that the first App read."""
-    assert await seeded.ensure_github_app_id(7777777), "The App has changed."
+    assert await seeded.ensure_github_app_id(7777777, _API), "The App has changed."
     assert await _cached(seeded) == set(), (
         "No text may outlive the App and host that supplied it."
     )
@@ -80,7 +81,7 @@ async def test_app_change_purges_every_roadmap(
 @pytest.mark.asyncio
 async def test_unchanged_app_keeps_every_roadmap(seeded: RemoteCacheStore) -> None:
     """A restart with the same App must not discard reusable exports."""
-    assert not await seeded.ensure_github_app_id(6169224), "The App is unchanged."
+    assert not await seeded.ensure_github_app_id(6169224, _API), "The App is unchanged."
     assert await _cached(seeded) == set(_REPOSITORIES), "Keep every export."
 
 
@@ -97,3 +98,32 @@ async def test_revoked_access_purges_the_private_roadmap(
     assert await _cached(seeded) == {"df12/public", "leynos/secret"}, (
         "Purge the uninstalled owner's private text and nothing else."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["not_installed", "suspended"])
+async def test_text_read_before_a_revocation_is_not_restored(
+    seeded: RemoteCacheStore, status: str
+) -> None:
+    """A read that outlasts its access must not undo the purge."""
+    async with seeded.engine.begin() as conn:
+        await conn.execute(sa.text("DELETE FROM roadmap_exports"))
+        await conn.execute(
+            sa.text(
+                "UPDATE github_repositories SET access_status = :status "
+                "WHERE repository = 'df12/secret'"
+            ),
+            {"status": status},
+        )
+    publications = SharedPublications(seeded)
+    source = RoadmapSource("docs/roadmap.md", "abc", "# Late")
+    saved = {
+        name: await publications.save(RoadmapKey(name, "1" * 40, "a" * 64), source)
+        for name in ("df12/secret", "leynos/secret", "never/linked")
+    }
+    assert saved == {
+        "df12/secret": False,
+        "leynos/secret": True,
+        "never/linked": False,
+    }, "Report whether each repository was still readable."
+    assert await _cached(seeded) == {"leynos/secret"}, "Store only readable text."

@@ -22,11 +22,14 @@ if typ.TYPE_CHECKING:
 # Stored in place of a digest when no exporter could run.
 _NO_EXPORTER = "unavailable"
 
-_UPSERT = sa.text(
+# The access check shares the statement, so a revocation cannot fall between them.
+_SAVE_IF_READABLE = sa.text(
     "INSERT INTO roadmap_exports (github_host, repository, commit_oid, "
     "exporter_sha256, file_path, blob_oid, raw_markdown, export_json, cached_at) "
-    "VALUES (:host, :repo, :commit, :exporter, :path, :blob, :markdown, "
-    ":export, :now) ON CONFLICT(github_host, repository) DO UPDATE SET "
+    "SELECT :host, :repo, :commit, :exporter, :path, :blob, :markdown, "
+    ":export, :now FROM github_repositories WHERE github_host = :host "
+    "AND repository = :repo AND access_status IN ('accessible', 'unknown') "
+    "ON CONFLICT(github_host, repository) DO UPDATE SET "
     "commit_oid = excluded.commit_oid, exporter_sha256 = excluded.exporter_sha256, "
     "file_path = excluded.file_path, blob_oid = excluded.blob_oid, "
     "raw_markdown = excluded.raw_markdown, export_json = excluded.export_json, "
@@ -63,14 +66,23 @@ class SharedPublications:
         decoded = None if export is None else msgspec.json.decode(export, type=dict)
         return CachedRoadmap(RoadmapSource(path, blob_oid, markdown, decoded))
 
-    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> None:
-        """Replace the repository's row with one export or a recorded absence."""
+    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
+        """Replace the repository's row with one export or a recorded absence.
+
+        A read can outlast the App's access. Its text must not return after the
+        purge in ``remote_cache_privacy``, so a refused repository gets no row.
+
+        Returns
+        -------
+        bool
+            Whether the repository was still readable and the row was written.
+        """
         export = None
         if source is not None and source.export is not None:
             export = msgspec.json.encode(source.export).decode()
         async with self.store.engine.begin() as conn:
-            await conn.execute(
-                _UPSERT,
+            saved = await conn.execute(
+                _SAVE_IF_READABLE,
                 {
                     **_key_parameters(key),
                     "path": None if source is None else source.path,
@@ -80,6 +92,7 @@ class SharedPublications:
                     "now": self.store.clock.now_iso(),
                 },
             )
+        return saved.rowcount > 0
 
 
 def _key_parameters(key: RoadmapKey) -> dict[str, str]:

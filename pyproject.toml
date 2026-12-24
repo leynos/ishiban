@@ -343,13 +343,18 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.roadmap_prompt_api.RoadmapPrompts._handle", "ishiban.roadmap_prompt_api.RoadmapPrompts._execute"]
+full_name = ["ishiban.roadmap_prompt_api.RoadmapPrompts._respond", "ishiban.roadmap_prompt_api.RoadmapPrompts._save", "ishiban.roadmap_prompt_api.RoadmapPrompts._submit"]
 reason = "Falcon dispatches the local prompt GET, POST and PUT handlers dynamically. They share bounded decoding and response handling."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.roadmap_prompt_api._preview"]
+reason = "RoadmapPrompts.on_post passes this renderer to the shared submission handler. Skylos does not follow that Falcon handler."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
-reason = "ResolutionPorts.resolve calls lookup through the Publications protocol, and Roadmaps._ports supplies this adapter. Skylos does not follow the structural implementation."
+reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and Roadmaps._ports supplies this adapter. Skylos does not follow the structural implementation."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -1075,6 +1080,7 @@ members = [
   "tests/test_enrichment_boundary.py",
   "ishiban/activity_enrichment.py",
   "tests/test_background_tasks.py",
+  "ishiban/studio_roadmap.py",
 ]
 reason = "Only TYPE_CHECKING guards and their independent type imports match. A common import module would couple source fencing to PR details and test fixtures. Recheck these exact members when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1096,6 +1102,7 @@ members = [
   "ishiban/source_supervision.py",
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
+  "tests/studio_roadmap_support.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1110,6 +1117,10 @@ reason = "Only runtime and typing imports match. Limits and installation selecti
 [[tool.duplication_gate.allow]]
 members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_selection.py"]
 reason = "The match holds fixture imports and two literal constants. Each module tests a different access rule, and the scripted GitHub client is already shared in tests/studio_support.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/studio_roadmap.py", "ishiban/storage/source_journal.py", "tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "ishiban/enrichment_sweep.py"]
+reason = "Only the logger line and the import block before it match. The modules share no executable logic. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
