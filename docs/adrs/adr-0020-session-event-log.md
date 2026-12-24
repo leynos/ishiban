@@ -51,3 +51,17 @@ The index consumes additional local disk space. Stop both processes before
 removing a damaged index and its SQLite companion files. Restart collection to
 rebuild from the journal. No board or browser request performs recovery. An
 index failure is logged and retried, and never stops observation.
+
+## Addendum 2026-12-24
+
+Review found that a page request before the first index created the sidecar and
+set its journal mode. The API now opens the sidecar read-only, so a request
+cannot create or change it. `LogWriter` owns the collector's writes and
+`LogReader` owns the API's reads, each with its own engine. The domain module
+holds log entries and pages in its own terms. Only `event_log_api.py` names the
+JSON fields, which are unchanged.
+
+A damaged index now answers like a missing one, with HTTP 503. The domain
+reports each change as facts, and `log_wording.py` words them. An entry that
+inherits its session's repository or configuration keeps its search document in
+step when that label changes. The decision above otherwise stands.

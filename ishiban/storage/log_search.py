@@ -1,4 +1,11 @@
-"""Pre-tokenize documents and literal queries without native connection handles."""
+"""Pre-tokenize documents and literal queries without native connection handles.
+
+The FTS5 table of the event log sidecar stores ``document`` output, written by
+``storage.event_log``. ``storage.event_log_reader`` matches it with
+``expression`` output. Both sides tokenize here, in Python, so SQLite never
+needs a native tokenizer callback on the asynchronous driver's connection.
+It adapts the ``sqlitefts`` tokenizer interface.
+"""
 
 import re
 import typing as typ
@@ -9,7 +16,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-class _Words(Tokenizer):
+class Words(Tokenizer):
     """Split identifiers at punctuation and normalize Unicode case."""
 
     _pattern = re.compile(r"[^\W_]+")
@@ -31,7 +38,7 @@ class _Words(Tokenizer):
             yield match[0].casefold(), start, offset
 
 
-_TOKENIZER = fts5.FTS3TokenizerAdaptor(_Words())
+_TOKENIZER = fts5.FTS3TokenizerAdaptor(Words())
 
 
 def document(text: str) -> str:

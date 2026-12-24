@@ -1,25 +1,55 @@
-"""Incrementally index committed observations in a collector-owned SQLite sidecar."""
+"""Incrementally index committed observations in a collector-owned SQLite sidecar.
+
+``collector_log.log_worker`` drives ``LogWriter``, the ``LogIndexer`` of
+``ishiban.event_log``. Each batch reads committed journal rows after the
+checkpoint, translates them into the domain's terms, folds them through its
+``Observation``, words each change with ``ishiban.log_wording`` and commits the
+evidence, entries, ``storage.log_search`` documents and checkpoint in one
+transaction. An entry without its own repository or configuration shows the
+session's, so its search document is rewritten when that label changes. A
+failed batch changes nothing. The sidecar is disposable, because the journal
+can rebuild it. This module never calls the observer or Lody.
+
+``LogReader`` in ``storage.event_log_reader`` serves the committed index over
+its own read-only connection. ``open_log`` binds the two for the ``Store``.
+"""
 
 import asyncio
+import dataclasses as dc
 import typing as typ
 
 import msgspec
 import sqlalchemy as sa
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import SQLAlchemyError
 
-from ishiban.event_log import Evidence, LogEntry, LogUnavailableError, Observation
-from ishiban.storage.database import create_engine, sidecar_database_url
-from ishiban.storage.log_search import document, expression
+from ishiban.event_log import Evidence, LatestTurn, LogIndexError, Observation
+from ishiban.log_wording import describe
+from ishiban.storage.database import (
+    create_engine,
+    create_read_only_engine,
+    sidecar_database_url,
+)
+from ishiban.storage.event_log_reader import LogReader, read_checkpoint
+from ishiban.storage.log_search import document
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import string_field
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-    from ishiban.event_log import LogPage, LogQuery
+    from ishiban.event_log import Occurrence
 
 _BATCH = 256
-_PAGE = 80
+# Other journal events carry no session facts that the log reports.
+_OCCURRENCES: dict[str, Occurrence] = {
+    "snapshot": "state",
+    "session.changed": "state",
+    "catalogue.changed": "catalogue",
+    "turn.started": "turn-started",
+    "turn.finished": "turn-finished",
+}
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS progress (workspace TEXT PRIMARY KEY, cursor INTEGER)",
     """CREATE TABLE IF NOT EXISTS states (
@@ -29,24 +59,8 @@ _SCHEMA = (
         id INTEGER PRIMARY KEY, workspace TEXT, session TEXT, recorded TEXT,
         kind TEXT, title TEXT, detail TEXT, repository TEXT, config TEXT)""",
     "CREATE INDEX IF NOT EXISTS chronology ON entries(workspace, id)",
+    "CREATE INDEX IF NOT EXISTS by_session ON entries(workspace, session)",
     "CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body)",
-)
-_SELECT = """
-    SELECT e.id, e.session AS sessionId, e.recorded, e.kind, e.title, e.detail,
-           coalesce(nullif(e.repository,''), s.repository) AS repository,
-           coalesce(nullif(e.config,''), s.config) AS config
-    FROM entries e JOIN states s USING(workspace, session)
-"""
-_WHERE = """
-    e.workspace=:workspace AND e.id < :before
-      AND (:repository='' OR
-           coalesce(nullif(e.repository,''), s.repository)=:repository)
-      AND (:config='' OR coalesce(nullif(e.config,''), s.config)=:config)
-    ORDER BY e.id DESC LIMIT :count
-"""
-_READ = sa.text(_SELECT + " WHERE " + _WHERE)
-_SEARCH = sa.text(
-    _SELECT + " JOIN words ON e.id=words.rowid WHERE words MATCH :terms AND " + _WHERE
 )
 
 
@@ -60,7 +74,7 @@ class _Projection(msgspec.Struct, rename="camel"):
     config: str = msgspec.field(name="_agentConfigId", default="")
     message: str = msgspec.field(name="_latestUserMsgId", default="")
 
-    def observation(self, event: str) -> Observation:
+    def observation(self, occurrence: Occurrence) -> Observation:
         """Translate a journal row, for example a named finish.
 
         A turn event always leaves its own turn as the latest one. The payload
@@ -72,34 +86,42 @@ class _Projection(msgspec.Struct, rename="camel"):
             Evidence independent of the SQLite row shape.
         """
         turn = self.latest_turn or {}
-        active = string_field(turn, "state") == "running"
-        evidence = Evidence(
-            self.archived,
-            self.message,
-            string_field(turn, "userTurnId") if active else "",
+        state = string_field(turn, "state")
+        return Observation.of(
+            occurrence,
+            LatestTurn(
+                user_turn_id=string_field(turn, "userTurnId"),
+                is_running=state == "running",
+                has_failed=state == "failed",
+                outcome=state,
+                error=string_field(turn, "error"),
+            ),
+            archived=self.archived,
+            message=self.message,
         )
-        return Observation(
-            event,
-            evidence,
-            string_field(turn, "userTurnId")[:256],
-            string_field(turn, "state"),
-            string_field(turn, "error")[:4096],
-        )
 
 
-class LogMirror:
-    """Keep collector writes and API queries on independent transactions."""
+class LogWriter:
+    """Own the collector's writes to the sidecar."""
 
-    def __init__(self, journal: AsyncEngine, workspace: str) -> None:
+    def __init__(
+        self, journal: AsyncEngine, index: AsyncEngine, workspace: str
+    ) -> None:
         """Bind the workspace without opening the sidecar or reading history."""
         self._journal = journal
+        self._index = index
         self._workspace = workspace
-        self._index = create_engine(sidecar_database_url(journal.url, ".log.sqlite3"))
         self._lock = asyncio.Lock()
         self._ready = False
+        self._indexed: int | None = None
+
+    @property
+    def indexed_through(self) -> int | None:
+        """Last committed journal ID, or ``None`` before the first batch."""
+        return self._indexed
 
     async def close(self) -> None:
-        """Release the optional index pool alongside its journal."""
+        """Release the index pool."""
         await self._index.dispose()
         self._ready = False
 
@@ -110,109 +132,34 @@ class LogMirror:
         -------
         bool
             Whether another batch is available immediately.
-        """
-        async with self._lock, self._index.begin() as db:
-            if not self._ready:
-                for statement in _SCHEMA:
-                    await db.exec_driver_sql(statement)
-            pending = await self._advance(db)
-        self._ready = True
-        return pending
-
-    async def page(self, query: LogQuery) -> LogPage:
-        """Read a bounded page, for example before entry 100.
-
-        Returns
-        -------
-        LogPage
-            A workspace-bound frame with an exclusive continuation.
 
         Raises
         ------
-        LogUnavailableError
-            When the collector has not published a readable sidecar.
+        LogIndexError
+            When the journal or sidecar cannot be read or written.
         """
         try:
-            async with self._index.connect() as db:
-                return await self._read(db, query)
-        except OperationalError as error:
-            raise LogUnavailableError from error
+            async with self._lock, self._index.begin() as db:
+                if not self._ready:
+                    for statement in _SCHEMA:
+                        await db.exec_driver_sql(statement)
+                cursor, pending = await self._advance(db)
+        except (SQLAlchemyError, msgspec.DecodeError, OSError) as error:
+            raise LogIndexError(self._indexed) from error
+        self._ready = True
+        self._indexed = cursor
+        return pending
 
-    async def _read(self, db: AsyncConnection, query: LogQuery) -> LogPage:
-        """Read labels and events from the same committed snapshot.
-
-        Returns
-        -------
-        LogPage
-            The requested page with suggestions on the first read.
-        """
-        frame: LogPage = {
-            "workspaceId": self._workspace,
-            "indexedThrough": await self._cursor(db),
-            "entries": [],
-            "next": None,
-        }
-        rows = (
-            (
-                await db.execute(
-                    _SEARCH if query.search else _READ,
-                    {
-                        "workspace": self._workspace,
-                        "before": query.before or 2**63 - 1,
-                        "repository": query.repository,
-                        "config": query.config,
-                        "terms": expression(query.search),
-                        "count": _PAGE + 1,
-                    },
-                )
-            )
-            .mappings()
-            .all()
-        )
-        if query.before is None:
-            choices = await db.execute(
-                sa.text(
-                    "SELECT DISTINCT repository,config FROM states "
-                    "WHERE workspace=:workspace ORDER BY repository,config "
-                    "LIMIT 2000"
-                ),
-                {"workspace": self._workspace},
-            )
-            pairs = choices.all()
-            frame["repositories"] = sorted({r for r, _ in pairs if r})
-            frame["configs"] = sorted({c for _, c in pairs if c})
-        frame["entries"] = [
-            msgspec.convert(dict(row), type=LogEntry) for row in rows[:_PAGE]
-        ]
-        if len(rows) > _PAGE:
-            frame["next"] = rows[_PAGE - 1]["id"]
-        return frame
-
-    async def _cursor(self, db: AsyncConnection) -> int:
-        """Read the checkpoint within the page or writer transaction.
-
-        Returns
-        -------
-        int
-            Last committed journal ID or zero for a new workspace.
-        """
-        return (
-            await db.scalar(
-                sa.text("SELECT cursor FROM progress WHERE workspace=:workspace"),
-                {"workspace": self._workspace},
-            )
-            or 0
-        )
-
-    async def _advance(self, db: AsyncConnection) -> bool:
+    async def _advance(self, db: AsyncConnection) -> tuple[int, bool]:
         """Commit evidence, search documents and progress together.
 
         Returns
         -------
-        bool
-            Whether more source rows are waiting.
+        tuple
+            The new checkpoint and whether more source rows are waiting.
         """
-        cursor = await self._cursor(db)
+        cursor = await read_checkpoint(db, self._workspace)
+        self._indexed = cursor
         columns = source_events.c
         async with self._journal.connect() as journal:
             rows = (
@@ -231,20 +178,21 @@ class LogMirror:
                 )
             ).all()
         if not rows:
-            return False
+            return cursor, False
         await self._project(db, rows[:_BATCH])
         cursor = rows[min(len(rows), _BATCH) - 1].id
         await db.exec_driver_sql(
             "INSERT OR REPLACE INTO progress VALUES (?,?)", (self._workspace, cursor)
         )
-        return len(rows) > _BATCH
+        return cursor, len(rows) > _BATCH
 
     async def _project(self, db: AsyncConnection, rows: list[sa.Row]) -> None:
         """Fold journal edges in order and bulk-write only changed sessions."""
         workspace = self._workspace
         previous = await db.execute(
             sa.text(
-                "SELECT session, evidence FROM states WHERE workspace=:workspace "
+                "SELECT session, evidence, repository, config FROM states "
+                "WHERE workspace=:workspace "
                 "AND session IN :sessions"
             ).bindparams(sa.bindparam("sessions", expanding=True)),
             {
@@ -252,14 +200,32 @@ class LogMirror:
                 "sessions": list({row.session_id for row in rows}),
             },
         )
+        rows_before = previous.all()
         states = {
-            key: msgspec.json.decode(value, type=Evidence) for key, value in previous
+            row.session: msgspec.json.decode(row.evidence, type=Evidence)
+            for row in rows_before
         }
+        labels = {row.session: (row.repository, row.config) for row in rows_before}
         batch = _Batch(workspace, states)
-        for row in rows:
-            if row.session_id and row.projection_json:
-                batch.add(row)
+        self._fold(batch, rows)
+        await _relabel(db, workspace, batch.relabelled(labels))
         await batch.save(db)
+
+    def _fold(self, batch: _Batch, rows: list[sa.Row]) -> None:
+        """Add every row that describes a session, in journal order.
+
+        Raises
+        ------
+        LogIndexError
+            Naming the journal row whose projection cannot be decoded.
+        """
+        for row in rows:
+            if not (row.session_id and row.projection_json):
+                continue
+            try:
+                batch.add(row)
+            except msgspec.DecodeError as error:
+                raise LogIndexError(self._indexed, row.id) from error
 
 
 class _Batch:
@@ -271,21 +237,15 @@ class _Batch:
         self.states = states
         self.updates: dict[str, tuple] = {}
         self.entries: list[tuple] = []
-        self.words: list[tuple[int, str]] = []
 
     def add(self, row: sa.Row) -> None:
         """Fold one event, for example an archive edge after a refresh."""
         session = row.session_id
-        if row.event_type not in {
-            "snapshot",
-            "session.changed",
-            "catalogue.changed",
-            "turn.started",
-            "turn.finished",
-        }:
+        occurrence = _OCCURRENCES.get(row.event_type)
+        if occurrence is None:
             return
         facts = msgspec.json.decode(row.projection_json, type=_Projection)
-        observation = facts.observation(row.event_type)
+        observation = facts.observation(occurrence)
         changes = observation.changes(self.states.get(session))
         self.states[session] = observation.evidence
         repo = facts.repo_full_name or ""
@@ -296,25 +256,47 @@ class _Batch:
             repo,
             facts.config,
         )
-        for ordinal, (kind, detail) in enumerate(changes):
+        for ordinal, change in enumerate(changes):
             # Reserve disjoint keys for all six possible facts per journal row.
-            key = row.id * 8 + ordinal
-            title = facts.title[:512]
             self.entries.append((
-                key,
+                row.id * 8 + ordinal,
                 self.workspace,
                 session,
                 row.received_at,
-                kind,
-                title,
-                detail,
+                change.kind,
+                facts.title[:512],
+                describe(change),
                 repo,
                 facts.config,
             ))
-            self.words.append((
-                key,
-                document(" ".join((kind, title, session, detail, repo, facts.config))),
-            ))
+
+    def relabelled(
+        self, committed: dict[str, tuple[str, str]]
+    ) -> dict[str, tuple[str, str]]:
+        """Find the sessions whose current labels this batch changes.
+
+        Returns
+        -------
+        dict
+            Session IDs and their new repository and configuration.
+        """
+        return {
+            session: (update[3], update[4])
+            for session, update in self.updates.items()
+            if session in committed and committed[session] != (update[3], update[4])
+        }
+
+    def _documents(self) -> cabc.Iterator[tuple[int, str]]:
+        """Prepare each new entry's search document with the labels it shows.
+
+        Yields
+        ------
+        tuple
+            The entry key and its tokens.
+        """
+        for key, _, session, _, kind, title, detail, repo, config in self.entries:
+            update = self.updates[session]
+            yield key, _body((kind, title, session, detail, repo, config), update[3:5])
 
     async def save(self, db: AsyncConnection) -> None:
         """Write the folded changes within the cursor transaction."""
@@ -328,5 +310,65 @@ class _Batch:
                 "INSERT INTO entries VALUES (?,?,?,?,?,?,?,?,?)", self.entries
             )
             await db.exec_driver_sql(
-                "INSERT INTO words(rowid,body) VALUES (?,?)", self.words
+                "INSERT INTO words(rowid,body) VALUES (?,?)", list(self._documents())
             )
+
+
+def _body(fields: cabc.Sequence[str], inherited: cabc.Sequence[str]) -> str:
+    """Join an entry's searchable text, filling labels that it lacks.
+
+    Returns
+    -------
+    str
+        Tokens for the kind, title, session, detail, repository and config.
+    """
+    *text, repository, config = fields
+    return document(
+        " ".join((*text, repository or inherited[0], config or inherited[1]))
+    )
+
+
+async def _relabel(
+    db: AsyncConnection, workspace: str, changed: dict[str, tuple[str, str]]
+) -> None:
+    """Rewrite the committed documents that inherit a session's new labels."""
+    for session, labels in changed.items():
+        result = await db.execute(
+            sa.text(
+                "SELECT id, kind, title, session, detail, repository, config "
+                "FROM entries WHERE workspace=:workspace AND session=:session "
+                "AND (repository='' OR config='')"
+            ),
+            {"workspace": workspace, "session": session},
+        )
+        documents = [(_body(row[1:], labels), row[0]) for row in result]
+        if documents:
+            await db.exec_driver_sql("UPDATE words SET body=? WHERE rowid=?", documents)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SidecarLog:
+    """The write and read sides of one workspace's event log."""
+
+    writer: LogWriter
+    reader: LogReader
+
+    async def close(self) -> None:
+        """Release both pools alongside their journal."""
+        await self.writer.close()
+        await self.reader.close()
+
+
+def open_log(journal: AsyncEngine, workspace: str) -> SidecarLog:
+    """Bind the sidecar beside a journal, creating and opening nothing.
+
+    Returns
+    -------
+    SidecarLog
+        A writable engine for the collector and a read-only one for the API.
+    """
+    url = sidecar_database_url(journal.url, ".log.sqlite3")
+    return SidecarLog(
+        LogWriter(journal, create_engine(url), workspace),
+        LogReader(create_read_only_engine(url), workspace),
+    )

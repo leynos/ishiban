@@ -238,3 +238,12 @@ def rejected_source(reason: journal.SourceReason) -> cabc.Iterator[None]:
     )
     with pytest.raises(error, check=lambda failure: failure.reason == reason):
         yield
+
+
+async def ingest_creations(store: Store, generation: int, count: int) -> None:
+    """Commit one new session per event, for example to fill several log pages."""
+    for number in range(count):
+        session = ObservedSession(session_id=str(number), title="Example")
+        event = envelope(number + 1, options=EventOptions(session=session))
+        event.session_id = session.session_id
+        await store.ingest(event, generation)
