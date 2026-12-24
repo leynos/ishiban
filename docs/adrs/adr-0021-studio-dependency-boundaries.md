@@ -41,6 +41,9 @@ GitHub and to the stored exports, for the service and the collector alike. It
 may therefore import `roadmap_reads` and `roadmap_storage`, which
 `studio_roadmap.py` may not.
 
+The roadmap worker may import `roadmap_service`. It drives that service and
+logs the same failure labels, which `studio_roadmap_results.py` defines once.
+
 Keep GitHub SQL in `ishiban/storage/remote_cache*`. Decoders return the types in
 `github_facts.py`, and the cache returns records from the same module. The
 service turns a record into a response through `studio_payloads.py`. The sync
