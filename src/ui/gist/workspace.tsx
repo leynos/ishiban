@@ -64,6 +64,13 @@ function usePlace(memory: PageState) {
     return () => pane.removeEventListener('scroll', record);
   }, [memory]);
 }
+/** Show the anchor, and focus it when the control that led here has gone, as a graph node has. */
+function reveal(anchor: string) {
+  const target = document.querySelector(`[id="anchor-${anchor}"]`);
+  target?.scrollIntoView({block: 'nearest'});
+  if (document.activeElement !== document.body) return;
+  target?.querySelector('button')?.focus({preventScroll: true});
+}
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory}: Props) {
   const [selected, select] = useState(memory.selected);
@@ -79,7 +86,7 @@ function useControls({data, sessions, memory}: Props) {
       search('');
       setFilter('all');
     }
-    requestAnimationFrame(() => document.querySelector(`[id="anchor-${n}"]`)?.scrollIntoView({block: 'nearest'}));
+    requestAnimationFrame(() => reveal(n));
   }
   return {
     controls: {index, selected, jump},

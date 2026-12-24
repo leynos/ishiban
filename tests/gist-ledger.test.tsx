@@ -1,0 +1,81 @@
+/** @file Check the ledger's filters, its navigation rail and focus after a jump from another view. */
+import {afterEach, expect, it} from 'bun:test';
+import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {Workspace, type PageState} from '../src/ui/gist/workspace';
+import {roadmapWithTasks} from './gist-roadmap-fixtures';
+
+afterEach(cleanup);
+
+/** Show one done, one ready and one blocked task. */
+function mount() {
+  const data = roadmapWithTasks([
+    {number: '2.1', title: 'Finished foundation', state: 'done', requires: []},
+    {number: '2.2', title: 'Ready integration', state: 'open', requires: ['2.1']},
+    {number: '2.3', title: 'Blocked rollout', state: 'open', requires: ['2.2']}
+  ]);
+  const memory: PageState = {selected: '2.1', drafts: new Map(), scroll: 0};
+  render(
+    <Workspace
+      data={data}
+      sessions={new Map()}
+      source={null}
+      path="roadmap.md"
+      memory={memory}
+      renderDraft={() => null}
+    />
+  );
+  return userEvent.setup();
+}
+/** List the tasks that the ledger shows. */
+function visibleTasks() {
+  return screen.queryAllByRole('checkbox', {name: /^Task .* complete$/}).map((box) => box.getAttribute('aria-label'));
+}
+/** Find one readiness filter in the rail. */
+function pill(name: string) {
+  return within(screen.getByRole('complementary', {name: 'Roadmap catalogue'})).getByRole('button', {name});
+}
+
+it.each([
+  ['ready', ['Task 2.2 complete']],
+  ['blocked', ['Task 2.3 complete']],
+  ['done', ['Task 2.1 complete']]
+])('shows only %s tasks and keeps the source totals', async (filter, expected) => {
+  const user = mount();
+  await user.click(pill(filter));
+  expect(pill(filter).getAttribute('aria-pressed')).toBe('true');
+  expect(pill('all').getAttribute('aria-pressed')).toBe('false');
+  expect(visibleTasks()).toEqual(expected);
+  expect(screen.getAllByText('1/3 · 33%').length).toBeGreaterThan(0);
+  expect(screen.getByText('1/3 tasks')).toBeTruthy();
+});
+
+it('combines a query with a filter and explains an empty ledger', async () => {
+  const user = mount();
+  const field = screen.getByRole('searchbox', {name: 'Filter roadmap items'});
+  await user.type(field, 'rollout');
+  expect(visibleTasks()).toEqual(['Task 2.3 complete']);
+  await user.click(pill('ready'));
+  expect(visibleTasks()).toEqual([]);
+  // The stylesheet shows this notice only when no phase precedes it.
+  expect(screen.getByText('No tasks match these filters.').previousElementSibling).toBeNull();
+});
+
+it('moves focus to the ledger when the graph node that led there has gone', async () => {
+  const user = mount();
+  await user.click(screen.getByRole('button', {name: 'Dependency Graph (DAG)'}));
+  const node = screen.getAllByRole('link').find((link) => link.textContent.includes('2.3 ·'));
+  if (!node) throw new Error('The graph must show task 2.3');
+  await user.click(node);
+  await waitFor(() => expect(document.activeElement?.textContent).toBe('2.3 Blocked rollout'));
+});
+
+it('leaves focus on a catalogue entry that is still present', async () => {
+  const user = mount();
+  await user.click(screen.getByRole('button', {name: 'Dependency Graph (DAG)'}));
+  const entry = screen.getByRole('button', {name: '2.0 Step 1/3'});
+  await user.click(entry);
+  await screen.findByRole('checkbox', {name: 'Task 2.3 complete'});
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(document.activeElement).toBe(entry);
+});

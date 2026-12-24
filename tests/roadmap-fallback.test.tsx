@@ -21,6 +21,7 @@ const markdown = new Map([
   ['team/a', '- [ ] 1.1.1 First task\n- [ ] 1.1.2 Second task'],
   ['team/b', '- [ ] 1.1.1 Other repository task'],
   ['team/duplicate', '- [ ] 1.1.1 First duplicate\n- [ ] 1.1.1 Second duplicate'],
+  ['team/mixed', '## Build\n- [x] 1.1.1 Prepare\n- [ ] 1.1.2 Ship\n## Launch\n- [ ] 2.1.1 Announce'],
   ['team/empty', 'No numbered tasks in this roadmap.'],
   ['team/structured', structuredSource]
 ]);
@@ -197,4 +198,23 @@ it('keeps a structured draft out of another workspace with the same source', asy
   await user.selectOptions(screen.getByLabelText('Repository'), 'team/b');
   await user.selectOptions(screen.getByLabelText('Repository'), 'team/structured');
   expect(await promptValue()).toBe('Edited in the first workspace');
+});
+
+/** List the anchors of the tasks that the fallback shows. */
+function shown() {
+  return screen.getAllByRole('button').flatMap((row) => /\d\.\d\.\d(?= )/.exec(row.textContent) ?? []);
+}
+
+it('finds fallback tasks by title or section and shows done tasks on request', async () => {
+  installFallbackFetch();
+  const user = userEvent.setup();
+  render(<FallbackHarness initial="team/mixed" />);
+  await screen.findByLabelText('Roadmap prompt');
+  expect(shown()).toEqual(['1.1.2', '2.1.1']);
+  await user.click(screen.getByRole('checkbox', {name: 'Open only'}));
+  expect(shown()).toEqual(['1.1.1', '1.1.2', '2.1.1']);
+  await user.type(screen.getByRole('searchbox', {name: 'Find task'}), 'build');
+  expect(shown()).toEqual(['1.1.1', '1.1.2']);
+  await user.type(screen.getByRole('searchbox', {name: 'Find task'}), ' nothing');
+  expect(screen.getByText('No matching numbered tasks. Check the source below.')).toBeTruthy();
 });

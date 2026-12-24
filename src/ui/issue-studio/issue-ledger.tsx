@@ -147,6 +147,7 @@ function useSelection(first: number | undefined) {
  * @param snapshot Board frame that proves parent identities.
  * @param workspaceSlug Selector used in the generated command.
  * @param notice Combined access and catalogue notice.
+ * @param memory Composer edits that outlive this ledger.
  * @returns Searchable issue list beside the prompt composer.
  */
 export function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug, notice, memory}: LedgerProps) {

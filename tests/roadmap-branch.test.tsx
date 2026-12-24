@@ -98,7 +98,13 @@ it.each([
   ['mine', 'Work on mine/two.'],
   ['mine', 'Work on team/mine.'],
   ['mine', 'Work on mine.2.'],
-  ['v1.2', 'Work on v1x2.']
+  ['v1.2', 'Work on v1x2.'],
+  ['mine', 'Work on mine+next.'],
+  ['mine', 'Work on mine@next.'],
+  ['mine', 'Work on next+mine.'],
+  ['mine', 'Work on mine(two).'],
+  ['mine', 'Work on mine!two.'],
+  ['mine', 'Work on (one)mine.']
 ])('does not take a longer or similar name for the branch %s in "%s"', async (branch, text) => {
   const {user} = mount();
   await rewrite(user, text);
@@ -114,6 +120,17 @@ it.each([
   const {user} = mount();
   await rewrite(user, text);
   await chooseBranch(user, 'feature/c++(1).x');
+  expect(notice()).toBeUndefined();
+});
+
+it.each([
+  'Work on mine!',
+  'Work on the branch (mine), then stop.',
+  "Use mine's worktree."
+])('accepts a short branch beside ordinary punctuation in %s', async (text) => {
+  const {user} = mount();
+  await rewrite(user, text);
+  await chooseBranch(user, 'mine');
   expect(notice()).toBeUndefined();
 });
 

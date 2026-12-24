@@ -57,6 +57,16 @@ it.each([
   expect(task?.title).toBe('Annotate the baseline.');
 });
 
+it.each(['```', '~~~', '~~~~ts'])('ends a wrapped title before the fence "%s"', (fence) => {
+  const [task] = outline(`- [ ] 2.2.1. Annotate the\n  baseline.\n  ${fence}\n  code\n  ${fence.slice(0, 4)}`);
+  expect(task?.title).toBe('Annotate the baseline.');
+});
+
+it('keeps a wrapped title line that starts with struck-out text', () => {
+  const [task] = outline('- [ ] 2.2.1. Annotate the\n  ~~old~~ baseline.');
+  expect(task?.title).toBe('Annotate the ~~old~~ baseline.');
+});
+
 it.each(['Requires 2.1.3.', 'Requires: 2.1.3.'])('records the prerequisite from a bare "%s" line', (clause) => {
   const [task] = outline(`- [ ] 2.2.1. Annotate the\n  baseline.\n  ${clause}`);
   expect(task?.requires).toEqual(['2.1.3']);

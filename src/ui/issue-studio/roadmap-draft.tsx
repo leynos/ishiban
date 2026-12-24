@@ -43,10 +43,15 @@ function resolveDraft(draft: SavedDraft, result: Prepared | undefined) {
   const edited = draft.prompt ?? {text: suggestion.prompt, branch: result?.branch};
   return {prompt: edited.text, written: edited.branch, branch: draft.branch ?? suggestion.branch};
 }
-/** Find a whole branch name, so `suggest` is not found inside `suggested` or `suggest/two`. */
+// Git also allows these in a branch name. Quotes and backticks are left out, because prose puts them around names.
+const nameCharacter = String.raw`[\p{L}\p{N}_/+@#$%&=-]`;
+const punctuation = String.raw`[.,;!(){}\]]`;
+/** Find a whole branch name, so `suggest` is not found inside `suggested`, `suggest/two` or `suggest+two`. */
 function namesBranch(prompt: string, branch: string): boolean {
   const literal = branch.replaceAll(/[$()*+./?[\\\]^{|}]/g, String.raw`\$&`);
-  return new RegExp(String.raw`(?<![\p{L}\p{N}_./-])${literal}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}_])`, 'u').test(prompt);
+  // Punctuation ends a name only when no more of the name follows it.
+  const before = `(?<!(?:${nameCharacter}|\\.)${punctuation}*)`;
+  return new RegExp(`${before}${literal}(?!${punctuation}*${nameCharacter})`, 'u').test(prompt);
 }
 /** Tell whether an edited prompt names the command's branch and no longer names the old one. */
 function hasReplacedBranch({prompt, written, branch}: Prepared & {written: string}): boolean {
