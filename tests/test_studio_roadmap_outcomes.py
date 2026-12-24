@@ -31,9 +31,16 @@ async def test_each_answer_names_its_outcome_and_revision(
         if revision is RoadmapRevision.RELEASE
         else support.head_frame()
     )
+    # Only a check of the default branch lists the repository's documents.
+    documents = (
+        [support.directory_frame("private.md")]
+        if revision is RoadmapRevision.HEAD
+        else []
+    )
     github = support.scripted_github(
         present,
         support.roadmap_frame("private text"),
+        *documents,
         present,
         support.head_frame(None),
     )
@@ -48,7 +55,11 @@ async def test_each_answer_names_its_outcome_and_revision(
                 await reader.refresh(github, "a/b", is_forced=True, revision=revision)
             diagnostic_assertions.drain()
     messages = [r.getMessage() for r in caplog.records if r.name.endswith("_roadmap")]
-    assert messages == [
+    refreshed, revalidated, absent = (
         f"Studio roadmap read outcome={outcome} revision={revision}"
         for outcome in ("refreshed", "revalidated", "absent")
-    ], "Name the outcome and revision only, never the repository, tag or commit."
+    )
+    listed = ["Studio document listing outcome=found"] if documents else []
+    assert messages == [*listed, refreshed, revalidated, absent], (
+        "Name outcomes and the revision only, never a repository, tag or document."
+    )
