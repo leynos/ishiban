@@ -115,7 +115,7 @@ function appResponse(url: URL, reads: string[]) {
       ...snapshot,
       workspaceId: 'ws',
       workspaceSlug: 'owner',
-      sessions: [session, {...session, sessionId: 'other', repoFullName: 'org/next'}]
+      sessions: [session, {...session, sessionId: 'other', repoFullName: 'Org/Next'}]
     });
   }
   if (!url.pathname.endsWith('/roadmap')) return new Response(null, {status: 503});

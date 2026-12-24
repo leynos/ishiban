@@ -38,9 +38,11 @@ function grouped(sessions: readonly Session[]) {
   for (const session of sessions) {
     if (session.archived || session.removed) continue;
     if (!session.repoFullName) continue;
-    const group = result.get(session.repoFullName) ?? [];
+    // GitHub names ignore case, and a session keeps its provider's spelling.
+    const name = session.repoFullName.toLowerCase();
+    const group = result.get(name) ?? [];
     group.push(session);
-    result.set(session.repoFullName, group);
+    result.set(name, group);
   }
   return result;
 }
@@ -77,7 +79,7 @@ function summaries(available: readonly Row[], sessions: readonly Session[]) {
     cachedProgress: new Map(
       available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
     ),
-    states: new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository) ?? [])]))
+    states: new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository.toLowerCase()) ?? [])]))
   };
 }
 
