@@ -106,19 +106,17 @@ _RECOGNIZED_CODES = frozenset({
 })
 
 
-def _is_http_status(value: object) -> typ.TypeGuard[int]:
-    """Return True only for a non-boolean integer HTTP status code.
+def _is_http_status(value: int | None) -> typ.TypeGuard[int]:
+    """Return True only for an HTTP status code.
+
+    ``_ErrorContext`` has already refused every other type, booleans included.
 
     Returns
     -------
     bool
-        Whether ``value`` is a non-boolean integer between 100 and 599.
+        Whether ``value`` is between 100 and 599.
     """
-    return (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and _MIN_HTTP_STATUS <= value <= _MAX_HTTP_STATUS
-    )
+    return value is not None and _MIN_HTTP_STATUS <= value <= _MAX_HTTP_STATUS
 
 
 def _decode_error_context(raw_error: str) -> _ErrorContext | None:
