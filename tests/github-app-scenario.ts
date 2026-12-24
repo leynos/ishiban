@@ -73,7 +73,8 @@ async function graphqlResponse(request: Request, installation: number) {
 }
 /** Include decoys so partial numeric matches cannot pass plan discovery. */
 function planResponse(expression?: string) {
-  const nameWithOwner = 'acme/tools';
+  // GitHub returns the canonical spelling, while the Studio asks in lower case.
+  const nameWithOwner = 'Acme/Tools';
   const task = {name: '1-2-3-deliver', target: {oid: 'a'.repeat(40)}};
   const main = {name: 'main', target: {oid: 'b'.repeat(40)}};
   if (!expression) {
