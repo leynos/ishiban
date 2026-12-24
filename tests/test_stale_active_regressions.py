@@ -12,6 +12,7 @@ from stale_active_reader_support import (
     idle_observation,
     idle_row,
     owned_blocked_reconcile,
+    seed_stale_sessions,
     stub_reader_factory,
 )
 from test_stale_active_reconciler import _seeded_reconciler
@@ -107,30 +108,9 @@ async def test_unavailable_front_page_rotates_to_later_stale_candidates(
     """Repeated bounded sweeps eventually probe a later eligible session."""
     count = MAX_STALE_ACTIVE_RECONCILES + 1
     async with storage_support.opened_store(tmp_path) as store:
-        old_generation = await store.begin_generation()
-        for index in range(count):
-            session_id = f"s-{index:03d}"
-            await store.ingest(
-                Envelope(
-                    1,
-                    "stale-sessions",
-                    index + 1,
-                    1_796_839_000_000 + index,
-                    store.workspace_id,
-                    "session.changed",
-                    session_id,
-                    ObservedSession(
-                        session_id=session_id,
-                        machine_id="m1",
-                        title=session_id,
-                        state="running",
-                        source="persisted",
-                        freshness="synced",
-                    ),
-                ),
-                old_generation,
-            )
-        generation = await store.begin_generation()
+        generation = await seed_stale_sessions(
+            store, [f"s-{index:03d}" for index in range(count)]
+        )
         unavailable = mock.AsyncMock(return_value=None)
         reconciler = StaleActiveReconciler(
             store,
