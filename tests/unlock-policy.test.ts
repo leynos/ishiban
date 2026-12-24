@@ -1,7 +1,7 @@
 /** @file Test the unlock scores on plain dependency facts. */
 import {expect, it} from 'bun:test';
 import fc from 'fast-check';
-import {outlooks, rankUnlocks, type Outlook} from '../src/unlock-policy';
+import {outlooks, rankUnlocks, type Impact, type Outlook} from '../src/unlock-policy';
 
 /** Each position gives the prerequisites of a numbered open task, starting at one. */
 const work = (edges: readonly (readonly number[])[], unverified: readonly number[] = []) =>
@@ -94,6 +94,35 @@ it('credits exactly the descendants that could finish if every open task were wo
       const credited = new Set([...(impact?.immediate ?? []), ...(impact?.later ?? []), ...shared]);
       reached.delete(1);
       expect(credited).toEqual(new Set([...reached].flatMap((n) => (finished.has(n) ? [`${n}`] : []))));
+    })
+  );
+});
+
+const missing: Impact = {immediate: [], later: [], shared: [], score: -1};
+
+/** State the credit rule for tasks whose prerequisites all have lower numbers. */
+function expectedCredits(edges: readonly (readonly number[])[]) {
+  const credits = new Map([[1, 1]]);
+  for (const [i, parents] of edges.entries()) {
+    const incoming = parents.flatMap((n) => credits.get(n) ?? []);
+    if (incoming.length > 0) credits.set(i + 1, Math.min(...incoming) / 2 ** (parents.length - incoming.length));
+  }
+  credits.delete(1);
+  return [...credits];
+}
+
+it('gives each task the lowest credit that reaches it, halved for every outside blocker', () => {
+  fc.assert(
+    fc.property(graphs, (rows) => {
+      // Without cycles, every task can finish, so none is left out.
+      const edges = [[], ...rows].map((parents, i) => parents.filter((n) => n <= i));
+      const {immediate, later, shared, score} = first(edges, 'Ikarean') ?? missing;
+      const whole = [...immediate, ...later].map((id) => ({id, credit: 1}));
+      const actual = [...whole, ...shared].map(({id, credit}): [number, number] => [Number(id), credit]);
+      const expected = expectedCredits(edges);
+      // Comparing lists rather than maps also proves that no task is counted twice.
+      expect(actual.toSorted(([a], [b]) => a - b)).toEqual(expected);
+      expect(score).toBe(expected.reduce((sum, [, credit]) => sum + credit, 0));
     })
   );
 });
