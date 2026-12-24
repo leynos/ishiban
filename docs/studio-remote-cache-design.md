@@ -1550,6 +1550,24 @@ Only local edges determine graph layout. The ledger, inspector and graph share
 the same external evidence. Open tasks block readiness and absent evidence
 remains unverified. Selection changes neither the export nor Lody evidence.
 
+A requirement names a task, a numbered detail, a section or a range within an
+external roadmap. A range is an inclusive slice of that roadmap in source
+order, over its tasks and numbered details. A phase or step stands for its
+first task at the start of a range and its last task at the end. The slice is
+judged as follows:
+
+- Each task in the slice is judged by its own checkbox.
+- A detail counts when it is an endpoint of the range, or when the range does
+  not include its task. So `2.1.9.1–2.1.9.3` judges all three details, but
+  `2.1.9.2–2.1.12` does not add the details of `2.1.10` or `2.1.11`.
+- A selector for a single detail is judged by that detail's checkbox only.
+- `2.1.8–2.1.9.1` also requires task `2.1.9`, because it precedes the detail
+  in source order.
+- A missing or reversed endpoint, such as `2.1.9.1–2.1.9`, leaves the
+  requirement unverified.
+
+Details never enter local progress totals.
+
 The progress picker reads every other linked repository when the page mounts,
 serially, sharing the existing GET route. Only one read is in flight, so the
 scan cannot flood the GitHub installation and holds at most one turn at the

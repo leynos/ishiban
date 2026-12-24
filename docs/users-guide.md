@@ -1211,8 +1211,10 @@ check the exact source. Choices carry across both views while the page is open.
 Select a task to see which upstream tasks remain open. A section covers its
 tasks and a range includes both ends in roadmap order. If a repository, release
 or anchor is missing, the prerequisite stays **unverified**. Any known open
-prerequisite still blocks the task. Completed tasks keep their checkmarks.
-External tasks never count towards local progress.
+prerequisite still blocks the task. Completed tasks keep their checkmarks. A
+numbered detail counts when the requirement names it as an end of its range, or
+when the range does not include the detail's task. Otherwise the task's own
+checkbox decides. External tasks never count towards local progress.
 
 When a session in the selected repository uses a generated branch beginning
 with a task number, the ledger links it to that task even if the session title

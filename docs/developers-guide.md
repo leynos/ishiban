@@ -4646,9 +4646,11 @@ remote-cache schema version 2.
   or must refresh. Each read is cancellable.
 - `gist/revision-rules.ts` is pure. It binds a project name to one unique linked
   repository and checks that a response matches the current selection.
-- `gist/external.ts` expands sections and ranges against one snapshot, in
-  source order. For example, an external step `6.1` expands only within the
-  chosen revision's commit. `indexRoadmap` takes the snapshots as its
+- `gist/external.ts` resolves one requirement against one snapshot. A
+  snapshot's `items` hold the tasks and numbered details in source order. The
+  [cache design](studio-remote-cache-design.md) gives the rule for which of
+  them a range judges. For example, an external step `6.1` expands only within
+  the chosen revision's commit. `indexRoadmap` takes the snapshots as its
   `external` argument, so the ledger, inspector and graph share that evidence.
   Exercise the views with `tests/gist-revisions.test.tsx`.
 
