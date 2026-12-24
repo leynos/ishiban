@@ -350,6 +350,7 @@ allowed = [
   "export",
   "prompt_files",
   "studio",
+  "studio_http",
 ]
 
 [[tool.hecate.groups]]
@@ -399,7 +400,6 @@ prefixes = [
   "ishiban.issue_prompt",
   "ishiban.roadmap_exporter",
   "ishiban.roadmap_prompt_api",
-  "ishiban.studio_api",
   "ishiban.studio_config",
   "ishiban.studio_flights",
   "ishiban.studio_github",
@@ -412,12 +412,12 @@ prefixes = [
   "ishiban.studio_recovery",
   "ishiban.studio_responses",
   "ishiban.studio_roadmap",
-  "ishiban.studio_roadmap_github",
   "ishiban.studio_roadmap_results",
   "ishiban.studio_service",
 ]
 allowed = [
   "studio",
+  "roadmap_github",
   "studio_rows",
   "roadmap_facts",
   "prompt_rendering",
@@ -442,6 +442,18 @@ allowed = [
   "database",
   "integration",
 ]
+
+# The routes parse requests and call the service. Only the roadmap reader may
+# name a GraphQL document.
+[[tool.hecate.groups]]
+name = "studio_http"
+prefixes = ["ishiban.studio_api"]
+allowed = ["studio_http", "studio", "roadmap_facts", "messages", "ports", "web"]
+
+[[tool.hecate.groups]]
+name = "roadmap_github"
+prefixes = ["ishiban.studio_roadmap_github"]
+allowed = ["roadmap_github", "studio", "roadmap_facts", "codec", "github", "storage"]
 
 [[tool.hecate.groups]]
 name = "native_sweep"

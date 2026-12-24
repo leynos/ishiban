@@ -13,6 +13,7 @@ import typing as typ
 import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
+from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
@@ -257,9 +258,16 @@ class StudioService:
         return studio_response(payload, (lody_out, gh_out), is_empty=not repos)
 
     async def get_roadmap(
-        self, repo: str, *, refresh: bool, revision: str = "head"
+        self,
+        repo: str,
+        *,
+        refresh: bool,
+        revision: RoadmapRevision = RoadmapRevision.HEAD,
     ) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
+
+        A value that is not a revision raises ``UnknownRevisionError`` before
+        any read.
 
         Returns
         -------
@@ -267,12 +275,14 @@ class StudioService:
             The document or why there is none.
         """
         repository = "/".join(parse_repo_slug(repo))
+        # Annotations are not enforced at run time, and the value selects a query.
+        revision = parse_revision(revision)
         read = self._read_roadmap(repository, revision, refresh=refresh)
         return await or_unavailable(read)
 
     @recovers_cache
     async def _read_roadmap(
-        self, repository: str, revision: str, *, refresh: bool
+        self, repository: str, revision: RoadmapRevision, *, refresh: bool
     ) -> RoadmapRead:
         """Check access before any roadmap read, for example of leynos/mapsplice.
 

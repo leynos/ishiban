@@ -20,7 +20,7 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban.cache_entries import peek_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
-from ishiban.roadmap_resolution import ResolutionPorts
+from ishiban.roadmap_resolution import ResolutionPorts, RoadmapRevision
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_roadmap_github import GitHubRoadmaps
@@ -89,12 +89,14 @@ class Roadmaps:
         self._store = store
         self._exporter = exporter
         self._clock = time.monotonic if clock is None else clock
-        self._recent: collections.OrderedDict[tuple[str, str], _Document] = (
-            collections.OrderedDict()
-        )
+        self._recent: collections.OrderedDict[
+            tuple[str, RoadmapRevision], _Document
+        ] = collections.OrderedDict()
         self._lock = asyncio.Lock()
 
-    def recent(self, repository: str, revision: str = "head") -> RoadmapRead | None:
+    def recent(
+        self, repository: str, revision: RoadmapRevision = RoadmapRevision.HEAD
+    ) -> RoadmapRead | None:
         """Return a document read within the last fifteen minutes, without effects.
 
         Returns
@@ -115,12 +117,12 @@ class Roadmaps:
         repository: str,
         *,
         is_forced: bool,
-        revision: str = "head",
+        revision: RoadmapRevision = RoadmapRevision.HEAD,
     ) -> RoadmapRead:
         """Check GitHub for a new commit, for example after selecting a/b.
 
-        ``revision`` is a key of ``REVISION_QUERIES``. Each revision keeps its
-        own worker-local copy, so a release cannot answer for ``main``.
+        Each revision keeps its own worker-local copy, so a release cannot
+        answer for ``main``.
 
         ``is_forced`` skips the worker-local copy, not the commit-keyed cache:
         an unchanged commit and binary still reuse the stored export. An
@@ -153,7 +155,7 @@ class Roadmaps:
                 return RoadmapRead("missing")
             LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
             payload = browser_document(self._workspace, repository, resolved.source) | {
-                "revision": revision,
+                "revision": revision.value,
                 "refName": resolved.ref.name,
                 "commitOid": resolved.ref.oid,
             }
@@ -166,7 +168,9 @@ class Roadmaps:
                 )
             return RoadmapRead("found", {**payload, "freshness": resolved.freshness})
 
-    def _ports(self, transport: GitHubAppTransport, revision: str) -> ResolutionPorts:
+    def _ports(
+        self, transport: GitHubAppTransport, revision: RoadmapRevision
+    ) -> ResolutionPorts:
         """Bind the resolution policy to this worker's adapters.
 
         Returns

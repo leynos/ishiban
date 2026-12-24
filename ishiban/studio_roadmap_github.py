@@ -12,7 +12,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.roadmap_resolution import RoadmapRef, RoadmapSource
+from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
 from ishiban.studio_github_readers import record_graphql_quota
 
 if typ.TYPE_CHECKING:
@@ -151,9 +151,11 @@ class _Release(msgspec.Struct, rename="camel"):
 
 
 REVISION_QUERIES = {
-    "head": HEAD_QUERY,
-    "main": HEAD_QUERY.replace('expression:"HEAD"', 'expression:"refs/heads/main"'),
-    "release": """
+    RoadmapRevision.HEAD: HEAD_QUERY,
+    RoadmapRevision.MAIN: HEAD_QUERY.replace(
+        'expression:"HEAD"', 'expression:"refs/heads/main"'
+    ),
+    RoadmapRevision.RELEASE: """
 query RoadmapRelease($owner:String!, $name:String!) {
   repository(owner:$owner, name:$name) {
     nameWithOwner
@@ -165,7 +167,9 @@ query RoadmapRelease($owner:String!, $name:String!) {
 }
 
 
-def decode_revision(body: bytes, repository: str, revision: str) -> RoadmapRef | None:
+def decode_revision(
+    body: bytes, repository: str, revision: RoadmapRevision
+) -> RoadmapRef | None:
     """Decode one fixed selector, for example the tag behind latestRelease.
 
     Returns
@@ -178,9 +182,9 @@ def decode_revision(body: bytes, repository: str, revision: str) -> RoadmapRef |
     ValueError
         A release lacks a usable tag or commit.
     """
-    if revision != "release":
+    if revision is not RoadmapRevision.RELEASE:
         oid = decode_head(body, repository)
-        return RoadmapRef(revision, oid) if oid else None
+        return RoadmapRef(revision.value, oid) if oid else None
     release = _object(body, repository, _Envelope[_Release])
     if release is None:
         return None
@@ -197,13 +201,15 @@ class GitHubRoadmaps:
     """Read commits and text for one roadmap refresh, for example of a/b.
 
     ``text`` fits the port of that name in ``ResolutionPorts``, and ``ref`` does
-    once it is bound to a key of ``REVISION_QUERIES``. Each call spends quota.
+    once it is bound to a ``RoadmapRevision``. Each call spends quota.
     """
 
     transport: GitHubAppTransport
     store: RemoteCacheStore
 
-    async def ref(self, revision: str, repository: str) -> RoadmapRef | None:
+    async def ref(
+        self, revision: RoadmapRevision, repository: str
+    ) -> RoadmapRef | None:
         """Resolve a branch or release before downloading any text.
 
         Returns

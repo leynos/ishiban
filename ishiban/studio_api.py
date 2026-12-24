@@ -12,7 +12,7 @@ from http import HTTPStatus
 import falcon
 
 from ishiban.protocol import ProtocolError
-from ishiban.studio_roadmap_github import REVISION_QUERIES
+from ishiban.roadmap_resolution import UnknownRevisionError, parse_revision
 from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:
@@ -156,16 +156,14 @@ class StudioRoadmapResource(_StudioResource):
         falcon.HTTPBadRequest
             For a missing or invalid repository.
         """
-        revision = req.get_param("revision", default="head")
-        if revision not in REVISION_QUERIES:
-            raise falcon.HTTPBadRequest(description="Unknown roadmap revision.")
         try:
+            revision = parse_revision(req.get_param("revision", default="head"))
             result = await self._service.get_roadmap(
                 req.get_param("repo") or "",
                 refresh=_wants_refresh(req),
                 revision=revision,
             )
-        except ProtocolError as error:
+        except (ProtocolError, UnknownRevisionError) as error:
             raise falcon.HTTPBadRequest(description=str(error)) from error
         resp.set_header("Cache-Control", "no-store")
         _apply_response(
