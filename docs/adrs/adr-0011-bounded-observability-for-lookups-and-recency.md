@@ -606,8 +606,11 @@ The roadmap page reports an unavailable source, a rejected export and a refused
 save to the browser only as a status or a fallback. These fixed messages let an
 operator tell the causes apart:
 
-- `Studio roadmap read unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|storage|os`
-  (`ishiban.studio_roadmap`);
+- `Studio roadmap read unavailable category=<c> revision=<r>`
+  (`ishiban.studio_roadmap`), where `<c>` is `deadline`, `protocol`, `auth`,
+  `not_installed`, `rate_limited`, `http`, `storage` or `os`, and `<r>` is
+  `head`, `main` or `release`. A storage failure outside the revision's own
+  read, such as in the access check, is `category=storage` without `revision`;
 - `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
   (`ishiban.roadmap_exporter`), where `<c>` is `deadline`, `os`, `oversized`,
   `stream`, `signal`, `exit` or `format`, and `<o>` is `final` or `transient`;
@@ -631,9 +634,10 @@ The cache's existing identity warning becomes
 can be 0.
 
 Repository names, roadmap text, templates, settings, paths and tokens stay out
-of these records. Counters and spans remain deferred, as for the other reads in
-this record. [PR #180](https://github.com/leynos/ishiban/pull/180) proposes the
-metrics, including cache results. The developer guide Table 1 and
+of these records. `revision` is one of three fixed values, so it adds no
+caller-supplied text. Counters and spans remain deferred, as for the other
+reads in this record. [PR #180](https://github.com/leynos/ishiban/pull/180)
+proposes the metrics, including cache results. The developer guide Table 1 and
 `tests/diagnostic_assertions.py` carry the same allowlist.
 
 ### 2026-12-23: Visible history diagnostics

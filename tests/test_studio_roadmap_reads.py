@@ -183,7 +183,7 @@ async def test_each_failure_has_a_fixed_label(
         Roadmaps("w", store, support.ScriptedExporter()), github
     )
     assert result.status == "unavailable", "Keep a failure distinct from absence."
-    message = f"Studio roadmap read unavailable category={category}"
+    message = f"Studio roadmap read unavailable category={category} revision=head"
     assert_warning_contract(
         caplog, [("ishiban.studio_roadmap", message)], secrets=[_PRIVATE, "a/b"]
     )
