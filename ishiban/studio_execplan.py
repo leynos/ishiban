@@ -1,20 +1,28 @@
 """Resolve one task's ExecPlan on a matching branch, then on main."""
 
 import asyncio
+import logging
 import re
 import typing as typ
 
 import msgspec
 
 from ishiban.github_app_config import GitHubAppError
-from ishiban.studio_github_readers import record_graphql_quota
 from ishiban.studio_responses import StudioResponse
+from ishiban.studio_roadmap_results import failure_category
 
 if typ.TYPE_CHECKING:
-    from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.storage.remote_cache import RemoteCacheStore
+    import collections.abc as cabc
 
-TASK_NUMBER = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,8}){2,6}")
+    from ishiban.github_app_http import GitHubRateLimitSnapshot
+    from ishiban.github_app_transport import GitHubAppTransport
+
+LOGGER = logging.getLogger(__name__)
+
+# Mapsplice numbers each component with a u32, which has up to ten digits.
+TASK_NUMBER = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){2,6}")
+# The lookahead keeps each component whole: "1-2-3rd" identifies 1.2, not 1.2.3.
+_IDENTIFIER = re.compile(r"[0-9]+(?:[-.][0-9]+)*(?=-|\Z)")
 _REFS = """
 query PlanBranches($owner:String!, $name:String!, $slug:String!, $number:String!) {
   repository(owner:$owner, name:$name) {
@@ -94,18 +102,19 @@ class _Frame(msgspec.Struct):
 
 
 def _matches(name: str, number: str) -> bool:
-    """Match a whole task prefix, for example 1-2-3-fix but never 1-2-30.
+    """Match the whole leading task identifier, not merely a prefix of it.
+
+    For example, ``1-2-3-fix`` identifies 1.2.3, while ``1-2-3-4-plan``
+    identifies its subtask 1.2.3.4.
 
     Returns
     -------
     bool
-        Whether the final component identifies this task.
+        Whether the final path component identifies this task.
     """
     base = name.rsplit("/", 1)[-1].removeprefix("roadmap-").removesuffix(".md")
-    return any(
-        base == key or base.startswith(key + "-")
-        for key in (number, number.replace(".", "-"))
-    )
+    found = _IDENTIFIER.match(base)
+    return found is not None and re.split(r"[-.]", found[0]) == number.split(".")
 
 
 def _candidates(repo: _Repository, number: str) -> list[_Ref]:
@@ -154,10 +163,13 @@ class ExecPlans:
     """Read only the plan directory for a workspace-authorized repository."""
 
     def __init__(
-        self, store: RemoteCacheStore, transport: GitHubAppTransport, repository: str
+        self,
+        record_quota: cabc.Callable[[GitHubRateLimitSnapshot], cabc.Awaitable[None]],
+        transport: GitHubAppTransport,
+        repository: str,
     ) -> None:
-        """Bind a single repository for discovery and subsequent tree reads."""
-        self.store = store
+        """Bind one repository and the writer of the quota that its reads spend."""
+        self.record_quota = record_quota
         self.transport = transport
         self.repository = repository
 
@@ -178,7 +190,7 @@ class ExecPlans:
         result = await self.transport.execute_graphql(
             owner, query, variables={"owner": owner, "name": name, **values}
         )
-        await record_graphql_quota(self.store, self.repository, result.rate_limit)
+        await self.record_quota(result.rate_limit)
         frame = msgspec.json.decode(result.body, type=_Frame)
         repo = frame.data.repository
         # GitHub keeps the owner's spelling; the Studio's name is lower case.
@@ -208,8 +220,11 @@ class ExecPlans:
                 }
         return None
 
-    async def read(self, workspace: str, number: str) -> StudioResponse:
-        """Resolve a validated task number with one overall deadline.
+    async def ask_github(self, workspace: str, number: str) -> StudioResponse:
+        """Ask GitHub for a validated task's plan under one overall deadline.
+
+        This is not a cache read: it sends GraphQL requests, and it records the
+        remaining quota after each answer.
 
         Returns
         -------
@@ -219,8 +234,13 @@ class ExecPlans:
         try:
             async with asyncio.timeout(12):
                 plan = await self._find(number)
-        except GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError:
+        except (GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError) as error:
+            LOGGER.warning(
+                "Studio plan lookup unavailable category=%s", failure_category(error)
+            )
             return StudioResponse({}, "unavailable")
+        outcome = "absent" if plan is None else "found"
+        LOGGER.debug("Studio plan lookup outcome=%s", outcome)
         return StudioResponse({
             "workspaceId": workspace,
             "repository": self.repository,
