@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses as dc
 import functools
 import typing as typ
 from unittest import mock
@@ -185,23 +186,24 @@ async def _second_reader(state: pathlib.Path) -> cabc.AsyncIterator[Store]:
         await store.close()
 
 
-async def _wait_indexed(state: pathlib.Path, kind: str) -> list[str]:
+async def _wait_indexed(state: pathlib.Path, kind: str, detail: str = "") -> list[str]:
     """Poll the index through a separate store, as the API process would.
 
     Returns
     -------
     list[str]
-        Event kinds, newest first, once ``kind`` has been indexed.
+        Event kinds, newest first, once an entry of ``kind`` whose detail
+        contains ``detail`` has been indexed.
     """
     async with _second_reader(state) as reader, asyncio.timeout(10):
         while True:
             try:
-                page = await reader.event_log.page(LogQuery())
+                page = await reader.log.reader.page(LogQuery())
             except LogUnavailableError:
-                page = {"entries": []}
-            kinds = [entry["kind"] for entry in page["entries"]]
-            if kind in kinds:
-                return kinds
+                pass
+            else:
+                if any(e.kind == kind and detail in e.detail for e in page.entries):
+                    return [entry.kind for entry in page.entries]
             await asyncio.sleep(0.01)
 
 
@@ -227,12 +229,13 @@ async def test_one_indexer_runs_without_github_across_reconnects(
         assert _workers(collector_log) == 1, "A reconnect must keep the one indexer."
         assert _workers() == 0, "Roadmap collection needs GitHub."
         source.queue.put_nowait(_event("ws-1", 2))
-        source.queue.put_nowait(_event("ws-1", 3))
-        async with asyncio.timeout(10):
-            while True:
-                kinds = await _wait_indexed(tmp_path, "send")
-                if kinds != first:
-                    break
+        third = _event("ws-1", 3)
+        latest = dc.replace(
+            third, event=dc.replace(third.event, user_turn_id="next-turn")
+        )
+        source.queue.put_nowait(latest)
+        kinds = await _wait_indexed(tmp_path, "send", "Turn started · next-turn")
+        assert first.count("send") == 1, "The first turn was logged once."
         assert kinds.count("send") == 2, "Index the new turn but not the replay."
     finally:
         await cancel_and_reap([running])

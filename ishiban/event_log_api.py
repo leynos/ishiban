@@ -1,5 +1,13 @@
-"""Expose the local session chronology without an observer dependency."""
+"""Serve the event log at ``GET /api/v1/event-log`` for the ``/log`` page.
 
+The resource reads through the ``EventLog`` port of ``ishiban.event_log`` and
+needs no observer. ``ishiban.api.create_app`` mounts it. A page holds at most
+80 entries. ``LogUnavailableError``, raised while the index is missing or
+damaged, becomes HTTP 503 with a ``Retry-After`` header. The JSON field names
+exist only in this adapter.
+"""
+
+import dataclasses as dc
 import typing as typ
 
 import falcon
@@ -11,7 +19,42 @@ _MAX_FILTER = 256
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.event_log import EventLog
+    from ishiban.event_log import EventLog, LogEntry, LogPage
+
+
+def _entry(entry: LogEntry) -> dict[str, object]:
+    """Name one entry's fields for the browser.
+
+    Returns
+    -------
+    dict
+        The domain fields, with the session ID as ``sessionId``.
+    """
+    fields = dc.asdict(entry)
+    fields["sessionId"] = fields.pop("session_id")
+    return fields
+
+
+def _frame(page: LogPage) -> dict[str, object]:
+    """Render one page as the browser's frame.
+
+    Returns
+    -------
+    dict
+        For example, ``next`` is the cursor to pass back as ``before``. Only a
+        first page carries ``repositories`` and ``configs``.
+    """
+    frame: dict[str, object] = {
+        "workspaceId": page.workspace_id,
+        "indexedThrough": page.indexed_through,
+        "entries": [_entry(entry) for entry in page.entries],
+        "next": page.next_before,
+    }
+    if page.repositories is not None:
+        frame["repositories"] = list(page.repositories)
+    if page.configs is not None:
+        frame["configs"] = list(page.configs)
+    return frame
 
 
 def _filter(request: asgi.Request, key: str) -> str:
@@ -57,6 +100,6 @@ class EventLogResource:
         )
         resp.set_header("Cache-Control", "no-store")
         try:
-            resp.media = await self._log.page(query)
+            resp.media = _frame(await self._log.page(query))
         except LogUnavailableError as error:
             raise falcon.HTTPServiceUnavailable(retry_after=5) from error

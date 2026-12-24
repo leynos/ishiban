@@ -173,6 +173,22 @@ browser.
 See
 [Find work that unlocks other tasks](users-guide.md#find-work-that-unlocks-other-tasks).
 
+## Event log
+
+**Event log** is a new page at `/log`. It needs no migration and leaves the
+journal unaffected.
+
+- The shared header now links to it as **Event log**.
+- `/log` no longer opens the board. Bookmarks to the board must use `/`.
+- Run `ishiban collect` after the upgrade. It builds the index in the
+  background, with or without GitHub.
+- The first run indexes the existing journal in batches. Results on `/log` can
+  be partial until indexing catches up.
+- The index is `observatory.sqlite3.log.sqlite3` in the state directory,
+  separate from the journal.
+
+See [Search the event log](users-guide.md#search-the-event-log).
+
 ## Shared header and Sessions page
 
 Every page now has the same shared header. It carries the **Ishiban** brand,

@@ -15,7 +15,9 @@ from storage_support import opened_store
 from test_observation_ports import MemorySource
 
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_catalogue import CatalogueBuilder
 from ishiban.collector_health import SourceHealth
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.enrichment_selection import catalogue_facts
 from ishiban.observation import (
     CataloguePage,
@@ -189,3 +191,23 @@ async def test_source_tasks_match_reader_availability_and_policy(
         finally:
             await cancel_and_reap(tasks)
         assert all(task.cancelled() for task in tasks), "Reap every scheduled worker."
+
+
+def test_the_catalogue_carries_the_log_identifiers() -> None:
+    """The event log can only filter by what the collector copies."""
+    builder = CatalogueBuilder(
+        stack_facts={}, default_branch_cache=DefaultBranchCache()
+    )
+    session = DiscoveredSession(
+        id="s1",
+        machine_id="machine",
+        title="Example",
+        is_archived=False,
+        agent_config_id="provider-a",
+        latest_user_msg_id="message-1",
+    )
+    entry = builder.build(session, [])
+    assert (entry.agent_config_id, entry.latest_user_msg_id) == (
+        "provider-a",
+        "message-1",
+    ), "Copy both identifiers."

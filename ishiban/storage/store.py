@@ -19,7 +19,7 @@ from ishiban.storage.database import (
     seed_collector_state,
     verify_schema,
 )
-from ishiban.storage.event_log import LogMirror
+from ishiban.storage.event_log import open_log
 from ishiban.storage.projection_evidence import projection_enrichment_fence
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
@@ -57,7 +57,7 @@ class Store:
         """Create a workspace-bound store without opening a connection."""
         self.workspace_id = workspace_id
         self._engine = create_engine(database_url)
-        self.event_log = LogMirror(self._engine, workspace_id)
+        self.log = open_log(self._engine, workspace_id)
         self._activity_cache = ActivityCache(database_url, workspace_id)
         self.annotations = TaskAnnotationsStore(
             database_url, workspace_id, wall_clock=wall_clock
@@ -101,7 +101,7 @@ class Store:
 
     async def close(self) -> None:
         """Dispose connections while leaving every committed row intact."""
-        await self.event_log.close()
+        await self.log.close()
         await self.annotations.close()
         await self._activity_cache.close()
         await self._engine.dispose()

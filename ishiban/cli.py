@@ -239,7 +239,7 @@ async def collect_workspace(
             with workspace_console.reporting(has_catalogue=catalogue is not None):
                 worker = Collector.primary(outcome, workspace, options=options)
                 async with (
-                    log_worker(outcome.event_log),
+                    log_worker(outcome.log.writer),
                     contextlib.AsyncExitStack() as running,
                 ):
                     for companion in options.companions:

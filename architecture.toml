@@ -17,6 +17,7 @@ prefixes = [
   "ishiban.board_navigation",
   "ishiban.cache_entries",
   "ishiban.history_time",
+  "ishiban.log_wording",
   "ishiban.pr_identity",
   "ishiban.primary_pr",
   "ishiban.pure",
@@ -33,7 +34,7 @@ allowed = ["policy", "domain"]
 
 [[tool.hecate.groups]]
 name = "domain"
-prefixes = ["ishiban.domain", "ishiban.history_facts"]
+prefixes = ["ishiban.domain", "ishiban.event_log", "ishiban.history_facts"]
 allowed = ["domain"]
 warn = ["codec"]
 
@@ -359,7 +360,6 @@ allowed = [
 [[tool.hecate.groups]]
 name = "studio_rows"
 prefixes = [
-  "ishiban.event_log",
   "ishiban.studio_lody_decoders",
   "ishiban.studio_lody_rows",
 ]

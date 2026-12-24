@@ -736,7 +736,7 @@ requires-dist = [
     { name = "msgspec", specifier = ">=0.22.0" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2,<3" },
-    { name = "sqlitefts", specifier = ">=1.0.1" },
+    { name = "sqlitefts", specifier = ">=1.0.1,<2" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
 
