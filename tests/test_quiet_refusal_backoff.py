@@ -190,10 +190,12 @@ def _read_calls(log: pathlib.Path) -> list[list[str]]:
 
 
 class _RefusalClock:
-    """Release the refusal backoff once the offline catalogue poll finishes."""
+    """Hold the refusal backoff and separate its calls from earlier reads."""
 
-    def __init__(self) -> None:
+    def __init__(self, argv_log: pathlib.Path) -> None:
         """Start before any backoff wait or offline poll."""
+        self._argv_log = argv_log
+        self._calls_before_backoff = 0
         self.delays: list[float] = []
         self.release_backoff = asyncio.Event()
         self.offline_polled = asyncio.Event()
@@ -201,6 +203,7 @@ class _RefusalClock:
     async def sleep(self, delay: float) -> None:
         """Hold the backoff wait until ``release_backoff`` is set."""
         if delay != 300 and not self.delays:
+            self._calls_before_backoff = len(_read_calls(self._argv_log))
             self.delays.append(delay)
             await self.release_backoff.wait()
             return
@@ -209,6 +212,16 @@ class _RefusalClock:
         if self.delays and delay == 300:
             self.offline_polled.set()
         await asyncio.Event().wait()
+
+    def calls_since_backoff(self) -> list[list[str]]:
+        """Skip the refused generation's own reads, which may run online.
+
+        Returns
+        -------
+        list[list[str]]
+            Argument lists logged after the backoff wait began.
+        """
+        return _read_calls(self._argv_log)[self._calls_before_backoff :]
 
 
 def _calls_to(calls: list[list[str]], *commands: str) -> list[list[str]]:
@@ -288,7 +301,7 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
 ) -> None:
     """During 429 refusal backoff only ``--offline`` list runs; gen 2 resumes."""
     executable, argv_log = _recording_lody(tmp_path)
-    clock = _RefusalClock()
+    clock = _RefusalClock(argv_log)
     async with storage_support.opened_store(tmp_path) as store:
         task = asyncio.create_task(
             Collector.primary(
@@ -305,14 +318,14 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
             async with asyncio.timeout(10):
                 await clock.offline_polled.wait()
                 gen_before = _assert_backoff_state(
-                    _read_calls(argv_log), as_snapshot(await store.snapshot())
+                    clock.calls_since_backoff(), as_snapshot(await store.snapshot())
                 )
 
                 # Release the backoff wait so generation 2 resumes online reads.
                 clock.release_backoff.set()
                 snap_after = as_snapshot(await store.snapshot())
                 while not _has_recovered(
-                    _read_calls(argv_log), snap_after["collector"]
+                    clock.calls_since_backoff(), snap_after["collector"]
                 ):
                     await asyncio.sleep(0.05)
                     snap_after = as_snapshot(await store.snapshot())
