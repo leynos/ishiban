@@ -24,7 +24,7 @@ Table 1. Studio groups and the dependencies that they may not take.
 | `issue_text`, `log_facts`, `github_facts`, `catalogue_facts`, `roadmap_facts` | Plain values and the rules over them                                | Any adapter, framework or decoder |
 | `github_decoding`, `lody_decoding`                                            | Turn provider responses into facts                                  | Storage, SQL or HTTP              |
 | `prompt_rendering`, `prompt_bank`, `prompt_files`, `roadmap_export`           | Jinja sandbox, conditional saves, local files and Mapsplice process | Journal, cache or HTTP            |
-| `studio_providers`                                                            | Provider sync, quota and partial outcomes                           | SQLAlchemy or HTTP                |
+| `studio_providers`, `roadmap_reads`                                           | Provider sync, roadmap queries, quota and partial outcomes          | SQLAlchemy or HTTP                |
 | `studio_payloads`, `studio`                                                   | Response projection and service orchestration                       | Falcon                            |
 | `studio_http`, `studio_workers`                                               | Falcon resources and collector workers                              | Each other                        |
 
