@@ -245,7 +245,7 @@ async def test_history_marks_assistant_id_shared_by_old_and_latest_turns(
         assert shared_id not in response["turnEvidence"], (
             "Two retained rows must not supply an arbitrary shared-ID outcome."
         )
-        assert response["ambiguousTurnIds"] == [shared_id], (
+        assert response["undecoratedTurnIds"] == [shared_id], (
             "The browser must suppress public-turn matches for ambiguous IDs."
         )
         assert response["turnEvidence"]["latest"]["state"] == "completed", (
@@ -272,7 +272,7 @@ async def test_history_suppresses_id_when_bounded_row_read_is_incomplete(
         response = await _selected_history(store)
 
     assert response["turnEvidence"] == {}, "An incomplete lookup cannot claim a match."
-    assert response["ambiguousTurnIds"] == [shared_id], (
+    assert response["undecoratedTurnIds"] == [shared_id], (
         "The browser must suppress even current facts for an unresolved ID."
     )
 

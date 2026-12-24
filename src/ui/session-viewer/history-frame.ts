@@ -20,7 +20,7 @@ export const HistorySchema = S.Struct({
   hasMore: S.Boolean,
   entries: S.Array(Message),
   turnEvidence: S.Record(S.String, TurnSchema),
-  ambiguousTurnIds: S.Array(S.String)
+  undecoratedTurnIds: S.Array(S.String)
 });
 /** A decoded history reply. */
 export type HistoryFrame = typeof HistorySchema.Type;

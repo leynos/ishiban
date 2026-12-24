@@ -15,7 +15,7 @@ export function demoHistory({session, workspaceId}: HistorySelection): HistoryFr
     total: 2,
     hasMore: false,
     turnEvidence: {},
-    ambiguousTurnIds: [],
+    undecoratedTurnIds: [],
     entries: [
       {
         index: 0,
