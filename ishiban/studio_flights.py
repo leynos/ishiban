@@ -7,6 +7,7 @@ import typing as typ
 from sqlalchemy import exc as sa_exc
 
 from ishiban.storage.remote_cache import is_cache_damage
+from ishiban.studio_responses import cached_outcome
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -63,6 +64,17 @@ class SyncFlights:
         self._cache = cache
         self._running: dict[tuple[str, str], asyncio.Task[SyncOutcome]] = {}
         self._is_open = True
+
+    async def reuse(self, key: tuple[str, str], *, force: bool) -> SyncOutcome | None:
+        """Respect provider backoff even during an explicit refresh.
+
+        Returns
+        -------
+        SyncOutcome or None
+            Cached or stale result, or None when a read is due.
+        """
+        wm = await self._cache.read_watermark(*key)
+        return cached_outcome(wm, self._cache.clock.now_iso(), force=force)
 
     async def run(
         self,
