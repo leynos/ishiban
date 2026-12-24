@@ -2,7 +2,7 @@
 import {expect} from 'bun:test';
 import {act, fireEvent} from '@testing-library/react';
 import type {ReactElement} from 'react';
-import type {TaskTooltipFacts} from '../src/ui/board-model';
+import type {TaskTooltipFacts} from '../src/ui/task-tooltip-facts';
 import {TASK_TOOLTIP_DELAY_MS, TaskMenuOpenContext, TaskTooltip, TaskTooltipProvider} from '../src/ui/task-tooltip';
 import type {installManualTimers} from './manual-timers';
 

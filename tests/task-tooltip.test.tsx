@@ -4,7 +4,8 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library
 import userEvent from '@testing-library/user-event';
 import type {Session, Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {PROVISIONAL_BUDGET_NOTICE, taskTooltipFacts} from '../src/ui/board-model';
+import {PROVISIONAL_BUDGET_NOTICE} from '../src/ui/board-model';
+import {taskTooltipFacts} from '../src/ui/task-tooltip-facts';
 import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_INSPECTOR_HINT, TaskTooltipProvider} from '../src/ui/task-tooltip';
 import {installManualTimers} from './manual-timers';
 import {
