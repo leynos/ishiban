@@ -1,7 +1,7 @@
 /** @file Keep manual edits separate from the generated template. */
-import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
 import type {CommandParent} from './command-parents';
+import {bundleKey, type ComposerMemory} from './composer-memory';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {
   buildStudioPrompt,
@@ -18,6 +18,8 @@ interface Props {
   workspace: string;
   catalogue: Catalogue | undefined;
   parents: readonly CommandParent[];
+  scope: string;
+  memory: ComposerMemory;
 }
 /** Show each bundled issue's source text beside the prompt built from it. */
 function IssueBriefs({issues}: Pick<Props, 'issues'>) {
@@ -27,7 +29,8 @@ function IssueBriefs({issues}: Pick<Props, 'issues'>) {
       {issues.map((item) => (
         <details key={item.issueNumber}>
           <summary>
-            #{item.issueNumber} · Issue brief {item.isBodyTruncated && '· truncated'}{' '}
+            #{item.issueNumber} · Issue brief {item.state === 'closed' && '· closed'}{' '}
+            {item.isBodyTruncated && '· truncated'}{' '}
             {item.coderabbitPromptMarkdown && <span className="badge badge-success">CodeRabbit combined prompt</span>}
           </summary>
           <p className="whitespace-pre-wrap">{item.bodyMarkdown}</p>
@@ -42,28 +45,22 @@ function IssueBriefs({issues}: Pick<Props, 'issues'>) {
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
  * @param parents Sessions whose upstream identity is proven for this workspace.
+ * @param scope Workspace that owns the edits, stable while catalogues load.
+ * @param memory Edits that outlive this component.
  * @returns Editor and command preview.
  */
-export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
-  const [recipeId, setRecipe] = useState('execplan');
-  const [skills, setSkills] = useState(['rust-router', 'hexagonal-architecture']);
-  const [context, setContext] = useState({
-    includeCoderabbitPrompt: true,
-    includePostInstructions: true,
-    includeRoadmapAnchors: true
-  });
-  const bundle = issues.map((item) => item.issueNumber).join(',');
-  const [drafts, setDrafts] = useState(new Map<string, string>());
-  const [branches, setBranches] = useState(new Map<string, string>());
+export function IssueComposer({issues, workspace, catalogue, parents, scope, memory}: Props) {
+  const {recipeId, skills, context, drafts, branches} = memory.state;
+  const bundle = bundleKey(scope, issues);
   const draft = drafts.get(bundle) ?? null;
   function setDraft(value: string | null) {
     const next = new Map(drafts);
     if (value === null) next.delete(bundle);
     else next.set(bundle, value);
-    setDrafts(next);
+    memory.update({drafts: next});
   }
   function setBranch(value: string) {
-    setBranches(new Map([...branches, [bundle, value]]));
+    memory.update({branches: new Map([...branches, [bundle, value]])});
   }
   const issue = issues[0];
   if (!issue)
@@ -80,8 +77,10 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
   const metrics = estimatePromptMetrics(prompt);
   function toggle(values: string[], enabled: boolean) {
     const next = enabled ? [...skills, ...values] : skills.filter((skill) => !values.includes(skill));
-    setSkills(next);
-    setDrafts(new Map([...drafts].map(([key, text]) => [key, updatePromptSkillInstructions(text, next)])));
+    memory.update({
+      skills: next,
+      drafts: new Map([...drafts].map(([key, text]) => [key, updatePromptSkillInstructions(text, next)]))
+    });
   }
   return (
     <>
@@ -90,7 +89,7 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
         <IssueBriefs issues={issues} />
         <label>
           Recipe
-          <select value={recipeId} onChange={(e) => setRecipe(e.target.value)}>
+          <select value={recipeId} onChange={(e) => memory.update({recipeId: e.target.value})}>
             {STUDIO_RECIPES.map((recipe) => (
               <option key={recipe.id} value={recipe.id}>
                 {recipe.name}
@@ -124,7 +123,7 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
               <input
                 type="checkbox"
                 checked={context[key]}
-                onChange={(e) => setContext({...context, [key]: e.target.checked})}
+                onChange={(e) => memory.update({context: {...context, [key]: e.target.checked}})}
               />{' '}
               {name}
             </label>

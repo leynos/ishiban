@@ -225,12 +225,14 @@ Lody. **Observatory** returns to the board.
    the checkboxes to bundle related issues from that repository.
 2. Review each **Issue brief**. Studio checks the latest 20 comments for a
    combined CodeRabbit plan. The badge indicates when one is available. Check
-   for truncated bodies and stale data before relying on the draft.
+   for truncated bodies and stale data before relying on the draft. Studio also
+   says when a listed issue has closed since the list was read.
 3. Choose a recipe and the needed context. Edit **Composed prompt** directly.
    Skill changes update the opening sentence and preserve manual edits. **Reset
-   template** replaces the draft with the current recipe and context. Copy work
-   to keep before changing the primary issue, refreshing, leaving Studio or
-   switching data sources.
+   template** replaces the draft with the current recipe and context. Studio
+   keeps the draft and branch of each bundle while you choose other issues or
+   repositories, refresh, or switch data sources. Copy work to keep before
+   leaving Studio or reloading the page.
 4. Use **Copy prompt** for the text alone. For a command, choose an agent role
    or configure the machine, agent and model directly. A role overrides those
    settings. Only a local project can use a worktree. **Parent session** lists

@@ -132,27 +132,53 @@ function issuesFrame(options?: {staleIssues?: boolean}) {
     ]
   });
 }
-/** Supply the first issue with an extracted prompt. */
-function detailFrame() {
+/** Detail fields that differ between the two fixture issues. */
+const detailFacts = new Map([
+  [
+    104,
+    {
+      title: 'Surface GIST roadmap (4.2.1)',
+      labels: ['roadmap'],
+      bodyMarkdown: 'Implement roadmap milestone 4.2.1.',
+      coderabbitPromptMarkdown: 'CodeRabbit combined step 1.',
+      roadmapAnchors: ['4.2.1']
+    }
+  ],
+  [
+    108,
+    {
+      title: 'Add Issue-to-Prompt Studio',
+      labels: ['studio'],
+      bodyMarkdown: 'Detail only: dock the command preview.',
+      coderabbitPromptMarkdown: null,
+      roadmapAnchors: []
+    }
+  ]
+]);
+/**
+ * Supply the detail of one fixture issue.
+ * @param number Issue to describe.
+ * @param state Issue state that GitHub reports now.
+ * @returns Detail response, or 404 for an issue outside the fixture.
+ */
+export function detailFrame(number: number, state: 'open' | 'closed' = 'open') {
+  const facts = detailFacts.get(number);
+  if (!facts) return notFound();
   return Response.json({
     freshness: 'refreshed',
     errorCategory: null,
     syncedAt: '2026-12-11T22:00:00Z',
     issue: {
+      ...facts,
       repository: 'leynos/ishiban',
-      issueNumber: 104,
-      title: 'Surface GIST roadmap (4.2.1)',
-      state: 'open',
-      url: 'https://github.com/leynos/ishiban/issues/104',
+      issueNumber: number,
+      state,
+      url: `https://github.com/leynos/ishiban/issues/${number}`,
       authorLogin: 'leynos',
-      milestoneTitle: 'Phase 4',
-      labels: ['roadmap'],
-      bodyMarkdown: 'Implement roadmap milestone 4.2.1.',
+      milestoneTitle: null,
       isBodyTruncated: false,
       commentCount: 1,
       commentsSyncedAt: '2026-12-11T22:00:00Z',
-      coderabbitPromptMarkdown: 'CodeRabbit combined step 1.',
-      roadmapAnchors: ['4.2.1'],
       createdAt: '2026-12-10T10:00:00Z',
       updatedAt: '2026-12-11T21:00:00Z',
       comments: []
@@ -171,14 +197,15 @@ export function resetStudioAfterEach() {
 function notFound() {
   return new Response('Not Found', {status: 404});
 }
-/** Choose a stale issue list or a board snapshot for one test. */
+/** Choose a stale issue list, a board snapshot or other issue details for one test. */
 interface StudioFixture {
   staleIssues?: boolean;
   snapshot?: Snapshot;
+  detail?: (number: number) => Response;
 }
 /**
  * Route Studio reads through the browser fixtures. Check methods afterwards with expectReadOnly.
- * @param options Optional stale issues or board snapshot.
+ * @param options Optional stale issues, board snapshot or issue details.
  * @returns Spy recording each requested URL. Call resetStudioAfterEach to restore the client.
  */
 export function installStudioFetchMock(options?: StudioFixture) {
@@ -186,11 +213,14 @@ export function installStudioFetchMock(options?: StudioFixture) {
     ['/api/v1/studio/repositories', repositoryFrame],
     ['/api/v1/studio/lody-catalogues', catalogueFrame],
     ['/api/v1/studio/issues', () => issuesFrame(options)],
-    ['/api/v1/studio/issue', detailFrame],
     ['/api/v1/snapshot', () => (options?.snapshot ? Response.json(options.snapshot) : notFound())]
   ]);
   const fetchSpy = mock(async (input: RequestInfo | URL, _init?: RequestInit) => {
-    const [path = ''] = String(input).split('?');
+    const [path = '', query] = String(input).split('?');
+    if (path === '/api/v1/studio/issue') {
+      const number = Number(new URLSearchParams(query).get('number'));
+      return (options?.detail ?? detailFrame)(number);
+    }
     return (routes.get(path) ?? notFound)();
   });
   globalThis.fetch = Object.assign(fetchSpy, {preconnect: () => null});

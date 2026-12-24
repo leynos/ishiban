@@ -4,6 +4,7 @@ import type {Schema} from 'effect';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
 import {commandParents} from './command-parents';
+import {type ComposerMemory, useComposerMemory} from './composer-memory';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 
@@ -33,14 +34,14 @@ function useRead<T>(url: string, schema: Schema.Decoder<T>) {
   }, [url, schema]);
   return frame?.url === url ? frame : undefined;
 }
+interface DetailScope {
+  repository: string;
+  refresh: boolean;
+  signal: AbortSignal;
+}
 /** A response for another issue cannot contribute text to the current draft. */
 async function loadDetails(
-  {
-    repository,
-    numbers,
-    refresh,
-    signal
-  }: {repository: string; numbers: number[]; refresh: boolean; signal: AbortSignal},
+  {repository, numbers, refresh, signal}: DetailScope & {numbers: number[]},
   accept: (issue: Issue) => void,
   warn: (warning: string) => void
 ) {
@@ -48,21 +49,16 @@ async function loadDetails(
     const result = await readDetail({repository, number, refresh, signal});
     if (signal.aborted) return;
     if (result) accept(result.issue);
-    warn(result ? (result.errorCategory ?? '') : 'Issue detail unavailable · using issue summaries');
+    warn(result ? detailWarning(result) : 'Issue detail unavailable · using issue summaries');
   }
 }
+/** Say when a draft rests on a failed refresh or on an issue closed since the list was read. */
+function detailWarning({issue, errorCategory}: typeof Detail.Type) {
+  const closed = issue.state === 'closed' && `Issue #${String(issue.issueNumber)} is closed`;
+  return [errorCategory, closed].filter(Boolean).join(' · ');
+}
 /** Read one issue and reject mismatched identities. */
-async function readDetail({
-  repository,
-  number,
-  refresh,
-  signal
-}: {
-  repository: string;
-  number: number;
-  refresh: boolean;
-  signal: AbortSignal;
-}) {
+async function readDetail({repository, number, refresh, signal}: DetailScope & {number: number}) {
   const query = new URLSearchParams({repo: repository, number: String(number)});
   if (refresh) query.set('refresh', '1');
   try {
@@ -104,6 +100,7 @@ interface LedgerProps extends Props {
   catalogue: typeof Catalogues.Type | undefined;
   snapshot: typeof SnapshotSchema.Type | undefined;
   notice: string;
+  memory: ComposerMemory;
 }
 /** Validate each summary before presenting a repository. */
 function issueRows(frame: typeof Issues.Type | undefined, scope: IssueScope) {
@@ -173,7 +170,7 @@ function useSelection(first: number | undefined) {
   return {numbers: selected ?? initial, setSelected};
 }
 /** Keep filters independent of the selection so searching never silently drops a bundled issue. */
-function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug, notice}: LedgerProps) {
+function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug, notice, memory}: LedgerProps) {
   const [query, setQuery] = useState('');
   const [label, setLabel] = useState('');
   const {rows, status, loading} = useIssues({repository, refresh, isDemo});
@@ -238,6 +235,8 @@ function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug
           workspace={catalogue?.workspaceId ?? workspaceSlug}
           catalogue={catalogue}
           parents={parentChoices(snapshot, repository)}
+          scope={workspaceSlug}
+          memory={memory}
         />
       </div>
     </>
@@ -330,8 +329,9 @@ function Workspace({
   workspaceSlug,
   refresh,
   choice,
-  setChoice
-}: Props & {refresh: boolean; choice: string; setChoice: (value: string) => void}) {
+  setChoice,
+  memory
+}: Props & Pick<LedgerProps, 'refresh' | 'memory'> & {choice: string; setChoice: (value: string) => void}) {
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos?.data, choice});
@@ -352,19 +352,20 @@ function Workspace({
       </select>
       <Ledger
         key={repository}
-        {...{repository, isDemo, refresh, catalogue, snapshot, workspaceSlug: id ?? workspaceSlug, notice}}
+        {...{repository, isDemo, refresh, catalogue, snapshot, workspaceSlug: id ?? workspaceSlug, notice, memory}}
       />
     </>
   );
 }
 /**
- * A mode switch remounts the entire data boundary, including pending reads and drafts.
+ * A mode switch or refresh remounts the data boundary and cancels its reads. Edits stay with their mode.
  * @param props Workspace selector and data mode.
  * @returns Studio workspace and refresh controls.
  */
 export function IssueStudio(props: Props) {
   const [choice, setChoice] = useState('');
   const [revision, setRevision] = useState(0);
+  const memory = useComposerMemory(props.isDemo);
   return (
     <main className="issue-studio">
       <header className="flex flex-wrap justify-between items-center">
@@ -381,6 +382,7 @@ export function IssueStudio(props: Props) {
       <Workspace
         choice={choice}
         setChoice={setChoice}
+        memory={memory}
         key={String(props.isDemo) + revision}
         {...props}
         refresh={revision > 0}

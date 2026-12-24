@@ -47,13 +47,14 @@ const fields = {
   bodyMarkdown: S.String,
   roadmapAnchors: S.Array(S.String),
   isBodyTruncated: S.Boolean,
-  state: S.Literal('open'),
+  state: S.Literals(['open', 'closed']),
   updatedAt: S.String
 };
+const summary = S.Struct({...fields, state: S.Literal('open'), hasCoderabbitPrompt: S.Boolean});
 export const Issues = S.Struct({
   ...meta,
   repository: S.String,
-  issues: S.Array(S.Struct({...fields, hasCoderabbitPrompt: S.Boolean}))
+  issues: S.Array(summary)
 });
 export const Detail = S.Struct({
   ...meta,

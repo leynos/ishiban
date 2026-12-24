@@ -3,15 +3,33 @@ import {describe, expect, it, mock} from 'bun:test';
 import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
-import {expectReadOnly, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {detailFrame, expectReadOnly, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
 
 resetStudioAfterEach();
 
 /** Render a live Studio over the scripted API. */
 function renderLive(options?: Parameters<typeof installStudioFetchMock>[0]) {
   const fetchSpy = installStudioFetchMock(options);
-  render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
-  return {fetchSpy, user: userEvent.setup()};
+  const view = render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+  return {fetchSpy, user: userEvent.setup(), view};
+}
+/** Read what the operator would copy from one text control. */
+function textOf(label: 'Composed prompt' | 'Branch') {
+  return screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>(label).value;
+}
+/** Edit the first issue's prompt and branch in a live Studio. */
+async function editFirstIssue() {
+  const {user, view} = renderLive();
+  await screen.findByText('CodeRabbit combined prompt');
+  await user.type(screen.getByLabelText('Composed prompt'), ' My note.');
+  await user.clear(screen.getByLabelText('Branch'));
+  await user.type(screen.getByLabelText('Branch'), 'my-branch');
+  return {user, view};
+}
+/** Wait for the first issue, then expect its edits. */
+async function expectEdits() {
+  await waitFor(() => expect(textOf('Composed prompt')).toContain(' My note.'));
+  expect(textOf('Branch')).toBe('my-branch');
 }
 
 describe('IssueStudio', () => {
@@ -74,5 +92,102 @@ describe('IssueStudio', () => {
     expect(screen.getByLabelText<HTMLSelectElement>('Agent role').value).toBe('r1');
     expect(fetchSpy).toHaveBeenCalled();
     expectReadOnly(fetchSpy);
+  });
+});
+
+describe('IssueStudio details and filters', () => {
+  it('composes each bundled issue from its own detail', async () => {
+    const user = renderLive().user;
+    await screen.findByText('CodeRabbit combined prompt');
+    await user.click(screen.getByLabelText('Select issue #108 for bundle'));
+    await waitFor(() => expect(textOf('Composed prompt')).toContain('Detail only: dock the command preview.'));
+    const text = textOf('Composed prompt');
+    expect(text).toContain('CodeRabbit combined step 1.');
+    expect(text).not.toContain('Build the three-pane studio.');
+  });
+
+  it('keeps the summary when the detail describes another issue', async () => {
+    const user = renderLive({detail: () => detailFrame(104)}).user;
+    await screen.findByText('CodeRabbit combined prompt');
+    await user.click(screen.getByRole('button', {name: /Add Issue-to-Prompt Studio/}));
+    await screen.findByText(/Issue detail unavailable/);
+    const text = textOf('Composed prompt');
+    expect(text).toContain('Build the three-pane studio.');
+    expect(text).not.toContain('CodeRabbit combined step 1.');
+  });
+
+  it('says that a listed issue has closed and uses its current text', async () => {
+    const user = renderLive({detail: (number) => detailFrame(number, 'closed')}).user;
+    await user.click(await screen.findByRole('button', {name: /Add Issue-to-Prompt Studio/}));
+    await screen.findByText(/Issue #108 is closed/);
+    expect(screen.getByText(/Issue brief · closed/)).toBeTruthy();
+    expect(textOf('Composed prompt')).toContain('Detail only: dock the command preview.');
+  });
+
+  it.each([
+    ['Search issues', 'three-pane'],
+    ['Search issues', '#108'],
+    ['Filter by label', 'studio']
+  ])('filters the ledger with %s = %s and keeps the bundle', async (control, value) => {
+    const user = renderLive().user;
+    await screen.findByText('CodeRabbit combined prompt');
+    const field = screen.getByLabelText(control);
+    await (field instanceof HTMLSelectElement ? user.selectOptions(field, value) : user.type(field, value));
+    expect(screen.queryByLabelText('Select issue #104 for bundle')).toBeNull();
+    expect(screen.getByLabelText('Select issue #108 for bundle')).toBeTruthy();
+    expect(textOf('Composed prompt')).toContain('Implement roadmap milestone 4.2.1.');
+  });
+
+  it('says when no issue matches the search', async () => {
+    const user = renderLive().user;
+    await screen.findByText('CodeRabbit combined prompt');
+    await user.type(screen.getByLabelText('Search issues'), 'absent');
+    expect(screen.getByText('No matching issues')).toBeTruthy();
+  });
+});
+
+describe('IssueStudio manual edits', () => {
+  it('restores edits after another issue was chosen', async () => {
+    const {user} = await editFirstIssue();
+    await user.click(screen.getByRole('button', {name: /Add Issue-to-Prompt Studio/}));
+    expect(textOf('Composed prompt')).not.toContain('My note.');
+    expect(textOf('Branch')).not.toBe('my-branch');
+    await user.click(screen.getByRole('button', {name: /Surface GIST roadmap/}));
+    await expectEdits();
+  });
+
+  it('restores edits after another repository was chosen', async () => {
+    const {user} = await editFirstIssue();
+    await user.selectOptions(screen.getByLabelText('Repository'), 'leynos/other');
+    await screen.findByText(/Issues unavailable/);
+    await user.selectOptions(screen.getByLabelText('Repository'), 'leynos/ishiban');
+    await expectEdits();
+  });
+
+  it('keeps edits and skills through a refresh', async () => {
+    const {user} = await editFirstIssue();
+    await user.click(screen.getByLabelText('python'));
+    await user.click(screen.getByRole('button', {name: 'Refresh data'}));
+    await screen.findByText('CodeRabbit combined prompt');
+    await expectEdits();
+    expect(screen.getByLabelText<HTMLInputElement>('python').checked).toBe(true);
+    expect(textOf('Composed prompt')).toContain('python-router');
+  });
+
+  it('keeps live edits out of Demo and returns them afterwards', async () => {
+    const {view} = await editFirstIssue();
+    view.rerender(<IssueStudio isDemo={true} workspaceSlug="leynos" />);
+    expect(textOf('Composed prompt')).not.toContain('My note.');
+    expect(textOf('Branch')).not.toBe('my-branch');
+    view.rerender(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+    await screen.findByText('CodeRabbit combined prompt');
+    await expectEdits();
+  });
+
+  it('forgets an edit only when the template is reset', async () => {
+    const {user} = await editFirstIssue();
+    await user.click(screen.getByRole('button', {name: 'Reset template'}));
+    expect(textOf('Composed prompt')).not.toContain('My note.');
+    expect(textOf('Branch')).toBe('my-branch');
   });
 });

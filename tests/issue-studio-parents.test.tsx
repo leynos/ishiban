@@ -6,6 +6,7 @@ import type {Session} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {commandParents, type CommandParent} from '../src/ui/issue-studio/command-parents';
 import {demoIssues} from '../src/ui/issue-studio/issue-studio-demo';
+import {useComposerMemory} from '../src/ui/issue-studio/composer-memory';
 import {IssueComposer} from '../src/ui/issue-studio/issue-composer';
 import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
@@ -91,8 +92,14 @@ function parentSelect() {
 }
 
 /** Compose the first demo issue against the current parent catalogue. */
+function DemoComposer({parents}: {parents: readonly CommandParent[]}) {
+  const memory = useComposerMemory(true);
+  const issues = demoIssues.slice(0, 1);
+  return <IssueComposer {...{issues, parents, memory}} workspace="ws-1" scope="ws-1" catalogue={undefined} />;
+}
+/** Render the composer with one parent catalogue. */
 function composer(parents: readonly CommandParent[]) {
-  return <IssueComposer issues={demoIssues.slice(0, 1)} workspace="ws-1" catalogue={undefined} parents={parents} />;
+  return <DemoComposer parents={parents} />;
 }
 
 it('forgets a parent that leaves the catalogue until it is chosen again', async () => {
