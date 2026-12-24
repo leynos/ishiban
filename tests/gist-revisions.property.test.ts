@@ -8,33 +8,32 @@ import {binding} from '../src/ui/gist/revision-rules';
 import {roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
 const state = fc.constantFrom('open' as const, 'done' as const);
-const serial = fc.integer({min: 1, max: 12});
-/** Name one generated task. Source order is the array's order, not the numbers'. */
-const anchorOf = (number: number) => `2.1.${number}`;
-const taskList = fc.uniqueArray(fc.record({number: serial, state}), {
+// Source order is the list's order, not the numbers', so ranges cannot rely on sorting.
+const anchor = fc.integer({min: 1, max: 12}).map((serial) => `2.1.${serial}`);
+const taskList = fc.uniqueArray(fc.record({number: anchor, state}), {
   minLength: 1,
   maxLength: 8,
   selector: (task) => task.number
 });
 
 /** Build a schema-checked roadmap from generated tasks. */
-function roadmap(tasks: readonly {number: number; state: 'open' | 'done'}[]) {
+function roadmap(tasks: readonly {number: string; state: 'open' | 'done'}[]) {
   return roadmapWithTasks(
-    tasks.map((task) => ({number: anchorOf(task.number), title: 'Task', state: task.state, requires: []})),
+    tasks.map((task) => ({...task, title: 'Task', requires: []})),
     '2.1'
   );
 }
 
 it('judges exactly the tasks between two endpoints, and nothing when an end is missing or reversed', () => {
   fc.assert(
-    fc.property(taskList, serial, serial, (tasks, start, end) => {
+    fc.property(taskList, anchor, anchor, (tasks, start, end) => {
       const upstream = indexRoadmap(roadmap(tasks), new Map());
-      const fact = resolve({project: 'Tools', start: anchorOf(start), end: anchorOf(end)}, upstream);
+      const fact = resolve({project: 'Tools', start, end}, upstream);
       const left = tasks.findIndex((task) => task.number === start);
       const right = tasks.findIndex((task) => task.number === end);
       const isKnown = left !== -1 && right >= left;
       const span = isKnown ? tasks.slice(left, right + 1) : [];
-      const open = span.flatMap((task) => (task.state === 'open' ? [anchorOf(task.number)] : []));
+      const open = span.flatMap((task) => (task.state === 'open' ? [task.number] : []));
       const settled = open.length > 0 ? 'blocked' : 'met';
       expect(fact.state).toBe(isKnown ? settled : 'unverified');
       expect(fact.open.map((task) => task.number)).toEqual(open);
@@ -64,10 +63,7 @@ const name = fc.string({unit: fc.constantFrom('a', 'A', 'b', '-', '_', '.'), min
 const repository = fc.tuple(fc.constantFrom('team', 'other'), name).map((parts) => parts.join('/'));
 
 /** Reduce a name the way the rule is specified, independently of its implementation. */
-const plain = (text: string) =>
-  Array.from(text.toLowerCase())
-    .filter((letter) => !'-_.'.includes(letter))
-    .join('');
+const plain = (text: string) => [...text.toLowerCase()].filter((letter) => !'-_.'.includes(letter)).join('');
 
 it('binds only when exactly one other repository has the project name', () => {
   fc.assert(

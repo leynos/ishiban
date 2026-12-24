@@ -4,7 +4,7 @@ import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {indexRoadmap, type Data, type Link} from '../src/ui/gist/model';
 import {Views} from '../src/ui/gist/views';
-import {roadmapWithTasks} from './gist-roadmap-fixtures';
+import {chainedRoadmap} from './gist-roadmap-fixtures';
 
 afterEach(cleanup);
 
@@ -38,14 +38,7 @@ function cubicCoordinates(pathData: string): (index: number) => number {
 }
 
 /** Build a small valid roadmap with mixed prerequisite outcomes. */
-function roadmap(requiresLast: readonly string[] = ['2.2']): Data {
-  const tasks: Parameters<typeof roadmapWithTasks>[0] = [
-    {number: '2.1', title: 'Finished foundation', state: 'done', requires: []},
-    {number: '2.2', title: 'Active integration', state: 'open', requires: ['2.1']},
-    {number: '2.3', title: 'Blocked rollout', state: 'open', requires: [...requiresLast]}
-  ];
-  return roadmapWithTasks(tasks);
-}
+const roadmap = (requiresLast?: readonly string[]) => chainedRoadmap('Active integration', requiresLast);
 
 /** Render the graph without switching to the ledger when a node is selected. */
 function graph(data: Data, selected = '2.1') {
