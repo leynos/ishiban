@@ -1443,6 +1443,13 @@ generation-scoped reader. The next worker waits for a catalogue published after
 the previous worker exits. A catalogue published before the new worker starts
 remains ready.
 
+`CatalogueSignal` in `ishiban/stale_active_scheduler.py` owns that readiness.
+`note_catalogue` sets it, and each sweep clears it on starting. When
+`StaleActiveOptions.sleep` is `None`, the worker waits with
+`CatalogueSignal.pause`, so a catalogue published during a sweep or a pause
+starts the next sweep before the 60 seconds are up. A storage retry can also
+start early for this reason. Each publication ends at most one pause.
+
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
 only for stale-active clearing. It accepts a persisted `unknown` observation,
@@ -1467,9 +1474,11 @@ observer is ready, wrapping it in `observed_task` from
 failure logs one fixed message naming the task label and exception class while
 skipping cancelled tasks, so `cancel_and_reap` cannot swallow the reason.
 `TargetedReader` is the protocol for a generation-owned typed reader, and
-`ReaderFactory` is its zero-argument factory alias. The reconciler depends on
-the protocol; tests inject a factory. Inject `sleep` for deterministic retry
-tests. Each direct sweep creates and closes one reader; `run_forever` shares
+`ReaderFactory` is its zero-argument factory alias. The protocol lives in
+`ishiban/stale_active_read.py` beside the outcomes that a reader returns. The
+reconciler depends on the protocol; tests inject a factory. Inject `sleep` for
+deterministic retry tests; `tests/test_stale_active_wake.py` covers the default
+pause. Each direct sweep creates and closes one reader; `run_forever` shares
 one reader only within its generation. A `SessionReader` returns typed
 evidence; unavailable and ineligible results have separate aggregate counts and
 neither commits a projection. The reconciler passes store calls through
@@ -1506,7 +1515,9 @@ and quiet backfills share one deterministic stream-identity builder.
 or fixed rejection reason; `stale_active_diagnostics.py` counts rejections and
 logs without session identities. The reconciler retains the commit and
 publication fence. `StaleActiveScheduler` owns periodic pacing and retry while
-the reconciler owns the catalogue revision and commit fence.
+the reconciler owns the catalogue revision and commit fence. A sweep compares
+that revision before each read, so a new catalogue stops the remaining reads,
+and again inside the publication scope, so no older result is committed.
 
 The guarded store write returns a typed `ReconcileResult`: `Committed` carries
 the new journal cursor, while `Rejected` names one of `missing`, `not_stale`, or
@@ -1584,7 +1595,10 @@ candidate selection, rotation and the domain-shaped `LiveStatusCandidate` live
 in `background_policy.py`; the Lody adapter translates wire sessions into those
 candidates. `native_status_reader.py` owns the single bounded typed status read,
 `read_native_status_outcome`, and never logs per-session failure detail;
-`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
+`native_sweep_batch.py` owns the probe workers and the aggregate warnings. It
+gives `run_bounded_workers` the page with `LIVE_STATUS_CONCURRENCY`, which is
+four, so only active probes queue for a permit. A whole page of waiting probes
+could use up the time limit of a metadata or activity read that arrives later.
 `live_background_probe.py` retains the current catalogue and applies guarded
 membership changes. `collector_retry.py` owns storage retry and injected
 90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
@@ -2704,6 +2718,10 @@ The Studio service owns its clients and cache for one API worker. See the
   between Live and Demo, which keep separate state. A page reload loses them.
 
 ## Duplication review
+
+`ishiban/native_sweep_batch.py` and `ishiban/enrichment_sweep.py` share imports
+for `run_bounded_workers` and their annotations. The worker logic already has
+one owner in `ishiban/task_ownership.py`, so leave the import blocks alone.
 
 `tests/gist-structural-references.test.tsx` and
 `tests/gist-entry-tables.test.tsx` repeat the Bun and Testing Library imports
@@ -3989,10 +4007,11 @@ construction for callers that own a pair, and `run_sweep` executes one page.
 bounded workers and reselects recency candidates from the updated snapshot
 through `reselect_recency_candidates` in `ishiban.enrichment_selection`. Its
 private `_CountedWorker` binds one candidate processor and counts its quiet
-commits in this sweep only. `run_bounded_workers` limits enrichment tasks to
-two at once; enrichment, stale-active reconciliation and live-background probes
-share the four-slot Lody semaphore, while the long-lived observer and catalogue
-reads run outside it.
+commits in this sweep only. `run_bounded_workers` limits enrichment and
+stale-active reconciliation to two tasks each, and native probes to four;
+enrichment, stale-active reconciliation and live-background probes share the
+four-slot Lody semaphore, while the long-lived observer and catalogue reads run
+outside it.
 
 When a sweep is cancelled, `asyncio.gather` signals its children and may return
 while some readers are still closing database connections. `cancel_and_reap`

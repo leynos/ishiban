@@ -4,7 +4,8 @@ A sweep is one bounded pass in which ``StaleActiveReconciler`` selects up to a
 fixed page of candidates, reads their persisted state and commits any verified
 outcome. ``StaleActiveScheduler.run`` owns the loop around that work: it
 awaits the ``sweep`` callback the reconciler supplies, waits the configured
-interval, and repeats.
+interval, and repeats. ``CatalogueSignal`` shortens that wait when a new
+catalogue is published.
 
 Neutral storage unavailability means the database could not be reached for this
 pass, which is not a defect in the reconciliation itself. The scheduler catches
@@ -34,10 +35,18 @@ LOGGER = diagnostics.get_logger("ishiban.stale_active_scheduler")
 STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
 
 
-async def wait_for_event(event: asyncio.Event, delay: float) -> None:
-    """Wait up to ``delay`` seconds, returning early if ``event`` is set."""
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(event.wait(), timeout=delay)
+class CatalogueSignal(asyncio.Event):
+    """Wake one reconciler when a catalogue is published.
+
+    The reconciler clears the signal as each sweep starts, so a catalogue
+    published during that sweep still ends the next pause. For example,
+    ``set`` followed by ``pause(60.0)`` returns at once.
+    """
+
+    async def pause(self, delay: float) -> None:
+        """Wait up to ``delay`` seconds, returning early on a publication."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.wait(), timeout=delay)
 
 
 @dc.dataclass(slots=True)

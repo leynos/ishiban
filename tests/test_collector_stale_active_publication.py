@@ -34,7 +34,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban import domain
-    from ishiban.stale_active_reconciler import TargetedReader
+    from ishiban.stale_active_read import TargetedReader
 
 
 def _idle_row(session_id: str) -> RawSession:

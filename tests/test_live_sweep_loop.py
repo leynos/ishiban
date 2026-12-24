@@ -6,6 +6,8 @@ import logging
 import typing as typ
 from unittest import mock
 
+import hypothesis as hyp
+import hypothesis.strategies as st
 import pytest
 import storage_support
 from diagnostic_assertions import drain
@@ -25,6 +27,7 @@ from ishiban.live_background_probe import (
     LiveBackgroundSweeper,
     SweepRouting,
 )
+from ishiban.native_sweep_batch import LIVE_STATUS_CONCURRENCY
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
@@ -275,19 +278,28 @@ async def test_native_ownership_translates_before_entering_the_sweep(
         persist.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_native_sweep_yields_to_waiting_activity() -> None:
-    """A metadata read arriving during a sweep must not wait for its whole page."""
+def _native_sweeper(session_ids: list[str], *, permits: int) -> LiveBackgroundSweeper:
+    """Offer recent sessions to a sweeper that shares ``permits`` with readers.
+
+    Returns
+    -------
+    LiveBackgroundSweeper
+        A sweeper whose catalogue holds every given session.
+    """
     now_ms = 2_000_000_000_000
     sweeper = LiveBackgroundSweeper(
         "workspace", "lody", BackgroundTaskTracker(), clock_ms=lambda: now_ms
     )
-    sweeper.semaphore = asyncio.Semaphore(1)
-    sessions = [
-        _recent_session(f"s-{index:03d}", now_ms)
-        for index in range(MAX_LIVE_STATUS_PROBES)
-    ]
-    sweeper.note_catalogue(sessions, {})
+    sweeper.semaphore = asyncio.Semaphore(permits)
+    sweeper.note_catalogue([_recent_session(name, now_ms) for name in session_ids], {})
+    return sweeper
+
+
+@pytest.mark.asyncio
+async def test_native_sweep_yields_to_waiting_activity() -> None:
+    """A metadata read arriving during a sweep must not wait for its whole page."""
+    sessions = [f"s-{index:03d}" for index in range(MAX_LIVE_STATUS_PROBES)]
+    sweeper = _native_sweeper(sessions, permits=1)
     started = asyncio.Event()
     resume = asyncio.Event()
     probes: list[str] = []
@@ -304,5 +316,38 @@ async def test_native_sweep_yields_to_waiting_activity() -> None:
         resume.set()
         async with sweeper.semaphore:
             ahead = len(probes)
-    assert ahead <= 4, "Only the active worker pool may queue before metadata."
+    assert ahead <= LIVE_STATUS_CONCURRENCY, (
+        "Only the active worker pool may queue before metadata."
+    )
     assert len(probes) == len(sessions), "Fairness must not discard selected probes."
+
+
+@hyp.given(
+    turns=st.lists(st.integers(0, 5), max_size=MAX_LIVE_STATUS_PROBES),
+)
+@hyp.settings(max_examples=40, deadline=None)
+@pytest.mark.asyncio
+async def test_native_sweep_bounds_and_completes_every_probe(turns: list[int]) -> None:
+    """Whatever order the probes finish in, run each once and few together.
+
+    ``turns`` gives the loop turns that each probe takes. The semaphore admits
+    every probe, so that only the worker pool can limit them.
+    """
+    remaining = {f"s-{index:03d}": count for index, count in enumerate(turns)}
+    sweeper = _native_sweeper(list(remaining), permits=MAX_LIVE_STATUS_PROBES)
+    active = peak = 0
+    probed: list[str] = []
+
+    async def probe(_workspace: str, session_id: str, _executable: str) -> None:
+        """Stay active for the chosen number of turns."""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        for _ in range(remaining[session_id]):
+            await asyncio.sleep(0)
+        probed.append(session_id)
+        active -= 1
+
+    await sweeper.sweep_once(mock.AsyncMock(), read_status=probe)
+    assert peak <= LIVE_STATUS_CONCURRENCY, "Bound the active probes."
+    assert sorted(probed) == sorted(remaining), "Probe each candidate exactly once."

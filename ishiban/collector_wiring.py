@@ -46,7 +46,7 @@ if typ.TYPE_CHECKING:
     from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
     from ishiban.observation import SourcePorts
-    from ishiban.stale_active_reconciler import TargetedReader
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
 
     type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]

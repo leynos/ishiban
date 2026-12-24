@@ -96,8 +96,8 @@ This page locates the proof of concept's runtime components and verification.
   rows into validated source facts before tracker hydration.
 - `ishiban/native_status_reader.py` owns the single typed, bounded native
   status read through the shared identity-bound status decoder.
-  `ishiban/native_sweep_batch.py` owns concurrent status probes and the
-  aggregate warnings. `ishiban/live_background_probe.py` translates wire
+  `ishiban/native_sweep_batch.py` owns up to four concurrent status probes and
+  the aggregate warnings. `ishiban/live_background_probe.py` translates wire
   sessions into domain candidates and owns guarded native publication, and
   `ishiban/collector_publication.py` commits catalogue rows before exposing
   them to the sweeper.
@@ -115,14 +115,15 @@ This page locates the proof of concept's runtime components and verification.
   generations whose latest catalogue row reports `idle`, requiring synced
   persisted evidence and guarding each commit against a newer catalogue;
   `ishiban/stale_active_candidates.py` owns typed candidate selection and
-  rotating pages; `ishiban/stale_active_read.py` owns typed read outcomes and
-  pure classification; `ishiban/stale_active_diagnostics.py` owns aggregate
-  sweep counters and `log_sweep`; `ishiban/stale_active_scheduler.py` owns
-  periodic pacing and retry after neutral storage unavailability. The Lody
-  adapter in `ishiban/live_background_probe.py` translates discovered session
-  rows into `IdleCatalogueRow` values before reconciliation, and
-  `ishiban/storage/projection_evidence.py` decodes snapshot rows into typed
-  candidates.
+  rotating pages; `ishiban/stale_active_read.py` owns the targeted reader port,
+  typed read outcomes and pure classification;
+  `ishiban/stale_active_diagnostics.py` owns aggregate sweep counters and
+  `log_sweep`; `ishiban/stale_active_scheduler.py` owns periodic pacing, the
+  catalogue signal that shortens it, and retry after neutral storage
+  unavailability. The Lody adapter in `ishiban/live_background_probe.py`
+  translates discovered session rows into `IdleCatalogueRow` values before
+  reconciliation, and `ishiban/storage/projection_evidence.py` decodes snapshot
+  rows into typed candidates.
 - `ishiban/enrichment_candidates.py` owns pure candidate selection for
   unknown-activity backfills and multi-session `parentSessionId` family
   recency, including explicit `recencyState` publication and the

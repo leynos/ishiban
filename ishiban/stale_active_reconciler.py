@@ -1,4 +1,13 @@
-"""Fence stale session reads by source, catalogue revision and execution watermark."""
+"""Clear stale active sessions by reading their persisted state from Lody.
+
+A session can stay marked active after its generation ends. Each sweep takes a
+page from ``stale_active_candidates``, reads those sessions through a
+``TargetedReader`` and commits each verified result through the guarded store.
+
+A newer catalogue refuses a result twice: before its read starts and again
+inside the publication scope. ``StaleActiveScheduler`` owns pacing and retry.
+Its ``CatalogueSignal`` ends a pause early when ``note_catalogue`` publishes.
+"""
 
 import asyncio
 import contextlib
@@ -31,7 +40,7 @@ from ishiban.stale_active_read import (
     UnavailableRead,
     classify_reconcile_read,
 )
-from ishiban.stale_active_scheduler import StaleActiveScheduler, wait_for_event
+from ishiban.stale_active_scheduler import CatalogueSignal, StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_writer import WatermarkObservation
 from ishiban.storage.projection_evidence import snapshot_candidate_projections
@@ -45,27 +54,12 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import IdleStatusReader
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
 
 STALE_ACTIVE_CONCURRENCY = 2
-type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
-
-
-class TargetedReader(typ.Protocol):
-    """One generation-owned targeted reader with explicit close ownership."""
-
-    async def read_outcome(
-        self, session_id: str, revision: int, *, catalogue_revision: int | None = None
-    ) -> ReadOutcome:
-        """Return the typed persisted observation or failure category."""
-        ...
-
-    async def close(self) -> None:
-        """Cancel and reap any reader-owned work."""
-        ...
-
-
 type ReaderFactory = cabc.Callable[[], TargetedReader]
+type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -126,10 +120,8 @@ class StaleActiveReconciler:
         self._publication_scope = selected.publication_scope or (
             lambda: self._publication_lock
         )
-        self._has_catalogue = asyncio.Event()
-        self._sleep = selected.sleep or functools.partial(
-            wait_for_event, self._has_catalogue
-        )
+        self._catalogue_signal = CatalogueSignal()
+        self._sleep = selected.sleep or self._catalogue_signal.pause
 
     @property
     def publication_scope(
@@ -164,7 +156,7 @@ class StaleActiveReconciler:
         """Record the latest typed idle catalogue rows and wake reconciliation."""
         self._catalogue_sessions = tuple(sessions)
         self._catalogue_revision += 1
-        self._has_catalogue.set()
+        self._catalogue_signal.set()
 
     def invalidate_catalogue(self) -> None:
         """Fence all candidates after an interrupted full publication."""
@@ -229,7 +221,7 @@ class StaleActiveReconciler:
         int
             Committed targeted observations.
         """
-        self._has_catalogue.clear()
+        self._catalogue_signal.clear()
         started_at = self.clock_monotonic()
         outcomes = SweepOutcomes()
         candidates: list[StaleActiveCandidate] = []
@@ -388,7 +380,7 @@ class StaleActiveReconciler:
         """
         try:
             async with self._owned_reader() as reader:
-                await self._has_catalogue.wait()
+                await self._catalogue_signal.wait()
                 scheduler = StaleActiveScheduler(
                     lambda: self._reconcile_once(generation_supplier(), reader),
                     self._sleep,
@@ -396,4 +388,4 @@ class StaleActiveReconciler:
                 await scheduler.run()
         finally:
             self._catalogue_sessions = ()
-            self._has_catalogue.clear()
+            self._catalogue_signal.clear()

@@ -532,9 +532,10 @@ catalogue at most once every five minutes across reconnects, even when a poll
 was cancelled. A two-minute cooperative deadline bounds each admitted refresh,
 subject to the Cuprum reap exception. All targeted reads for one provider use
 its share of the four collector slots. A blocked native status page waits
-within that share. Other providers retain capacity to check activity and
-recency. The [admission policy](adrs/adr-0015-collector-enrichment-and-sse.md)
-also covers retained owners without an attached observer.
+within that share, and only its four active probes queue for a slot. Other
+providers retain capacity to check activity and recency. The
+[admission policy](adrs/adr-0015-collector-enrichment-and-sse.md) also covers
+retained owners without an attached observer.
 
 During refusal the collector retains the previous complete membership, suspends
 per-session reads, and keeps the `disconnected` phase and refusal message. It

@@ -325,3 +325,17 @@ which for Lody is its local cache. A source without that port gets no poll, and
 never an online one. Neither case counts as recovery: health stays
 `disconnected` and known sessions stay. Online reads resume when a new observer
 generation starts after the backoff.
+
+## 2026-12-24 native probe submission and catalogue wake-ups
+
+A native status sweep submits at most four probes at a time through
+`run_bounded_workers`. It used to create a task for each of up to 64
+candidates. Their permit requests queued ahead of later metadata and activity
+reads, which could reach their time limit before they started. The semaphore
+still sets the shared limit; the worker count now keeps its queue short.
+
+Stale-active reconciliation starts its next sweep when a catalogue is
+published, or after 60 seconds if none is. A new catalogue can show that a
+session is idle, and waiting for the interval kept the old label on the board.
+A sweep that a newer catalogue overtakes stops reading, because the publication
+fence would refuse those results anyway.
