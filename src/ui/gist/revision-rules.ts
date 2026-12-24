@@ -40,14 +40,14 @@ export function binding(project: string, scope?: Linked) {
 /**
  * Reject responses from a previous selection before computing completion.
  * @param doc Identity of a decoded response, if one has arrived.
- * @param selection What the picker currently asks for.
+ * @param selection Workspace, repository and revision that the picker currently asks for.
  * @returns Whether the response answers that selection. `main` must come from the `main` branch.
  */
-export function matchesFrame(doc: FrameIdentity | undefined, {workspace, repository, revision}: Selection) {
+export function matchesFrame(doc: FrameIdentity | undefined, selection: Selection) {
   return (
-    doc?.workspaceId === workspace &&
-    doc.repository === repository &&
-    doc.revision === revision &&
-    (revision === 'release' || doc.refName === 'main')
+    doc?.workspaceId === selection.workspace &&
+    doc.repository === selection.repository &&
+    doc.revision === selection.revision &&
+    (selection.revision === 'release' || doc.refName === 'main')
   );
 }

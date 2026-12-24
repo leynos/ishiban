@@ -46,6 +46,22 @@ export function roadmapWithTasks(
 }
 
 /**
+ * Build three tasks in a chain: a done one, one it releases and one still waiting.
+ * @param middle Title of the second task.
+ * @param requiresLast Prerequisites of the third task.
+ * @returns A schema-checked roadmap with tasks 2.1 to 2.3.
+ * @example
+ * chainedRoadmap('Ready integration');
+ */
+export function chainedRoadmap(middle: string, requiresLast: readonly string[] = ['2.2']): Data {
+  return roadmapWithTasks([
+    {number: '2.1', title: 'Finished foundation', state: 'done', requires: []},
+    {number: '2.2', title: middle, state: 'open', requires: ['2.1']},
+    {number: '2.3', title: 'Blocked rollout', state: 'open', requires: [...requiresLast]}
+  ]);
+}
+
+/**
  * Build one numbered detail for a task fixture.
  * @param number Anchor of the detail.
  * @param state Completion of the detail's own checkbox.
