@@ -180,6 +180,8 @@ def test_dependency_direction(
         ("studio_payloads", "falcon"),
         ("studio_service", "falcon"),
         ("studio_service", "ishiban.studio_api"),
+        ("studio_roadmap", "ishiban.storage.remote_cache_roadmaps"),
+        ("studio_roadmap", "ishiban.studio_roadmap_reads"),
         ("storage.remote_cache_lody", "ishiban.studio_lody_decoders"),
     ],
 )
@@ -208,6 +210,10 @@ def test_studio_boundary_rejected(
         ("collector_roadmaps", "roadmap_collection"),
         ("storage.event_log", "event_log"),
         ("storage.remote_cache_roadmaps", "roadmap_resolution"),
+        ("studio_config", "storage.remote_cache_roadmaps"),
+        ("studio_config", "studio_roadmap_reads"),
+        ("studio_config", "studio_roadmap"),
+        ("studio_service", "studio_roadmap"),
         ("storage.remote_cache_lody", "studio_lody_rows"),
     ],
 )

@@ -10,6 +10,7 @@ from unittest import mock
 import msgspec
 import pytest
 from roadmap_worker_support import scripted_studio
+from studio_roadmap_support import roadmap_refresher
 from studio_support import stub_lody_catalogues, studio_transport
 
 from ishiban import collector_roadmaps
@@ -31,7 +32,6 @@ from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_github_binding import GitHubBinding
 from ishiban.studio_lody_sync import record_sync_failure
-from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_service import StudioService
 
 if typ.TYPE_CHECKING:
@@ -57,7 +57,7 @@ async def test_collector_warms_a_separate_api_before_the_first_read(
     calls: list[str] = []
     transport = studio_transport(calls=calls)
     try:
-        documents = Roadmaps("ws-1", worker.cache, config.exporter)
+        documents = roadmap_refresher(worker.cache, config.exporter, workspace="ws-1")
         publisher = functools.partial(documents.collect, transport)
         await collect_pass(
             worker,
