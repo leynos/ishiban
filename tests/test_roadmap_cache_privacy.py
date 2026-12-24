@@ -5,6 +5,7 @@ import typing as typ
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+from diagnostic_assertions import assert_warning_contract
 from studio_support import studio_transport
 
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
@@ -69,12 +70,16 @@ async def _cached(cache: RemoteCacheStore) -> set[str]:
 
 @pytest.mark.asyncio
 async def test_app_change_purges_every_roadmap(
-    seeded: RemoteCacheStore,
+    seeded: RemoteCacheStore, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Another App may not have access to text that the first App read."""
     assert await seeded.ensure_github_app_id(7777777, _API), "The App has changed."
     assert await _cached(seeded) == set(), (
         "No text may outlive the App and host that supplied it."
+    )
+    message = "Remote cache purged reason=identity rows=3"
+    assert_warning_contract(
+        caplog, [("ishiban.storage.remote_cache", message)], secrets=_REPOSITORIES
     )
 
 
@@ -103,7 +108,7 @@ async def test_revoked_access_purges_the_private_roadmap(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["not_installed", "suspended"])
 async def test_text_read_before_a_revocation_is_not_restored(
-    seeded: RemoteCacheStore, status: str
+    seeded: RemoteCacheStore, caplog: pytest.LogCaptureFixture, status: str
 ) -> None:
     """A read that outlasts its access must not undo the purge."""
     async with seeded.engine.begin() as conn:
@@ -127,3 +132,10 @@ async def test_text_read_before_a_revocation_is_not_restored(
         "never/linked": False,
     }, "Report whether each repository was still readable."
     assert await _cached(seeded) == {"leynos/secret"}, "Store only readable text."
+    refused = (
+        "ishiban.storage.remote_cache_roadmaps",
+        "Roadmap export not saved reason=access",
+    )
+    assert_warning_contract(
+        caplog, [refused, refused], secrets=[*_REPOSITORIES, "never/linked", "# Late"]
+    )

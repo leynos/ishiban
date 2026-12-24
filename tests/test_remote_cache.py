@@ -253,7 +253,12 @@ async def test_identity_change_purges_cached_private_repo_issues(
         assert stored == [str(part) for part in identity], "Bind the new identity."
         assert_warning_contract(
             caplog,
-            [("ishiban.storage.remote_cache", "Remote cache purged reason=identity")],
+            [
+                (
+                    "ishiban.storage.remote_cache",
+                    "Remote cache purged reason=identity rows=1",
+                )
+            ],
             secrets=("secret-repo", *(str(part) for part in identity)),
         )
     finally:

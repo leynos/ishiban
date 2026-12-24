@@ -25,6 +25,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.studio_lody import StudioLodyReader
 
 _PRIVATE = "roadmap-body-sentinel"
@@ -93,6 +94,25 @@ async def test_recent_read_has_no_effects(store: RemoteCacheStore) -> None:
         assert reader.recent("a/b") is not None, "Answer from worker memory."
         assert reader.recent("other/name") is None, "Report a miss without a read."
     assert not github.execute_graphql.called, "A query must not call GitHub."
+
+
+@pytest.mark.asyncio
+async def test_worker_keeps_the_twelve_latest_documents(
+    store: RemoteCacheStore,
+) -> None:
+    """A long-running worker must not hold every roadmap that it ever served."""
+    reader = Roadmaps("w", store, support.ScriptedExporter())
+    names = [f"a/r{index}" for index in range(13)]
+    await support.link_repository(store, *names)
+    for name in names:
+        github = support.scripted_github(
+            support.head_frame(name=name), support.roadmap_frame("# Docs", name=name)
+        )
+        await reader.refresh(
+            typ.cast("GitHubAppTransport", github), name, is_forced=False
+        )
+    kept = [name for name in names if reader.recent(name) is not None]
+    assert kept == names[1:], "Drop only the least recently refreshed document."
 
 
 @pytest.mark.asyncio

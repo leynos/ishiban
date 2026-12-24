@@ -546,8 +546,9 @@ The cache also reports rows that it deletes before they expire. These warnings
 carry a fixed reason and at most a row count, never a repository, an App ID or
 a host:
 
-- `Remote cache purged reason=identity` (`ishiban.storage.remote_cache`), when
-  the GitHub App or its host changes;
+- `Remote cache purged reason=identity rows=<n>`
+  (`ishiban.storage.remote_cache`), when the GitHub App or its host changes.
+  The count covers issue and roadmap text and can be 0;
 - `Remote cache purged reason=eviction rows=<n>`
   (`ishiban.storage.remote_cache`), when the cache exceeds its issue limit; and
 - `Remote cache purged reason=access_revoked rows=<n>`
@@ -610,9 +611,12 @@ operator tell the causes apart:
   (`ishiban.studio_roadmap`);
 - `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
   (`ishiban.roadmap_exporter`), where `<c>` is `deadline`, `os`, `oversized`,
-  `stream`, `exit` or `format`, and `<o>` is `final` or `transient`;
+  `stream`, `signal`, `exit` or `format`, and `<o>` is `final` or `transient`;
 - `Roadmap exporter unavailable category=unreadable`
-  (`ishiban.roadmap_exporter`); and
+  (`ishiban.roadmap_exporter`);
+- `Roadmap export not saved reason=access`
+  (`ishiban.storage.remote_cache_roadmaps`), when the App lost the repository
+  while the read ran; and
 - `Roadmap prompt request rejected category=conflict|storage`
   (`ishiban.roadmap_prompt_api`).
 
@@ -622,9 +626,10 @@ are recorded at DEBUG. A missing `mapsplice` logs nothing, because the Markdown
 outline is the intended result.
 
 Repository names, roadmap text, templates, settings, paths and tokens stay out
-of these records. Counters remain deferred, as for the other reads in this
-record. The developer guide Table 1 and `tests/diagnostic_assertions.py` carry
-the same allowlist.
+of these records. Counters and spans remain deferred, as for the other reads in
+this record. [PR #180](https://github.com/leynos/ishiban/pull/180) proposes the
+metrics, including cache results. The developer guide Table 1 and
+`tests/diagnostic_assertions.py` carry the same allowlist.
 
 ## References
 

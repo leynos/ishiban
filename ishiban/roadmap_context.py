@@ -1,4 +1,9 @@
-"""Assemble immutable prompt facts from the selected roadmap, without inference."""
+"""Assemble immutable prompt facts from the selected roadmap, without inference.
+
+The browser sends a ``Task`` with each preview, and ``roadmap_prompt_api``
+decodes it. ``roadmap_render`` lays ``facts`` over the operator's settings, so
+no template or profile can change the task's identity, status or path.
+"""
 
 import re
 import unicodedata

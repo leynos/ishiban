@@ -10,7 +10,7 @@ import msgspec
 
 from ishiban.roadmap_documents import format_options, join_document, split_document
 from ishiban.roadmap_documents import options as parse_options
-from ishiban.roadmap_examples import BUILTINS, STATELET
+from ishiban.roadmap_examples import BUILTINS, PROFILES
 from ishiban.roadmap_profile import (
     bank_revision,
     check_bank,
@@ -108,7 +108,8 @@ def save_bank(
     """Write one document if nothing changed since ``update.revision`` was read.
 
     The check and the write share the caller's worker thread, so cancelling the
-    request cannot separate them.
+    request cannot separate them. The store's lock covers this process only, so
+    an edit that another program makes after the check is replaced.
 
     Returns
     -------
@@ -118,7 +119,7 @@ def save_bank(
     Raises
     ------
     StaleBankError
-        If another editor changed the profile or bank before saving.
+        If the profile or bank changed before this save read it.
     """
     with store.exclusive():
         state = _load(store, repository)
@@ -145,7 +146,7 @@ def _load(store: BankStore, repository: str) -> _State:
     """
     profile = store.profile(repository)
     if profile is None:
-        profile = STATELET if repository == "leynos/statelet" else ""
+        profile = PROFILES.get(repository, "")
     return _State(repository, _templates(store), profile)
 
 

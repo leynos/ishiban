@@ -6,6 +6,7 @@ replaced binary always yields a fresh export.
 """
 
 import dataclasses as dc
+import logging
 import typing as typ
 
 import msgspec
@@ -18,6 +19,7 @@ if typ.TYPE_CHECKING:
     from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
 
+LOGGER = logging.getLogger(__name__)
 
 # Stored in place of a digest when no exporter could run.
 _NO_EXPORTER = "unavailable"
@@ -92,7 +94,10 @@ class SharedPublications:
                     "now": self.store.clock.now_iso(),
                 },
             )
-        return saved.rowcount > 0
+        is_saved = saved.rowcount > 0
+        if not is_saved:
+            LOGGER.warning("Roadmap export not saved reason=access")
+        return is_saved
 
 
 def _key_parameters(key: RoadmapKey) -> dict[str, str]:

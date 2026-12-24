@@ -3,11 +3,22 @@
 The head query is cheap: it names the default-branch commit without
 downloading text, so an unchanged commit can reuse a cached export. Blob reads
 then address that exact commit, so the text and the cache key cannot disagree.
+``GitHubRoadmaps`` sends both queries and records the quota that each one used.
 """
 
+import dataclasses as dc
 import re
+import typing as typ
 
 import msgspec
+
+from ishiban.roadmap_resolution import RoadmapSource
+from ishiban.studio_github_readers import record_graphql_quota
+
+if typ.TYPE_CHECKING:
+    from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.roadmap_resolution import RoadmapKey
+    from ishiban.storage.remote_cache import RemoteCacheStore
 
 HEAD_QUERY = """
 query RoadmapHead($owner:String!, $name:String!) {
@@ -130,3 +141,53 @@ def _object[Item](
         message = "Invalid roadmap response."
         raise ValueError(message)
     return repo.object
+
+
+@dc.dataclass(frozen=True, slots=True)
+class GitHubRoadmaps:
+    """Read commits and text for one roadmap refresh, for example of a/b.
+
+    ``head`` and ``text`` fit the ports of the same names in
+    ``ResolutionPorts``. Each call spends GraphQL quota.
+    """
+
+    transport: GitHubAppTransport
+    store: RemoteCacheStore
+
+    async def head(self, repository: str) -> str | None:
+        """Return the default-branch commit without downloading roadmap text.
+
+        Returns
+        -------
+        str or None
+            Commit object ID, or None for an empty repository.
+        """
+        return decode_head(await self._query(repository, HEAD_QUERY), repository)
+
+    async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
+        """Read one path at the keyed commit.
+
+        Returns
+        -------
+        RoadmapSource or None
+            The complete text, or None when the path does not exist.
+        """
+        expression = f"{key.commit_oid}:{path}"
+        body = await self._query(key.repository, BLOB_QUERY, expression=expression)
+        blob = decode_roadmap(body, key.repository)
+        return None if blob is None else RoadmapSource(path, blob.oid, blob.text)
+
+    async def _query(self, repository: str, query: str, **variables: str) -> bytes:
+        """Send one query as the repository's installation and record its cost.
+
+        Returns
+        -------
+        bytes
+            The undecoded response body.
+        """
+        owner, name = repository.split("/")
+        response = await self.transport.execute_graphql(
+            owner, query, variables={"owner": owner, "name": name, **variables}
+        )
+        await record_graphql_quota(self.store, repository, response.rate_limit)
+        return response.body

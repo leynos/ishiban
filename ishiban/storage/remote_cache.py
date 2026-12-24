@@ -267,20 +267,21 @@ class RemoteCacheStore:
             ``True`` when a different App or host triggered a purge.
         """
         identity = {"github_app_id": str(app_id), "github_host": api_base_url}
+        purged = 0
         async with self.engine.begin() as conn:
             stored = {
                 key: await conn.scalar(_READ_META, {"key": key}) for key in identity
             }
             is_changed = stored["github_app_id"] is not None and stored != identity
             if is_changed:
-                await purge_all_text(conn)
+                purged = await purge_all_text(conn)
                 for statement in _FORGET_GITHUB:
                     await conn.execute(statement)
             now = self.clock.now_iso()
             for key, value in identity.items():
                 await conn.execute(_WRITE_META, {"key": key, "val": value, "now": now})
         if is_changed:
-            LOGGER.warning("Remote cache purged reason=identity")
+            LOGGER.warning("Remote cache purged reason=identity rows=%d", purged)
         return is_changed
 
     async def read_watermark(

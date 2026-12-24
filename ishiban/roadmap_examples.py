@@ -1,12 +1,12 @@
 """Ship the starter templates and the example project profile.
 
 ``BUILTINS`` maps each template name to its source. ``roadmap_bank`` lays the
-operator's templates over it and refuses to replace a built-in. ``STATELET`` is
-the profile that ``leynos/statelet`` has before its first save. Both are
+operator's templates over it and refuses to replace a built-in. ``PROFILES``
+maps a repository to the profile it has before its first save. Both are
 adapted from the supplied Statelet vault documents and hold no code.
 """
 
-STATELET = (
+_STATELET = (
     "---\n"
     'project_name: "statelet"\n'
     'project_type: "library"\n'
@@ -298,3 +298,4 @@ BUILTINS = {
     "ExecPlan Prompt": _EXECPLAN,
     "Review": "Review the implementation of " + _BRIEF,
 }
+PROFILES = {"leynos/statelet": _STATELET}

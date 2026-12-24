@@ -342,6 +342,7 @@ allowed = [
   "github",
   "lody",
   "export",
+  "prompt_files",
   "studio",
 ]
 
@@ -375,7 +376,7 @@ name = "prompt_rendering"
 prefixes = ["ishiban.roadmap_documents", "ishiban.roadmap_render"]
 allowed = ["prompt_rendering", "roadmap_facts", "templates", "codec"]
 
-# The bank depends on a storage port. Only its HTTP owner names the files.
+# The bank depends on a storage port. Only composition names the files.
 [[tool.hecate.groups]]
 name = "prompt_bank"
 prefixes = ["ishiban.roadmap_bank"]
@@ -406,6 +407,7 @@ prefixes = [
   "ishiban.studio_responses",
   "ishiban.studio_roadmap",
   "ishiban.studio_roadmap_github",
+  "ishiban.studio_roadmap_results",
   "ishiban.studio_service",
 ]
 allowed = [
@@ -414,7 +416,6 @@ allowed = [
   "roadmap_facts",
   "prompt_rendering",
   "prompt_bank",
-  "prompt_files",
   "templates",
   "policy",
   "domain",

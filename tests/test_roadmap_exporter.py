@@ -163,6 +163,7 @@ class _BoundedChild(typ.NamedTuple):
     script: bytes
     deadline: float
     fields: str
+    exit_code: int | None = None
 
 
 @pytest.mark.asyncio
@@ -185,12 +186,21 @@ class _BoundedChild(typ.NamedTuple):
             ),
             id="oversized",
         ),
+        pytest.param(
+            _BoundedChild(
+                b"#!/bin/sh\nkill -KILL $$\n",
+                10,
+                "category=signal outcome=transient",
+                exit_code=-9,
+            ),
+            id="killed",
+        ),
     ],
 )
-async def test_real_child_bounds_decide_whether_to_retry(
+async def test_real_child_end_decides_whether_to_retry(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, case: _BoundedChild
 ) -> None:
-    """A slow child may succeed later. Oversized output from one binary recurs."""
+    """A slow or killed child may succeed later. Oversized output recurs."""
     binary = _install(tmp_path, case.script)
     with mock.patch("ishiban.roadmap_exporter.MAX_EXPORT_BYTES", 64):
         outcome = await MapspliceExporter(deadline_seconds=case.deadline).export(
@@ -198,6 +208,6 @@ async def test_real_child_bounds_decide_whether_to_retry(
             ExporterIdentity("a" * 64, str(binary)),
             directory=tmp_path / "tmp",
         )
-    _assert_rejection(caplog, f"{case.fields} exit_code=None")
+    _assert_rejection(caplog, f"{case.fields} exit_code={case.exit_code}")
     assert outcome == (None, "final" in case.fields), "Retry only a transient failure."
     assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary roadmap."

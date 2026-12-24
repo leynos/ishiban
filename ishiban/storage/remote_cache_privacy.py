@@ -26,14 +26,22 @@ _PURGE_REPOSITORY = (
 )
 
 
-async def purge_all_text(conn: AsyncConnection) -> None:
+async def purge_all_text(conn: AsyncConnection) -> int:
     """Delete all repository text, for example after an App or host change.
 
     Another host can hold a different repository under the same name, so public
     text goes too.
+
+    Returns
+    -------
+    int
+        Number of rows deleted across every table that holds text.
     """
+    purged = 0
     for statement in _PURGE_ALL:
-        await conn.execute(statement)
+        deleted = await conn.execute(statement)
+        purged += int(deleted.rowcount or 0)
+    return purged
 
 
 async def purge_repository_text(

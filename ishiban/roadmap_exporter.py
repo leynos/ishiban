@@ -42,6 +42,20 @@ class _Fingerprint:
     modified_ns: int
 
 
+class RoadmapExporter(typ.Protocol):
+    """Turn roadmap text into an export, for example with ``mapsplice``."""
+
+    async def identity(self) -> ExporterIdentity | None:
+        """Return the binary that would run, or None when there is none to use."""
+        ...
+
+    async def export(
+        self, markdown: str, identity: ExporterIdentity, *, directory: pathlib.Path
+    ) -> ExportOutcome:
+        """Export one document, keeping temporary files under ``directory``."""
+        ...
+
+
 class MapspliceExporter:
     """Run ``mapsplice export`` and name the binary that ran it."""
 
@@ -97,6 +111,10 @@ class MapspliceExporter:
             return _rejected(
                 _category(error), is_final=isinstance(error, OutputBoundError)
             )
+        # A negative code names the signal that ended the child, for example -9
+        # when memory ran out. That says nothing about the document.
+        if exit_code < 0:
+            return _rejected("signal", is_final=False, exit_code=exit_code)
         # The same binary rejects the same roadmap again, so a failed export is
         # final even though it produced no usable document.
         if exit_code != 0:
