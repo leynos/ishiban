@@ -371,7 +371,7 @@ reason = "RoadmapPrompts.on_post passes this renderer to the shared submission h
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
-reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and Roadmaps._ports supplies this adapter. Skylos does not follow the structural implementation."
+reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and studio_config.compose_roadmaps supplies this adapter. Skylos does not follow the structural implementation."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"

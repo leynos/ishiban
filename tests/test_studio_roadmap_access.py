@@ -110,12 +110,13 @@ async def test_damaged_cache_reaches_the_rebuild(
 ) -> None:
     """The reader reports damage to its caller, which replaces the cache."""
     service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
-    reader = Roadmaps("w", service.cache, support.ScriptedExporter())
+    reader = support.roadmap_refresher(service.cache)
     try:
         await service.initialize()
         with (
             mock.patch(
-                "ishiban.studio_roadmap.SharedPublications.lookup", side_effect=damage
+                "ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup",
+                side_effect=damage,
             ),
             pytest.raises(sa_exc.DatabaseError),
         ):

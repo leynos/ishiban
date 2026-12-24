@@ -233,3 +233,14 @@ def test_session_reads_do_not_import_storage(module: str) -> None:
         or name.startswith(("ishiban.storage.", ".storage.", "sqlalchemy."))
     }
     assert not forbidden, f"{module} imports storage directly: {forbidden}"
+
+
+def test_roadmap_coordination_does_not_import_adapters() -> None:
+    """Roadmap reuse and locking receive GitHub and publications from composition."""
+    path = _ROOT / "ishiban" / "studio_roadmap.py"
+    imports = _imported_modules(path.read_text(encoding="utf-8"))
+    adapters = {
+        "ishiban.storage.remote_cache_roadmaps",
+        "ishiban.studio_roadmap_reads",
+    }
+    assert not imports & adapters, f"Compose {imports & adapters} in studio_config."
