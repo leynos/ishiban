@@ -24,6 +24,7 @@ from tests.studio_roadmap_support import (
     head_frame,
     link_repository,
     read_roadmap,
+    release_frame,
     requested_expressions,
     roadmap_frame,
     scripted_github,
@@ -282,19 +283,10 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
 @pytest.mark.asyncio
 async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> None:
     """A release and main can point at different commits in the same repository."""
-    release = head_frame()
-    body = json.dumps({
-        "data": {
-            "repository": {
-                "nameWithOwner": "a/b",
-                "object": {"tagName": "v1.0", "tagCommit": {"oid": SECOND_COMMIT}},
-            }
-        }
-    }).encode()
     github = scripted_github(
         head_frame(),
         roadmap_frame("main"),
-        type(release)(body, release.rate_limit),
+        release_frame("v1.0", SECOND_COMMIT),
         roadmap_frame("stable"),
     )
     main = await roadmap_reader.refresh(
