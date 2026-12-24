@@ -3529,7 +3529,7 @@ transition warning.
 | `ishiban.studio_service`          | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                    |
 | `ishiban.studio_service`          | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                              |
 | `ishiban.studio_roadmap`          | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os`                                                                                   |
-| `ishiban.roadmap_exporter`        | `mapsplice` ran without a usable version 2 export                                 | `Roadmap export rejected category=deadline\|os\|oversized\|exit\|format outcome=final\|transient exit_code=<code\|None>`                                                                              |
+| `ishiban.roadmap_exporter`        | `mapsplice` ran without a usable version 2 export                                 | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|exit\|format outcome=final\|transient exit_code=<code\|None>`                                                                      |
 | `ishiban.roadmap_exporter`        | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.roadmap_prompt_api`      | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
 
@@ -4275,20 +4275,39 @@ reader:
 
 - `Roadmaps.recent` is a query over worker memory. It has no effects.
 - `Roadmaps.refresh` is the command. It holds the reader's lock, builds
-  `ResolutionPorts` and calls `ResolutionPorts.resolve`.
+  `ResolutionPorts` and calls `ResolutionPorts.refresh`.
 - `roadmap_resolution.py` decides whether the stored export for this commit and
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
-- `SharedPublications` stores one export for each repository.
+- `SharedPublications` stores one export for each repository. Its `save` checks
+  access in the same statement and returns `False`, without a write, when the
+  App lost the repository during the read. The document is then served once and
+  no copy is kept.
 - `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
   Each run has 10 seconds by default and may write up to 4 MiB; exceeding
-  either limit fails the export, and the page shows the Markdown outline. Pass
-  another exporter through `StudioServiceConfig.exporter`.
+  either limit fails the export, and the page shows the Markdown outline. An
+  output overrun (`OutputBoundError`) is final, but a broken output stream is
+  transient. `StudioServiceConfig.exporter` accepts any `RoadmapExporter`.
 
 Return a `RoadmapRead` for each expected outcome. Only `studio_api.py` chooses
 an HTTP status. Mark an outcome `is_final=False` when the same commit and
 binary could succeed on a later attempt. Such an outcome is served but never
-stored.
+stored. `or_unavailable` turns a storage failure around the whole read into
+`unavailable`; damage to the cache file still reaches `recovers_cache` first.
+
+`studio_roadmap_github.py` holds the two GraphQL documents and their decoders.
+`HEAD_QUERY` with `decode_head` finds the default-branch commit without
+downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
+that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB). Both
+decoders reject a partial response or one for another repository.
+
+### Removing repository text
+
+`storage/remote_cache_privacy.py` removes cached text when the App loses its
+proof of access. `purge_all_text` runs when the App or the GitHub host changes,
+and `purge_repository_text` when one private repository is refused. Each runs
+inside its caller's transaction. A new table that holds repository text must
+appear in both of that module's statement lists.
 
 ### Saving templates and profiles
 
@@ -4299,6 +4318,19 @@ one `BankStore.exclusive` block. `roadmap_profile.py` holds the rules and takes
 parsed values only, `roadmap_documents.py` is the only YAML boundary and
 `roadmap_files.py` is the only module that touches the configuration directory.
 
+### Describing the selected task
+
+`roadmap_context.py` turns a selected `Task` and its `Section` headings into
+the variables that a template sees. The browser supplies the task from the
+source that it was served, and the operator reviews the result, so the worker
+does not read the roadmap again. `facts` requires a dotted anchor of at least
+three numbers and at most 64 characters. It cuts the generated branch to 120
+characters. Use `slugify` for any other name derived from a title.
+
+`roadmap_render.py` refuses a filter that is not in `_FILTERS`, even in a
+condition that does not run. Add a filter there and bound its output before
+building it, as `_shell_quote` does.
+
 ### Requirements
 
 `ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
@@ -4306,6 +4338,19 @@ needs `mapsplice` with `export --format json` and `format_version` 2.
 `commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
 exporter, so no gate needs an installed binary. The exports table requires
 remote-cache schema version 2.
+
+### Roadmap browser modules
+
+- `use-studio-read.ts` supplies `useRead`, which decodes one URL through an
+  Effect schema, aborts on a change of URL and never returns an older URL's
+  frame. Use it for any read that belongs to the current selection.
+- `gist/sources.tsx` owns the repository picker. It checks the other linked
+  repositories one at a time, so that a page load does not queue many exports.
+  One failure leaves the other rows usable.
+- `gist/workspace.tsx` owns the selection, filters and view. After a jump it
+  moves focus to the ledger only when the control that was used has gone.
+- `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
+  count the whole source, whatever the filters hide.
 
 ## Roadmap template compatibility
 

@@ -21,6 +21,7 @@ from ishiban.cache_entries import peek_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_exporter import MapspliceExporter
 from ishiban.roadmap_resolution import ResolutionPorts, RoadmapSource
+from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github_readers import record_graphql_quota
 from ishiban.studio_roadmap_github import (
@@ -32,9 +33,14 @@ from ishiban.studio_roadmap_github import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.roadmap_resolution import RoadmapKey
+    from ishiban.roadmap_resolution import (
+        ExporterIdentity,
+        ExportOutcome,
+        RoadmapKey,
+    )
     from ishiban.storage.remote_cache import RemoteCacheStore
 
 LOGGER = logging.getLogger(__name__)
@@ -63,6 +69,35 @@ class RoadmapRead:
     document: dict[str, object] = dc.field(default_factory=dict)
 
 
+async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
+    """Report failed storage around a whole read, such as its access check.
+
+    Returns
+    -------
+    RoadmapRead
+        The read's own result, or ``unavailable`` after a storage failure.
+    """
+    try:
+        return await read
+    except sa_exc.SQLAlchemyError, OSError:
+        LOGGER.warning("Studio roadmap read unavailable category=storage")
+        return RoadmapRead("unavailable")
+
+
+class RoadmapExporter(typ.Protocol):
+    """Turn roadmap text into an export, for example with ``mapsplice``."""
+
+    async def identity(self) -> ExporterIdentity | None:
+        """Return the binary that would run, or None when there is none to use."""
+        ...
+
+    async def export(
+        self, markdown: str, identity: ExporterIdentity, *, directory: pathlib.Path
+    ) -> ExportOutcome:
+        """Export one document, keeping temporary files under ``directory``."""
+        ...
+
+
 class _Document(msgspec.Struct):
     """A worker-local document with a monotonic expiry."""
 
@@ -77,7 +112,7 @@ class Roadmaps:
         self,
         workspace: str,
         store: RemoteCacheStore,
-        exporter: MapspliceExporter | None = None,
+        exporter: RoadmapExporter | None = None,
         *,
         clock: cabc.Callable[[], float] | None = None,
     ) -> None:
@@ -116,14 +151,17 @@ class Roadmaps:
         Returns
         -------
         RoadmapRead
-            The document, a confirmed absence, or an unavailable source.
+            The document, a confirmed absence, or an unavailable source. A
+            damaged cache raises instead, so that the caller can rebuild it.
         """
         async with self._lock:
             if not is_forced and (recent := self.recent(repository)) is not None:
                 return recent
             try:
-                resolved = await self._ports(transport).resolve(repository)
+                resolved = await self._ports(transport).refresh(repository)
             except _READ_ERRORS as error:
+                if is_cache_damage(error):
+                    raise
                 LOGGER.warning(
                     "Studio roadmap read unavailable category=%s", _category(error)
                 )

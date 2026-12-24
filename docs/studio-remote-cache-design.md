@@ -200,8 +200,9 @@ Device Flow disabled) authenticating strictly as an **app installation**
   purge also drops the issue watermarks and ETags, so issues are fetched again
   when access returns. Each check covers every cached repository, including
   those no longer linked to a workspace, so a later link cannot restore purged
-  access. Until a private repository's access is proven, an issue sync reports
-  `not_installed` and stores neither issues nor an ETag.
+  access. A roadmap read that was in progress when access ended cannot store its
+  text afterwards. Until a private repository's access is proven, an issue sync
+  reports `not_installed` and stores neither issues nor an ETag.
 
   An issue list and its ETag commit in one transaction. After a
   `304 Not Modified`, the sync extends the watermark only if the ETag that it

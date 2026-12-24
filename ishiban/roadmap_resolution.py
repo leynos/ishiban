@@ -63,7 +63,10 @@ class ExportOutcome(typ.NamedTuple):
 
 
 class Resolution(typ.NamedTuple):
-    """A source and how it was obtained, for example ``"revalidated"``."""
+    """A source and how it was obtained, for example ``"revalidated"``.
+
+    ``is_final`` is false when a later read must not reuse this result.
+    """
 
     source: RoadmapSource | None
     freshness: str
@@ -77,8 +80,14 @@ class Publications(typ.Protocol):
         """Return the result stored for exactly this commit and exporter."""
         ...
 
-    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> None:
-        """Replace the repository's result, including a confirmed absence."""
+    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
+        """Replace the repository's result, including a confirmed absence.
+
+        Returns
+        -------
+        bool
+            False, without a write, if access ended during the read.
+        """
         ...
 
 
@@ -96,8 +105,10 @@ class ResolutionPorts:
     render: cabc.Callable[[str, ExporterIdentity], cabc.Awaitable[ExportOutcome]]
     publications: Publications
 
-    async def resolve(self, repository: str) -> Resolution:
-        """Reuse the export for the current commit and binary, or rebuild it.
+    async def refresh(self, repository: str) -> Resolution:
+        """Reuse the export for the current commit and binary, or replace it.
+
+        This is a command: it reads GitHub and may run the exporter and save.
 
         Returns
         -------
@@ -113,8 +124,8 @@ class ResolutionPorts:
         if hit is not None:
             return Resolution(hit.source, "revalidated")
         key, result = await self._build(key)
-        if result.is_final:
-            await self.publications.save(key, result.source)
+        if result.is_final and not await self.publications.save(key, result.source):
+            return result._replace(is_final=False)
         return result
 
     async def _build(self, key: RoadmapKey) -> tuple[RoadmapKey, Resolution]:

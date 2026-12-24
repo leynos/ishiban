@@ -19,7 +19,7 @@ import typing as typ
 import msgspec
 
 from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
-from ishiban.protocol import ProtocolError
+from ishiban.protocol import OutputBoundError, ProtocolError
 from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
 
 if typ.TYPE_CHECKING:
@@ -93,12 +93,10 @@ class MapspliceExporter:
                         "mapsplice export exceeds its bound.",
                     ),
                 )
-        except TimeoutError:
-            return _rejected("deadline", is_final=False)
-        except OSError:
-            return _rejected("os", is_final=False)
-        except ProtocolError:
-            return _rejected("oversized", is_final=True)
+        except (TimeoutError, OSError, ProtocolError) as error:
+            return _rejected(
+                _category(error), is_final=isinstance(error, OutputBoundError)
+            )
         # The same binary rejects the same roadmap again, so a failed export is
         # final even though it produced no usable document.
         if exit_code != 0:
@@ -108,6 +106,25 @@ class MapspliceExporter:
             return _rejected("format", is_final=True, exit_code=exit_code)
         LOGGER.debug("Roadmap export outcome=success")
         return ExportOutcome(export, is_final=True)
+
+
+def _category(error: Exception) -> str:
+    """Name why a run ended without an exit status, for example ``deadline``.
+
+    Returns
+    -------
+    str
+        ``oversized``, ``stream``, ``deadline`` or ``os``.
+    """
+    match error:
+        case OutputBoundError():
+            return "oversized"
+        case ProtocolError():
+            return "stream"
+        case TimeoutError():
+            return "deadline"
+        case _:
+            return "os"
 
 
 def _rejected(

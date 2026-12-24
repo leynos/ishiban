@@ -68,7 +68,8 @@ WARNING_PATTERNS = {
     "ishiban.roadmap_exporter": (
         re.compile(r"Roadmap exporter unavailable category=unreadable\Z"),
         re.compile(
-            r"Roadmap export rejected category=(?:deadline|os|oversized|exit|format) "
+            r"Roadmap export rejected "
+            r"category=(?:deadline|os|oversized|stream|exit|format) "
             r"outcome=(?:final|transient) exit_code=(?:None|-?[0-9]{1,3})\Z"
         ),
     ),

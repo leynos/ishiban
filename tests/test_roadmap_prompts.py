@@ -1,6 +1,7 @@
 """Exercise portable profiles, rendering and local configuration ownership."""
 
 import re
+import shlex
 import typing as typ
 
 import msgspec
@@ -11,9 +12,10 @@ from hypothesis import strategies as st
 
 from ishiban.api import AppConfig, create_app
 from ishiban.roadmap_context import Task, facts
+from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_profile import check_bank
-from ishiban.roadmap_render import Preview, render
+from ishiban.roadmap_render import Preview, _shell_quote, render
 from ishiban.storage import Store
 from tests.roadmap_prompt_support import prompt_client
 
@@ -181,6 +183,7 @@ defaults:
             {"source": "{% if %}"},
             {"options": "a: &x [1]\nb: *x"},
             {"options": "bad: ["},
+            {"task": {**_FACTS, "number": "2.2.x"}},
         ):
             failed = await client.post(_URL, json={**request, **bad})
             assert failed.status_code == 400, (
@@ -248,3 +251,47 @@ def test_branch_is_stable(title: str) -> None:
     )
     assert len(branch) <= 120, "Bound the branch length."
     assert branch == facts("team/project", task)["branch"], "Naming must be repeatable."
+
+
+@pytest.mark.parametrize(
+    "number", ["2", "2.2", "2.2.x", "2.2.1.", "", "1.1." + "1" * 61]
+)
+def test_invalid_task_number_is_rejected(number: str) -> None:
+    """An anchor names the branch, so it must be a bounded task number."""
+    task = msgspec.convert({**_FACTS, "number": number}, type=Task)
+    with pytest.raises(ValueError, match="Invalid task number"):
+        facts("team/project", task)
+
+
+def test_unknown_filter_is_rejected_in_an_unused_branch() -> None:
+    """A template must not hide a bad filter until its condition holds."""
+    source = "{% if task.checked %}{{ branch | unknown }}{% endif %}"
+    with pytest.raises(ValueError, match="documented template filters"):
+        render("team/project", _preview(source))
+
+
+@given(st.text(max_size=60))
+def test_shell_quote_round_trips(text: str) -> None:
+    """A quoted value is always one shell word with the original text."""
+    assert shlex.split(_shell_quote(text)) == [text], "Keep the exact text."
+
+
+def test_shell_quote_stops_before_exponential_growth() -> None:
+    """Repeated quoting reaches the limit instead of exhausting memory."""
+    source = "{{ note " + "| shq " * 40 + "}}"
+    with pytest.raises(ValueError, match="too long"):
+        render("team/project", _preview(source, options='note: "it\'s"'))
+
+
+def test_document_header_ignores_line_endings() -> None:
+    """A template saved on Windows has the same settings and body."""
+    source = "---\nfocus: local\n---\n# Body\n"
+    expected = ({"focus": "local"}, "# Body\n")
+    assert split_document(source) == expected, "Separate the header."
+    assert split_document(source.replace("\n", "\r\n")) == expected, "Treat CRLF as LF."
+
+
+def test_unclosed_document_header_is_rejected() -> None:
+    """A missing marker must not turn the whole body into settings."""
+    with pytest.raises(ValueError, match="Close the YAML header"):
+        split_document("---\nfocus: local\n# Body\n")

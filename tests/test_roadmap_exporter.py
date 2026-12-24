@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 from diagnostic_assertions import assert_warning_contract
 
+from ishiban.protocol import ProtocolError
 from ishiban.roadmap_exporter import MapspliceExporter
 from ishiban.roadmap_resolution import ExporterIdentity
 
@@ -103,17 +104,22 @@ async def test_rejected_export_is_final(
 
 
 @pytest.mark.asyncio
-async def test_spawn_failure_is_transient(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize(
+    ("error", "category"),
+    [(FileNotFoundError("absent"), "os"), (ProtocolError("broken pipe"), "stream")],
+)
+async def test_failed_run_is_transient(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception, category: str
 ) -> None:
-    """A binary that cannot start may succeed later, so it is not final."""
-    outcome = await MapspliceExporter().export(
-        "# Example",
-        ExporterIdentity("a" * 64, str(tmp_path / "absent")),
-        directory=tmp_path / "tmp",
-    )
-    _assert_rejection(caplog, "category=os outcome=transient exit_code=None")
-    assert outcome == (None, False), "A spawn failure must be retried later."
+    """A run without a complete answer says nothing about the document."""
+    with mock.patch("ishiban.roadmap_exporter.run_bytes", side_effect=error):
+        outcome = await MapspliceExporter().export(
+            "# Example",
+            ExporterIdentity("a" * 64, str(tmp_path / "mapsplice")),
+            directory=tmp_path / "tmp",
+        )
+    _assert_rejection(caplog, f"category={category} outcome=transient exit_code=None")
+    assert outcome == (None, False), "The next read must run the exporter again."
 
 
 @pytest.mark.asyncio

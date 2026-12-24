@@ -27,6 +27,7 @@ class _World:
         self.files: dict[str, str] = {ROADMAP_PATHS[0]: "# Docs"}
         self.binaries: list[ExporterIdentity | None] = [_OLD]
         self.is_transient = False
+        self.is_readable = True
         self.stored: tuple[RoadmapKey, RoadmapSource | None] | None = None
         self.exports = 0
 
@@ -89,9 +90,17 @@ class _World:
             return None
         return CachedRoadmap(self.stored[1])
 
-    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> None:
-        """Keep one result for the repository."""
-        self.stored = (key, source)
+    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
+        """Keep one result for the repository, unless access has ended.
+
+        Returns
+        -------
+        bool
+            Whether the repository is still readable.
+        """
+        if self.is_readable:
+            self.stored = (key, source)
+        return self.is_readable
 
     def ports(self) -> ResolutionPorts:
         """Bind the policy to this world.
@@ -109,7 +118,7 @@ async def test_replaced_binary_is_recorded_under_its_own_digest() -> None:
     """A mapsplice upgrade during the download must not poison the old key."""
     world = _World()
     world.binaries = [_OLD, _NEW]
-    result = await world.ports().resolve("a/b")
+    result = await world.ports().refresh("a/b")
     assert world.stored is not None, "A final export must be stored."
     assert world.stored[0].exporter_sha256 == _NEW.sha256, (
         "Store the export under the binary that made it."
@@ -128,14 +137,14 @@ async def test_missing_exporter_keeps_the_markdown(
     """Without a usable binary the source survives, and an install rebuilds it."""
     world = _World()
     world.binaries = binaries
-    result = await world.ports().resolve("a/b")
+    result = await world.ports().refresh("a/b")
     assert result.source == RoadmapSource(ROADMAP_PATHS[0], "blob", "# Docs"), (
         "Serve Markdown without an export."
     )
     assert world.stored is not None, "Markdown without an exporter is final."
     assert world.stored[0].exporter_sha256 is None, "Name no binary for this result."
     world.binaries = [_NEW]
-    rebuilt = await world.ports().resolve("a/b")
+    rebuilt = await world.ports().refresh("a/b")
     assert rebuilt.source is not None, "The document still exists."
     assert rebuilt.source.export is not None, "A new binary must build the export."
 
@@ -167,7 +176,7 @@ async def test_every_read_matches_its_commit_and_binary(
         world.files = {path: f"{commit}:{path}" for path in paths}
         world.is_transient = is_transient
         before = world.stored
-        result = await world.ports().resolve("a/b")
+        result = await world.ports().refresh("a/b")
         if commit is None or not paths:
             assert result.source is None, "An absent document has no source."
             continue
@@ -195,8 +204,18 @@ async def test_only_final_exports_are_reused(
     """An unchanged key skips the exporter only after a final result."""
     world = _World()
     world.is_transient = is_transient
-    await world.ports().resolve("a/b")
-    again = await world.ports().resolve("a/b")
+    await world.ports().refresh("a/b")
+    again = await world.ports().refresh("a/b")
     assert (again.freshness, world.exports) == expected, (
         "Reuse a final export and retry a transient one."
     )
+
+
+@pytest.mark.asyncio
+async def test_refused_save_is_not_final() -> None:
+    """Text read while access ended must not be reused by a later read."""
+    world = _World()
+    world.is_readable = False
+    result = await world.ports().refresh("a/b")
+    assert not result.is_final, "Keep no worker-local copy of refused text."
+    assert world.stored is None, "Store nothing for a refused repository."

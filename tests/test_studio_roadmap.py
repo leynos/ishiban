@@ -19,6 +19,7 @@ from tests.studio_roadmap_support import (
     SECOND_COMMIT,
     ScriptedExporter,
     head_frame,
+    link_repository,
     read_roadmap,
     requested_expressions,
     roadmap_frame,
@@ -46,6 +47,7 @@ async def store(tmp_path: Path) -> cabc.AsyncIterator[RemoteCacheStore]:
     async with contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(cache.close)
         await cache.initialize()
+        await link_repository(cache)
         yield cache
 
 

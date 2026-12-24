@@ -177,3 +177,15 @@ Two suggestions were declined. A missing `mapsplice` stays a successful read
 with a Markdown outline, because that fallback is a requirement of this plan.
 The preview request stays one `msgspec.Struct`, as ADR 0010 allows for wire
 records that double as domain records.
+
+### Second review follow-up, 2026-12-24
+
+- A roadmap read cannot store text for a repository that the App lost while the
+  read ran.
+- A broken output stream no longer counts as an oversized export, so the next
+  read tries again.
+- Storage that fails during the access check reports an unavailable roadmap.
+- Templates cannot name an unknown filter in a condition that does not run, and
+  repeated shell quoting stops at the prompt limit.
+- The branch notice, wrapped titles and graph selection handle further valid
+  branch characters, tilde fences and keyboard focus.

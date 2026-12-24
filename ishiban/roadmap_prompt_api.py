@@ -1,4 +1,12 @@
-"""Keep local prompt preferences separate from read-only Studio observations."""
+"""Serve the local prompt bank and prompt previews to the Roadmap page.
+
+``RoadmapPrompts`` is the Falcon resource for ``/api/v1/roadmap-prompts``. GET
+reads one repository's bank, PUT saves one document through ``roadmap_bank``
+and POST renders a preview through ``roadmap_render`` without saving anything.
+Each runs in a worker thread, because files and templates block. Invalid input
+is a 400, a stale save a 409 and failed storage a 500. The resource is separate
+from the read-only Studio routes in ``studio_api``.
+"""
 
 import asyncio
 import logging
@@ -22,6 +30,7 @@ from ishiban.roadmap_render import Preview, render
 from ishiban.studio_github import parse_repo_slug
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
     from falcon import asgi
@@ -54,8 +63,56 @@ class RoadmapPrompts:
             raise FileNotFoundError
         return self._files
 
-    async def _handle(self, req: asgi.Request, resp: asgi.Response) -> None:
-        """Validate bounded requests and report failures without source contents.
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Read one repository's bank, for example ``?repo=leynos/statelet``."""
+        await self._respond(req, resp, lambda repo: read_bank(self._bank, repo))
+
+    async def on_post(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Render a preview without reading or writing the bank."""
+        await self._submit(req, resp, _preview)
+
+    async def on_put(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Save a local template or project under a revision precondition."""
+        await self._submit(req, resp, self._save)
+
+    def _save(self, repo: str, body: bytes) -> dict[str, object]:
+        """Replace one document if the caller read its latest revision.
+
+        Returns
+        -------
+        dict
+            The bank as saved.
+        """
+        update = msgspec.json.decode(body, type=SaveTemplate | SaveProfile)
+        return save_bank(self._bank, repo, update)
+
+    async def _submit(
+        self,
+        req: asgi.Request,
+        resp: asgi.Response,
+        action: cabc.Callable[[str, bytes], dict[str, object]],
+    ) -> None:
+        """Run an action on a bounded JSON body, for example a preview request.
+
+        Raises
+        ------
+        falcon.HTTPUnsupportedMediaType
+            The request body is not JSON.
+        """
+        if (req.content_type or "").partition(";")[0] != "application/json":
+            raise falcon.HTTPUnsupportedMediaType
+        body = await read_bounded_body(
+            req, max_bytes=524288, error_message="Prompt request exceeds 512 KiB."
+        )
+        await self._respond(req, resp, lambda repo: action(repo, body))
+
+    async def _respond(
+        self,
+        req: asgi.Request,
+        resp: asgi.Response,
+        action: cabc.Callable[[str], dict[str, object]],
+    ) -> None:
+        """Run one action for the repository and report failures without sources.
 
         Raises
         ------
@@ -69,7 +126,7 @@ class RoadmapPrompts:
         resp.set_header("Cache-Control", "no-store")
         try:
             repo = "/".join(parse_repo_slug(req.get_param("repo") or ""))
-            data = await self._execute(req, repo)
+            data = await asyncio.to_thread(action, repo)
         except StaleBankError as error:
             LOGGER.warning("Roadmap prompt request rejected category=conflict")
             raise falcon.HTTPConflict(
@@ -98,37 +155,13 @@ class RoadmapPrompts:
             raise falcon.HTTPBadRequest(description=detail) from error
         resp.media = {"repository": repo, "workspaceId": self._workspace, **data}
 
-    # Falcon binds responders by name. All three share validation and errors.
-    on_get = _handle
-    on_post = _handle
 
-    async def on_put(self, req: asgi.Request, resp: asgi.Response) -> None:
-        """Save a local template or project under a revision precondition."""
-        await self._handle(req, resp)
+def _preview(repo: str, body: bytes) -> dict[str, object]:
+    """Render the submitted template and task without saving either.
 
-    async def _execute(self, req: asgi.Request, repo: str) -> dict[str, object]:
-        """Run file operations and rendering off the API event loop.
-
-        Returns
-        -------
-        dict
-            The updated bank or a rendered prompt.
-
-        Raises
-        ------
-        falcon.HTTPUnsupportedMediaType
-            The request body is not JSON.
-        """
-        if req.method in {"PUT", "POST"}:
-            if (req.content_type or "").partition(";")[0] != "application/json":
-                raise falcon.HTTPUnsupportedMediaType
-            body = await read_bounded_body(
-                req, max_bytes=524288, error_message="Prompt request exceeds 512 KiB."
-            )
-            if req.method == "POST":
-                return await asyncio.to_thread(
-                    render, repo, msgspec.json.decode(body, type=Preview)
-                )
-            update = msgspec.json.decode(body, type=SaveTemplate | SaveProfile)
-            return await asyncio.to_thread(save_bank, self._bank, repo, update)
-        return await asyncio.to_thread(read_bank, self._bank, repo)
+    Returns
+    -------
+    dict
+        The prompt and its branch.
+    """
+    return render(repo, msgspec.json.decode(body, type=Preview))
