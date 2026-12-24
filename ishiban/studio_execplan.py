@@ -180,9 +180,11 @@ class ExecPlans:
         )
         await record_graphql_quota(self.store, self.repository, result.rate_limit)
         frame = msgspec.json.decode(result.body, type=_Frame)
-        if frame.errors or frame.data.repository.name_with_owner != self.repository:
+        repo = frame.data.repository
+        # GitHub keeps the owner's spelling; the Studio's name is lower case.
+        if frame.errors or repo.name_with_owner.lower() != self.repository:
             raise ValueError
-        return frame.data.repository
+        return repo
 
     async def _find(self, number: str) -> dict[str, str] | None:
         """Search branch snapshots, for example docs/execplans/1-2-3-fix.md.
