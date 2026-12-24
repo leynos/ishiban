@@ -99,11 +99,13 @@ def _database_url(db_path: pathlib.Path) -> URL:
 
 
 def _remove_database_files(db_path: pathlib.Path) -> None:
-    """Remove a corrupted or outdated cache database and its WAL/SHM siblings."""
+    """Remove a corrupted or outdated cache database and its WAL/SHM siblings.
+
+    SQLite deletes the siblings itself when its last connection closes, which
+    can happen at the same moment.
+    """
     for suffix in ("", "-wal", "-shm"):
-        candidate = db_path.parent / f"{db_path.name}{suffix}"
-        if candidate.exists():
-            candidate.unlink()
+        db_path.with_name(f"{db_path.name}{suffix}").unlink(missing_ok=True)
 
 
 class _SchemaMismatch(sqlite3.DatabaseError):

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import pathlib
 import sqlite3
 import typing as typ
 from unittest import mock
@@ -11,12 +12,10 @@ from sqlalchemy.exc import DatabaseError, OperationalError
 from studio_support import linked_reader, studio_service
 
 from ishiban import studio_service as service_module
+from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_responses import StudioResponse
 
 if typ.TYPE_CHECKING:
-    import pathlib
-
-    from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.studio_lody import SyncOutcome
     from ishiban.studio_service import StudioService
 
@@ -87,6 +86,29 @@ async def test_damage_found_by_a_read_rebuilds_the_cache_once(
         )
     finally:
         await service.close()
+
+
+@pytest.mark.asyncio
+async def test_a_rebuild_accepts_files_that_sqlite_removed(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A closing connection can delete the WAL just before the rebuild does."""
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    await cache.close()
+    wal = cache.db_path.with_name(f"{cache.db_path.name}-wal")
+    wal.touch()
+    unlink = pathlib.Path.unlink
+
+    def _lose_the_race(path: pathlib.Path, *, missing_ok: bool = False) -> None:
+        """Let SQLite win once, immediately before the requested removal."""
+        if path == wal:
+            unlink(path, missing_ok=True)
+        unlink(path, missing_ok=missing_ok)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", _lose_the_race)
+    await cache.discard()
+    assert not cache.db_path.exists(), "Remove the damaged database."
 
 
 @pytest.mark.asyncio
