@@ -11,7 +11,7 @@ import pytest
 import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
 from falcon import asgi, testing
-from hypothesis import HealthCheck, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from sqlalchemy import exc as sa_exc
 from studio_support import linked_reader, studio_service, studio_transport
@@ -289,11 +289,7 @@ async def test_route_rejects_an_unknown_revision(revision: str) -> None:
     assert not service.get_roadmap.called, "The service must not be asked."
 
 
-@settings(
-    max_examples=25,
-    deadline=None,
-    suppress_health_check=[HealthCheck.function_scoped_fixture],
-)
+@settings(max_examples=25, deadline=None)
 @given(
     reads=st.lists(
         st.tuples(

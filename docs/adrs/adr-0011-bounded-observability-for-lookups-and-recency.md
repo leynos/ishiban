@@ -637,8 +637,9 @@ Repository names, roadmap text, templates, settings, paths and tokens stay out
 of these records. `revision` is one of three fixed values, so it adds no
 caller-supplied text. Counters and spans remain deferred, as for the other
 reads in this record. [PR #180](https://github.com/leynos/ishiban/pull/180)
-proposes the metrics, including cache results. The developer guide Table 1 and
-`tests/diagnostic_assertions.py` carry the same allowlist.
+proposes the metrics, including cache results. The developer guide Table 1
+carries the same allowlist as `tests/diagnostic_assertions.py` and
+`tests/diagnostic_patterns.py`.
 
 ### 2026-12-23: Visible history diagnostics
 
