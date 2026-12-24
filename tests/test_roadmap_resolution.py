@@ -31,6 +31,8 @@ class _World:
         self.is_readable = True
         self.stored: tuple[RoadmapKey, RoadmapSource | None] | None = None
         self.exports = 0
+        self.listing: tuple[str, ...] | None = None
+        self.listed: list[str] = []
 
     async def ref(self, repository: str) -> RoadmapRef | None:
         """Resolve the scripted branch to the current commit.
@@ -54,6 +56,17 @@ class _World:
         assert key.commit_oid == self.commit, "Read the commit that was checked."
         markdown = self.files.get(path)
         return None if markdown is None else RoadmapSource(path, "blob", markdown)
+
+    async def discover(self, key: RoadmapKey) -> tuple[str, ...] | None:
+        """Record the listed commit and return the scripted outcome.
+
+        Returns
+        -------
+        tuple or None
+            None for a failed listing.
+        """
+        self.listed.append(key.commit_oid)
+        return self.listing
 
     async def identify(self) -> ExporterIdentity | None:
         """Return the installed binary, moving to a replacement if one waits.
@@ -129,7 +142,9 @@ class _World:
         ResolutionPorts
             Ports without an external effect.
         """
-        return ResolutionPorts(self.ref, self.text, self.identify, self.render, self)
+        return ResolutionPorts(
+            self.ref, self.text, self.identify, self.render, self, self.discover
+        )
 
 
 @pytest.mark.asyncio
@@ -217,6 +232,43 @@ async def test_every_read_matches_its_commit_and_binary(
         _check_source(result.source, f"{commit}:{paths[0]}", binary)
         if not result.is_final:
             assert world.stored is None, "Neither store a failure nor keep old text."
+
+
+_LISTINGS = st.lists(
+    st.tuples(
+        st.sampled_from(["c1", "c2"]),
+        st.sampled_from([_OLD, _NEW]),
+        st.sampled_from(["failed", "empty", "found"]),
+    ),
+    min_size=1,
+    max_size=8,
+)
+
+
+@given(steps=_LISTINGS)
+@pytest.mark.asyncio
+async def test_a_listing_is_read_until_it_succeeds_and_then_kept(
+    steps: list[tuple[str, ExporterIdentity, str]],
+) -> None:
+    """A gap is retried without an export, and a stored listing is reused."""
+    world = _World()
+    for commit, binary, outcome in steps:
+        listings = {"failed": None, "empty": (), "found": (f"{commit}.md",)}
+        world.commit, world.binaries = commit, [binary]
+        world.listing, world.listed = listings[outcome], []
+        hit = await world.lookup(RoadmapKey("a/b", commit, binary.sha256))
+        kept = hit.source.documents if hit and hit.source else None
+        exports = world.exports
+        result = await world.ports().refresh("a/b")
+        assert result.source is not None, "A failed listing must not hide the roadmap."
+        assert world.listed == ([commit] if kept is None else []), (
+            "List the checked commit until one listing succeeds."
+        )
+        expected = world.listing if kept is None else kept
+        assert result.source.documents == expected, "Keep the commit's own listing."
+        assert world.exports == exports + (hit is None), (
+            "A listing must never cause another export."
+        )
 
 
 @pytest.mark.asyncio

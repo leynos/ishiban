@@ -725,6 +725,19 @@ identifiers are journal row numbers. Exception text, paths, titles and session
 identities stay out of these records. Counters and spans remain deferred.
 [PR #180](https://github.com/leynos/ishiban/pull/180) proposes them.
 
+### 2026-12-24: Studio document listing diagnostics
+
+A roadmap check also lists the repository's documents. The roadmap is still
+served when the listing fails, and a later check retries it. The outcome has
+its own messages (`ishiban.studio_roadmap`):
+
+- `Studio document listing unavailable category=<c>`, where `<c>` is
+  `deadline`, `protocol`, `auth`, `not_installed`, `rate_limited` or `http`; and
+- `Studio document listing outcome=found|absent` at `DEBUG`, when GitHub
+  answers.
+
+Document names and paths stay out of these records.
+
 ### 2026-12-25: Event log reads
 
 `ishiban.event_log_api` reports a change in whether the index can be read, and
