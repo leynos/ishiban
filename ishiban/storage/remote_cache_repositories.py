@@ -1,4 +1,13 @@
-"""Read and reconcile cached access evidence for workspace repositories."""
+"""Read and reconcile cached access evidence for workspace repositories.
+
+``studio_service`` reads repository rows and statuses. ``studio_github`` reconciles
+access and records GraphQL quota, and ``studio_roadmap_reads`` records quota too.
+``reconcile_repository_access`` applies one decision per cached repository in a
+single transaction on the ``RemoteCacheStore``, so a failure applies none of them.
+It exchanges ``RepositoryAccess`` and ``RepositoryRecord`` values from
+``ishiban/github_facts.py``, and ADR 0021 keeps this SQL behind the
+``ishiban/storage/remote_cache*`` boundary.
+"""
 
 import typing as typ
 
