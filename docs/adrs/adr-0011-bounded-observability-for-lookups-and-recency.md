@@ -614,8 +614,8 @@ operator tell the causes apart:
 - `Roadmap exporter unavailable category=unreadable`
   (`ishiban.roadmap_exporter`);
 - `Roadmap summary unavailable category=malformed_export`
-  (`ishiban.studio_payloads`), when a stored export does not decode and
-  the roadmap picker therefore shows no totals or ready tasks;
+  (`ishiban.studio_payloads`), when a stored export does not decode and the
+  roadmap picker therefore shows no totals or ready tasks;
 - `Roadmap export not saved reason=access`
   (`ishiban.storage.remote_cache_roadmaps`), when the App cannot read the
   repository by the time the result is stored, usually because access ended
