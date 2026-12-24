@@ -176,27 +176,45 @@ async def test_missed_deadline_is_reported(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A read that cannot finish in time is counted as unavailable and late."""
+    timeout = asyncio.timeout
+    deadlines: list[asyncio.Timeout] = []
+
+    def record(delay: float | None) -> asyncio.Timeout:
+        """Keep each deadline, so that the test decides when it passes.
+
+        Returns
+        -------
+        asyncio.Timeout
+            The deadline that the reader asked for.
+        """
+        deadlines.append(timeout(delay))
+        return deadlines[-1]
 
     async def stall(_session_id: str, _revision: int) -> SessionHistory:
-        """Never answer within the deadline.
+        """Pass the reader's deadline, then never answer.
+
+        A short real deadline could also end the storage reads that come first.
 
         Returns
         -------
         SessionHistory
             Not reached.
         """
+        deadlines[0].reschedule(asyncio.get_running_loop().time())
         await asyncio.Event().wait()
         return visible_history("child")
 
     async with opened_store(tmp_path) as store:
         reads, revision = await child_reads(store, stall, events=READ_EVENTS)
-        # The owner read starts its equal deadline later, so the outer one wins.
-        reader = SessionHistoryReader(reads, deadline_seconds=0.05)
+        reader = SessionHistoryReader(reads)
         caplog.clear()
-        with counted_reads(
-            "session_history.cache_miss",
-            "session_history.unavailable",
-            "session_history.deadline",
+        with (
+            mock.patch.object(asyncio, "timeout", record),
+            counted_reads(
+                "session_history.cache_miss",
+                "session_history.unavailable",
+                "session_history.deadline",
+            ),
         ):
             result = await reader.read("child", revision)
     assert result.reason == "deadline", "Name the missed deadline."
