@@ -120,8 +120,8 @@ Accept the following adapter responsibilities, each at its current boundary.
 - `apply_turn_event` copies the decoded projection, applies the typed plan,
   and preserves legacy items and unknown fields; it retains the documented
   malformed-item treatment and input immutability.
-- `_turn_fields` encodes the shared optional turn shape, including camel-case
-  keys, omitted unavailable fields and the bounded failed-turn error.
+- `encode_turn_fields` encodes the shared optional turn shape, including
+  camel-case keys, omitted unavailable fields and the bounded failed-turn error.
 - `public_session` computes the full-set multiset revision and the
   deterministic bounded preview over wire-named fields, as
   [ADR 006](adr-0006-public-turn-previews-and-cursors.md) defines. The revision

@@ -837,7 +837,7 @@ session identifiers.
   limit. `turn_evidence.ambiguous` counts lookups with an ID that more than one
   turn supplies. The last four also produce a debug record that names only the
   category. Storage returns the limit in `TurnEvidence.limit`, and the history
-  route reports it through `ReadEvents.evidence_limited`.
+  query service reports it through `ReadEvents.evidence_limited`.
 
 Supply only supported activity, agent, recency and native background reads.
 Each accepts an external session ID and an opaque integer cache revision. Cache
@@ -4246,7 +4246,14 @@ its own reader as `ReadCapabilities.history`; it receives the external session
 ID and returns facts with that same ID. `SessionReads` checks the ID and fences
 the connection before `session_history.SessionHistoryReader` substitutes the
 public ID. A missing owner or capability never reaches another provider.
-`SessionHistoryResource` publishes the board workspace and these outcomes:
+`session_conversations.SessionConversations` then joins the retained turn facts
+and rechecks the board revision and connection generation. It returns a
+`Conversation`, the confirmed history with its turn evidence, only after that
+recheck, so an unconfirmed result has no path to a response. It imports no HTTP
+or storage adapter; reuse it wherever a whole conversation is published.
+`SessionHistoryResource` parses the request, checks the workspace, calls
+`forget` for `refresh=1`, maps the status and renders. It publishes the board
+workspace and these outcomes:
 
 - HTTP 200 for messages, or for a verified empty history without entries;
 - HTTP 404 for an absent session or one without a registered owner;
@@ -4261,6 +4268,12 @@ session on another machine. Never use a missing total to reject a reply. If an
 earlier Lody release omits `hasMore`, the adapter compares `total` with
 `returned`; a reply with neither is invalid.
 
+`history_facts.py` holds `msgspec` structs rather than dataclasses because the
+Lody adapter decodes wire messages straight into `HistoryMessage` and
+`HistoryAuthor`, the reader replaces the session ID with
+`msgspec.structs.replace`, and the route encodes entries with
+`msgspec.to_builtins`. A second set of types would only copy these fields.
+
 `SessionHistoryReader` allows two concurrent reads, separate from the budget of
 other live reads. One 30-second deadline covers both the wait for a slot and
 the read. `SessionReads.isolated(slots=..., timeout=...)` derives that separate
@@ -4273,33 +4286,40 @@ message text. `read` is a cached query: it may fill this in-memory cache, but
 it writes nothing to the journal or the activity sidecar. The route calls the
 separate `forget` command for `refresh=1`, which drops the cached entry and its
 timer and stops a load that is already running from filling the cache. LRU
-eviction also cancels displaced timers. The constructor takes the cache clock
-and the deadline, and `LodyHistoryReader` accepts a replacement for its bounded
-CLI runner. The reader tracks only the two concurrent load tokens allowed by
-its semaphore and lets the newest read for a key populate the cache. The worker
-queries retained turn rows for at most 250 explicit visible `author.turnId`
-values, scoped to the selected workspace, session and board revision. It checks
-the revision after the query. A two-mebibyte UTF-8 budget bounds the combined
-requested IDs. The reader returns public facts and sorted IDs that cannot be
-resolved uniquely; an exceeded ID, byte or row limit suppresses all requested
-IDs. The browser rejects these IDs before considering even current public turn
-facts, then matches remaining rows by exact user or assistant turn ID. It never
-infers outcomes from message text. This query serves only the selected session
-viewer and does not mutate the journal. `turn_fields.encode_turn_fields` is the
-only encoder of the public turn shape. It omits a duration that JavaScript
-cannot represent, bounds failed errors and, on request, preserves an empty
-stored error. The projection writer stores its output, which snapshots, replay
-and session detail serve unchanged, and the history route calls it to render
-retained turns. It performs no database access; do not write a second turn
-encoder. `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for
-these exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
-`store.enrichment`, so the history reader has its own boundary without adding
-a public method to `Store`. Its `read` method checks initialization, opens one
+eviction also cancels displaced timers. The constructor takes the cache clock, a
+`TimerScheduler` for expiry and the deadline. The scheduler receives a delay
+and a callback and returns an `ExpiryTimer` with `cancel`; it defaults to the
+running event loop's `call_later`. A test that injects the clock must inject
+the scheduler too, so that both follow the same time. `LodyHistoryReader`
+accepts a replacement for its bounded CLI runner. The reader tracks only the
+two concurrent load tokens allowed by its semaphore and lets the newest read
+for a key populate the cache.
+
+The worker queries retained turn rows for at most 250 explicit visible
+`author.turnId` values, scoped to the selected workspace, session and board
+revision. It checks the revision after the query. A two-mebibyte UTF-8 budget
+bounds the combined requested IDs. The lookup returns typed turn facts and
+sorted IDs that cannot be resolved uniquely; an exceeded ID, byte or row limit
+suppresses all requested IDs. The route publishes these IDs as
+`undecoratedTurnIds`, and the browser rejects them before considering even
+current public turn facts, then matches remaining rows by exact user or
+assistant turn ID. It never infers outcomes from message text. This query
+serves only the selected session viewer and does not mutate the journal.
+`turn_fields.encode_turn_fields` is the only encoder of the public turn shape.
+It omits a duration that JavaScript cannot represent, bounds failed errors and,
+on request, preserves an empty stored error. The projection writer stores its
+output, which snapshots, replay and session detail serve unchanged, and the
+history route calls it to render retained turns. It performs no database
+access; do not write a second turn encoder.
+`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
+exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding a
+public method to `Store`. Its `read` method checks initialization, opens one
 read transaction per lookup and raises `StorageUnavailableError` when the
 journal cannot be read; reuse it only for the session history reader. It returns
 `history_facts.TurnEvidence`: typed `domain.Turn` facts by turn ID, the IDs to
 leave undecorated and the limit met, if any. It logs nothing itself.
-`session_history_api.TurnEvidenceReader` is the protocol that the route depends
+`session_conversations.TurnEvidenceReader` is the port that the service depends
 on, so a test can supply another source of retained turns.
 
 The browser side lives in `src/ui/session-viewer/`. `application.tsx` mounts
