@@ -610,7 +610,10 @@ operator tell the causes apart:
   (`ishiban.studio_roadmap`), where `<c>` is `deadline`, `protocol`, `auth`,
   `not_installed`, `rate_limited`, `http`, `storage` or `os`, and `<r>` is
   `head`, `main` or `release`. A storage failure outside the revision's own
-  read, such as in the access check, is `category=storage` without `revision`;
+  read, such as in the access check, is `category=storage` without `revision`.
+  A read that succeeds or finds nothing leaves
+  `Studio roadmap read outcome=<o> revision=<r>` at `DEBUG`, where `<o>` is
+  `refreshed` or `absent`, because absence is a normal result;
 - `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
   (`ishiban.roadmap_exporter`), where `<c>` is `deadline`, `os`, `oversized`,
   `stream`, `signal`, `exit` or `format`, and `<o>` is `final` or `transient`;
