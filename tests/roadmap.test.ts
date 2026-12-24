@@ -57,7 +57,12 @@ it.each([
   expect(task?.title).toBe('Annotate the baseline.');
 });
 
-it.each(['1. Run checks', '1) Run checks'])('ends a wrapped title before the ordered item "%s"', (item) => {
+it.each([
+  '1. Run checks',
+  '1) Run checks',
+  '01. Run checks',
+  '001) Run checks'
+])('ends a wrapped title before the ordered item "%s"', (item) => {
   const [task] = outline(`- [ ] 1.2.3 Ship\n    ${item}\n    2. Publish`);
   expect(task?.title).toBe('Ship');
   expect(task?.lines).toEqual(['- [ ] 1.2.3 Ship', `    ${item}`, '    2. Publish']);

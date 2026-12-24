@@ -38,8 +38,9 @@ function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]):
     section: headings.map((h) => h.heading.replace(/^#+\s+/, '')).join(' / ')
   };
 }
-// As in Markdown, only an ordered item numbered 1 interrupts a paragraph.
-const titleEnd = /^(?:Requires\b|Depends on:|Prerequisites?:|1[.)]\s)/i;
+// As in Markdown, only an ordered item numbered 1 interrupts a paragraph. Its
+// number may have leading zeros, up to nine digits in all.
+const titleEnd = /^(?:Requires\b|Depends on:|Prerequisites?:|0{0,8}1[.)]\s)/i;
 /** Join only hard-wrapped top-level task title lines. */
 function wrappedTitle(lines: string[], first: string | undefined) {
   const title = [first];
