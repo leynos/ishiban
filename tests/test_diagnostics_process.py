@@ -7,6 +7,7 @@ path.
 
 import asyncio
 import pathlib
+import signal
 import sys
 
 import pytest
@@ -67,3 +68,64 @@ async def test_child_stays_within_the_flush_deadline() -> None:
     assert elapsed < CHILD_DEADLINE_SECONDS, (
         "The child must finish well within the deadline even with a stuck handler."
     )
+
+
+# Fill the pipe, so that records wait in the queue, then stop as an operator would.
+_BURST = 500
+_STOPPING = f"""
+import signal
+from ishiban import diagnostics
+
+with diagnostics.owned_stderr_handler():
+    for index in range({_BURST}):
+        diagnostics.get_logger("ishiban.collector").warning(f"n={{index}} " + "x" * 400)
+    print("stopping", flush=True)
+    signal.raise_signal(signal.SIGTERM)
+"""
+
+
+async def _stop_with_a_paused_reader() -> asyncio.subprocess.Process:
+    """Start a child whose standard error nobody reads yet.
+
+    Returns
+    -------
+    asyncio.subprocess.Process
+        The child, which has queued every record and is stopping.
+    """
+    # A small limit keeps asyncio from reading the whole stream ahead of the test.
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-c",
+        _STOPPING,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        limit=1,
+    )
+    if process.stdout is None:
+        pytest.fail("The pipe carries the readiness line.")
+    async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
+        await process.stdout.readexactly(len("stopping\n"))
+    return process
+
+
+@pytest.mark.asyncio
+async def test_a_slow_reader_receives_every_record() -> None:
+    """A pause longer than one flush does not lose accepted records."""
+    process = await _stop_with_a_paused_reader()
+    await asyncio.sleep(3)
+    _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
+    assert stderr.count(b"[WARN] n=") == _BURST, "Wait for the reader to resume."
+    assert process.returncode == -signal.SIGTERM, "Keep the signal's exit status."
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_reader_does_not_hang_the_command() -> None:
+    """Shutdown stays bounded, so the remaining records are lost."""
+    process = await _stop_with_a_paused_reader()
+    try:
+        async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
+            status = await process.wait()
+    finally:
+        _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
+    assert status == -signal.SIGTERM, "End by the signal, not by the test."
+    assert stderr.count(b"[WARN] n=") < _BURST, "The pipe must have been full."
