@@ -77,6 +77,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/github_transport.py",
     "ishiban/health_api.py",
     "ishiban/health_projection.py",
+    "ishiban/history_cache.py",
     "ishiban/history_facts.py",
     "ishiban/history_time.py",
     "ishiban/inspector_api.py",

@@ -229,8 +229,9 @@ This page locates the proof of concept's runtime components and verification.
   catalogue reads run outside it. Each sweep pages at most 64 candidates of
   each kind, and rotation offsets advance only after a sweep succeeds.
 - `ishiban/session_history.py` reads bounded visible history for one selected
-  session revision through its registered owner, with its own slots, deadline
-  and cache. `ishiban/history_facts.py` holds the provider-neutral messages and
+  session revision through its registered owner, with its own slots and
+  deadline. `ishiban/history_cache.py` holds a few recent replies until they
+  expire. `ishiban/history_facts.py` holds the provider-neutral messages and
   their checks, `ishiban/lody_history.py` runs and decodes the Lody command, and
   `ishiban/session_conversations.py` joins retained turns to that history and
   publishes it only while the selection still holds, and

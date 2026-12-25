@@ -62,9 +62,11 @@ target. The journal port rejects storage imports. Its health types belong to
 `ishiban.source_health`. Review any new warning before extending a group. The
 `reads` group includes `provider_sweep`. Direct imports of storage or
 diagnostics fail the gate. Supply typed projections through `SessionQueries`
-and reporting callbacks through `ReadEvents`. The `peer_enrichment` group
-forbids logging and storage dependencies. It delegates guarded writes to
-`enrichment_commands`.
+and reporting callbacks through `ReadEvents`. Give `ReadEvents` one callback
+for each kind of record, such as a history failure. Report a new result of an
+existing kind as another category of its callback, not as another field. The
+`peer_enrichment` group forbids logging and storage dependencies. It delegates
+guarded writes to `enrichment_commands`.
 
 Hecate checks explicit external prefixes. The same gate runs
 `tests/test_policy_imports.py` with exact per-module allowlists for the
@@ -4278,8 +4280,10 @@ Lody adapter decodes wire messages straight into `HistoryMessage` and
 other live reads. One 30-second deadline covers both the wait for a slot and
 the read. `SessionReads.isolated(slots=..., timeout=...)` derives that separate
 budget while sharing ownership, fences and events; reuse it when an operation
-must not take permits from the other reads. The reader owns an eight-entry,
-fifteen-second visible-history cache. The key includes the owner and its
+must not take permits from the other reads. The reader owns a `HistoryCache`
+from `history_cache.py`, which keeps eight replies for fifteen seconds each and
+needs no other session service. The reader decides what may be cached and
+reports each reply that a new one displaces. The key includes the owner and its
 connection generation, so a rebound or reconnected session never reuses earlier
 messages. Its timer callback retains only the selection key and expiry, never
 message text. `read` is a cached query: it may fill this in-memory cache, but
