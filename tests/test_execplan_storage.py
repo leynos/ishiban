@@ -75,30 +75,32 @@ async def warm_studio(
 @pytest.mark.parametrize(
     "outcome",
     [
-        pytest.param((sqlite3.SQLITE_BUSY, "unavailable"), id="locked"),
-        pytest.param((sqlite3.SQLITE_CORRUPT, "found"), id="damaged"),
+        pytest.param((storage_error(sqlite3.SQLITE_BUSY), "unavailable"), id="locked"),
+        pytest.param((storage_error(sqlite3.SQLITE_CORRUPT), "found"), id="damaged"),
+        pytest.param((OSError("private detail"), "unavailable"), id="unreadable"),
+        pytest.param((TimeoutError("private detail"), "unavailable"), id="too-slow"),
     ],
 )
-async def test_a_lookup_reports_a_lock_and_recovers_from_damage(
+async def test_a_lookup_reports_failed_storage_and_recovers_from_damage(
     warm_studio: StudioService,
     caplog: pytest.LogCaptureFixture,
     step: str,
-    outcome: tuple[int, str],
+    outcome: tuple[Exception, str],
 ) -> None:
     """Fail the access check, or the quota write after GitHub has answered."""
-    code, result = outcome
+    failure, result = outcome
     before = warm_studio.cache.engine
     failing = mock.AsyncMock(
-        side_effect=[storage_error(code), *[mock.DEFAULT] * 9],
+        side_effect=[failure, *[mock.DEFAULT] * 9],
         wraps=getattr(studio_service, step),
     )
     with mock.patch.object(studio_service, step, failing):
         response = await warm_studio.get_execplan(_REPO, "1.2.3")
     drain()
-    is_locked = result == "unavailable"
-    assert response.result == result, "Only a lock leaves the plan unknown."
-    assert warm_studio.cache.is_open_on(before) is is_locked, "Rebuild for damage."
+    is_unavailable = result == "unavailable"
+    assert response.result == result, "Only damage can be repaired."
+    assert warm_studio.cache.is_open_on(before) is is_unavailable, "Rebuild for damage."
     records = [r for r in caplog.records if r.name == "ishiban.studio_execplan"]
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.WARNING, _WARNING)
-    ] * is_locked, "Name the category once, and never the detail."
+    ] * is_unavailable, "Name the category once, and never the detail."

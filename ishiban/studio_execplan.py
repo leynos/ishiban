@@ -160,13 +160,14 @@ def reports_failed_storage[**P](
         """
         try:
             return await lookup(*args, **kwargs)
-        except (SQLAlchemyError, OSError) as error:
-            return _unavailable(error)
+        except SQLAlchemyError, OSError:
+            # The lookup handles GitHub's own failures, so this one is storage.
+            return _unavailable("storage")
 
     return _lookup
 
 
-def _unavailable(error: Exception) -> StudioResponse:
+def _unavailable(category: str) -> StudioResponse:
     """Record why a lookup failed without disclosing its detail.
 
     Returns
@@ -174,9 +175,7 @@ def _unavailable(error: Exception) -> StudioResponse:
     StudioResponse
         A result that the browser may retry.
     """
-    LOGGER.warning(
-        "Studio plan lookup unavailable category=%s", failure_category(error)
-    )
+    LOGGER.warning("Studio plan lookup unavailable category=%s", category)
     return StudioResponse({}, "unavailable")
 
 
@@ -256,7 +255,7 @@ class ExecPlans:
             async with asyncio.timeout(12):
                 plan = await self._find(number)
         except (GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            return _unavailable(error)
+            return _unavailable(failure_category(error))
         outcome = "absent" if plan is None else "found"
         LOGGER.debug("Studio plan lookup outcome=%s", outcome)
         return StudioResponse({
