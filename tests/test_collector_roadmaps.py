@@ -3,17 +3,20 @@
 import asyncio
 import dataclasses as dc
 import functools
+import time
 import typing as typ
 from unittest import mock
 
 import msgspec
 import pytest
+from roadmap_worker_support import scripted_studio
 from studio_support import stub_lody_catalogues, studio_transport
 
 from ishiban import collector_roadmaps
 from ishiban.collector_roadmaps import (
     RepositoryEvents,
     RoadmapAccess,
+    RoadmapSchedule,
     collect_pass,
     roadmap_worker,
 )
@@ -57,7 +60,9 @@ async def test_collector_warms_a_separate_api_before_the_first_read(
         documents = Roadmaps("ws-1", worker.cache, config.exporter)
         publisher = functools.partial(documents.collect, transport)
         await collect_pass(
-            worker, RoadmapCollection(RepositoryEvents(transport), publisher)
+            worker,
+            RoadmapCollection(RepositoryEvents(transport), publisher),
+            time.monotonic,
         )
         assert calls.count("/graphql") == 2, "Prewarm without an API request."
         document = await api.get_roadmap("leynos/ishiban", refresh=False)
@@ -133,9 +138,11 @@ def _linked(*names: str, **facts: typ.Unpack[_Facts]) -> LinkedRepositories:
 async def test_one_unavailable_repository_does_not_block_the_next() -> None:
     """A denied repository is skipped and an upstream timeout is isolated."""
     linked = _linked("a/b", "a/c", denied=frozenset({"a/d"}))
-    studio = mock.Mock(discover_repositories=mock.AsyncMock(return_value=linked))
+    studio = scripted_studio(mock.AsyncMock(return_value=linked))
     publisher = mock.AsyncMock(side_effect=[TimeoutError(), True])
-    await collect_pass(studio, RoadmapCollection(mock.AsyncMock(), publisher))
+    await collect_pass(
+        studio, RoadmapCollection(mock.AsyncMock(), publisher), time.monotonic
+    )
     assert publisher.await_args_list == [mock.call("a/b"), mock.call("a/c")], (
         "Preserve successful siblings and never admit a denied repository."
     )
@@ -164,11 +171,8 @@ async def test_only_a_confirmed_loss_forgets_the_validator(
 ) -> None:
     """An outage resumes from the saved validator, while relinking starts afresh."""
     present = _linked("a/b")
-    studio = mock.Mock(
-        discover_repositories=mock.AsyncMock(
-            side_effect=[present, present, interruption, present, present]
-        )
-    )
+    answers = [present, present, interruption, present, present]
+    studio = scripted_studio(mock.AsyncMock(side_effect=answers))
     feed = mock.Mock(changes=mock.AsyncMock(return_value=Changes("etag", ())))
     publisher = mock.AsyncMock(return_value=True)
     collection = RoadmapCollection(feed, publisher)
@@ -267,7 +271,7 @@ async def test_worker_owns_discovery_through_shutdown(
     started = asyncio.Event()
     stopped = asyncio.Event()
 
-    async def discover(_studio: StudioService, _collection: RoadmapCollection) -> None:
+    async def discover(*_: object) -> None:
         """Keep discovery in flight until the owner cancels it."""
         started.set()
         try:
@@ -283,3 +287,36 @@ async def test_worker_owns_discovery_through_shutdown(
             await started.wait()
     assert stopped.is_set(), "Shutdown must wait for worker cleanup."
     transport.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_caller_supplies_the_time_of_every_pass(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test can run three passes at chosen times without waiting."""
+    done = asyncio.Event()
+    clock, pauses = mock.Mock(side_effect=[0.0, 899.0, 900.0]), []
+
+    async def sleep(seconds: float) -> None:
+        """Return at once, but hold the worker after its third pass."""
+        pauses.append(seconds)
+        if len(pauses) == 3:
+            done.set()
+            await asyncio.Event().wait()
+
+    studio = scripted_studio(mock.AsyncMock(return_value=_linked("a/b")))
+    collect = mock.AsyncMock(return_value=True)
+    events = mock.Mock(changes=mock.AsyncMock(return_value=None))
+    monkeypatch.setattr(collector_roadmaps, "StudioService", lambda _: studio)
+    monkeypatch.setattr(collector_roadmaps, "RepositoryEvents", lambda _: events)
+    monkeypatch.setattr(
+        collector_roadmaps, "Roadmaps", lambda *_: mock.Mock(collect=collect)
+    )
+    access = RoadmapAccess(mock.AsyncMock(), tmp_path)
+    schedule = RoadmapSchedule(clock, sleep, pause_seconds=7)
+    async with roadmap_worker(access, mock.Mock(workspace_id="ws"), "slug", schedule):
+        async with asyncio.timeout(3):
+            await done.wait()
+    assert pauses == [7, 7, 7], "Pause between passes for the given time."
+    assert collect.await_count == 2, "Publish first, and again after 900 seconds."
+    assert events.changes.await_count == 1, "Read the feed before the deadline."

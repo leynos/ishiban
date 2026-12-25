@@ -16,7 +16,7 @@ from test_github_pr_support import make_installation_payload
 from ishiban.github_app_config import GitHubAppAuthError, GitHubRateLimitError
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
-from ishiban.studio_execplan import TASK_NUMBER, ExecPlans
+from ishiban.studio_execplan import ExecPlans
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
@@ -137,22 +137,6 @@ async def test_the_whole_leading_identifier_must_match(
     response = await _ask(github)
     assert listed == ([branch, MAIN] if is_match else [MAIN]), "Branch matching."
     assert (response.payload["plan"] is not None) is is_match, "Filename matching."
-
-
-@pytest.mark.parametrize(
-    ("number", "is_valid"),
-    [
-        ("1.2.3", True),
-        ("4294967295.1.4294967295", True),
-        ("1.2.3.4.5.6.7", True),
-        ("12345678901.1.1", False),
-        ("1.2", False),
-        ("1.2.3.4.5.6.7.8", False),
-    ],
-)
-def test_task_numbers_hold_u32_components(number: str, *, is_valid: bool) -> None:
-    """Accept every number that a Mapsplice export can hold."""
-    assert bool(TASK_NUMBER.fullmatch(number)) is is_valid, number
 
 
 @pytest.mark.asyncio

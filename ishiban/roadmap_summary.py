@@ -1,48 +1,51 @@
-"""Project cached roadmap evidence into picker totals and actionable anchors."""
+"""Decide how far a roadmap has progressed and which of its tasks can start.
 
+The functions take and return plain values. ``roadmap_picker`` decodes a stored
+export into them and formats the result for the browser.
+"""
+
+import dataclasses as dc
 import typing as typ
-
-import msgspec
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-class _Node(msgspec.Struct):
-    """Decode only the prerequisites and source state needed for readiness."""
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapNode:
+    """Hold only the prerequisites and source state needed for readiness."""
 
     number: str | None = None
     state: str = "open"
     requires: tuple[str, ...] = ()
     external_requires: tuple[object, ...] = ()
-    details: tuple[_Node, ...] = ()
-    tasks: tuple[_Node, ...] = ()
-    steps: tuple[_Node, ...] = ()
+    details: tuple[RoadmapNode, ...] = ()
+    tasks: tuple[RoadmapNode, ...] = ()
+    steps: tuple[RoadmapNode, ...] = ()
 
 
-class Publication(msgspec.Struct):
-    """Ignore prose, which can be large and never enters the picker."""
+@dc.dataclass(frozen=True, slots=True)
+class Publication:
+    """Leave out the prose, which can be large and never affects readiness."""
 
-    phases: tuple[_Node, ...]
+    phases: tuple[RoadmapNode, ...]
 
 
-def decode_publication(raw: str | None) -> Publication | None:
-    """Read a stored export, which an older exporter may have written.
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapStanding:
+    """What one roadmap proves by itself, for example one ready task of eight.
 
-    Returns
-    -------
-    Publication or None
-        None without an export, or for one that has no readable phases.
+    ``is_unverified`` means that a task waits only for another project, whose
+    state this roadmap cannot show.
     """
-    if not raw:
-        return None
-    try:
-        return msgspec.json.decode(raw, type=Publication)
-    except msgspec.DecodeError:
-        return None
+
+    done: int
+    total: int
+    ready: tuple[str, ...]
+    is_unverified: bool
 
 
-def _completed(node: _Node) -> cabc.Iterator[str]:
+def _completed(node: RoadmapNode) -> cabc.Iterator[str]:
     """Visit checked details independently of their parent.
 
     Yields
@@ -56,7 +59,7 @@ def _completed(node: _Node) -> cabc.Iterator[str]:
         yield from _completed(child)
 
 
-def _finished(group: cabc.Sequence[_Node]) -> bool:
+def _finished(group: cabc.Sequence[RoadmapNode]) -> bool:
     """Check a step or phase, excluding empty groups.
 
     Returns
@@ -67,7 +70,7 @@ def _finished(group: cabc.Sequence[_Node]) -> bool:
     return bool(group) and all(t.state == "done" for t in group)
 
 
-def _tasks(phases: tuple[_Node, ...], complete: set[str]) -> list[_Node]:
+def _tasks(phases: tuple[RoadmapNode, ...], complete: set[str]) -> list[RoadmapNode]:
     """Index finished groups for dependencies such as Requires 1.2.
 
     Returns
@@ -75,7 +78,7 @@ def _tasks(phases: tuple[_Node, ...], complete: set[str]) -> list[_Node]:
     list
         Top-level tasks in source order.
     """
-    tasks: list[_Node] = []
+    tasks: list[RoadmapNode] = []
     for phase in phases:
         start = len(tasks)
         for step in phase.steps:
@@ -88,33 +91,14 @@ def _tasks(phases: tuple[_Node, ...], complete: set[str]) -> list[_Node]:
     return tasks
 
 
-def _progress(tasks: list[_Node]) -> str:
-    """Format completion like the browser, rounding a half up.
+def roadmap_standing(publication: Publication) -> RoadmapStanding:
+    """Judge one publication without requesting remote data.
 
     Returns
     -------
-    str
-        For example, one task of eight is ``1/8 · 13%``.
+    RoadmapStanding
+        For example, one independent open task is ready.
     """
-    done = sum(task.state == "done" for task in tasks)
-    total = len(tasks)
-    percent = (200 * done + total) // (2 * total) if total else 0
-    return f"{done}/{total} · {percent}%"
-
-
-def roadmap_summary(
-    publication: Publication | None, fallback: str | None
-) -> dict[str, object]:
-    """Summarize one accessible publication without requesting remote data.
-
-    Returns
-    -------
-    dict
-        For example, one independent open task yields a ready anchor.
-        Unknown upstream revisions remain unverified until the ledger opens.
-    """
-    if publication is None:
-        return {"roadmapProgress": fallback, "roadmapReady": []}
     complete: set[str] = set()
     tasks = _tasks(publication.phases, complete)
     for task in tasks:
@@ -122,10 +106,11 @@ def roadmap_summary(
     candidates = [
         t for t in tasks if t.state == "open" and complete.issuperset(t.requires)
     ]
-    return {
-        "roadmapProgress": _progress(tasks),
-        "roadmapReady": [
+    return RoadmapStanding(
+        done=sum(task.state == "done" for task in tasks),
+        total=len(tasks),
+        ready=tuple(
             t.number for t in candidates if t.number and not t.external_requires
-        ],
-        "roadmapUnverified": any(t.external_requires for t in candidates),
-    }
+        ),
+        is_unverified=any(t.external_requires for t in candidates),
+    )

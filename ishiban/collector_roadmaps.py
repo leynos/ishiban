@@ -1,6 +1,8 @@
-"""Drive one read-only roadmap worker for the lifetime of a collector.
+"""Publish linked roadmaps in the background for the lifetime of a collector.
 
-The worker shares the Studio cache directory with the API. Its event cursor
+The worker shares the Studio cache directory with the API. It refreshes the
+cached links and access, publishes exports and rebuilds a damaged file, but it
+never writes to GitHub, Lody or the observation journal. Its event cursor
 is private to this process, so a restart always rechecks the current head.
 ``cli.collect_workspace`` enters ``roadmap_worker`` once as a workspace
 companion, outside the observer's reconnect loop.
@@ -39,7 +41,18 @@ if typ.TYPE_CHECKING:
 
 LOGGER = diagnostics.get_logger("ishiban.collector_roadmaps")
 _FAILURES = (GitHubAppError, ValueError, OSError, SQLAlchemyError, msgspec.DecodeError)
-_POLL_SECONDS = 300
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapSchedule:
+    """Supply the worker's time, for example a fake clock in a test."""
+
+    clock: cabc.Callable[[], float] = time.monotonic
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    pause_seconds: float = 300
+
+
+_SCHEDULE = RoadmapSchedule()
 
 
 class _Repository(msgspec.Struct):
@@ -110,20 +123,24 @@ class RepositoryEvents:
 async def collect_pass(
     studio: StudioService,
     collection: RoadmapCollection,
-    clock: cabc.Callable[[], float] = time.monotonic,
+    clock: cabc.Callable[[], float],
 ) -> None:
-    """Check linked repositories, once more if the cache file was damaged.
+    """Check linked repositories, once more if the cache file was replaced.
 
     ``clock`` supplies the seconds that date each checkpoint. A rebuilt cache
-    has no access evidence and no exports, so the second attempt discovers the
-    repositories again and publishes each one. If that attempt finds damage
-    too, the next pass starts from the empty cache.
+    has no exports, so the second attempt publishes each roadmap again. If the
+    file is replaced then too, the next pass starts from the empty cache.
     """
     for _attempt in range(2):
-        if await _check_linked(studio, collection, clock):
-            return
-        # The rebuild dropped every export, whichever attempt it followed.
-        _retire(collection, lambda _: True)
+        await studio.initialize()
+        engine = studio.cache.engine
+        try:
+            if await _check_linked(studio, collection, clock):
+                return
+        finally:
+            # Discovery can replace the file too, and a rebuild can itself fail.
+            if not studio.cache.is_open_on(engine):
+                _retire(collection, lambda _: True)
 
 
 def _retire(
@@ -149,13 +166,15 @@ async def _check_linked(
     Returns
     -------
     bool
-        False if a check found a damaged cache, which is then rebuilt.
+        False if discovery or a check replaced a damaged cache.
     """
+    engine = studio.cache.engine
     linked = await studio.discover_repositories()
+    if not studio.cache.is_open_on(engine):
+        return False
     if linked.discovery is not Discovery.AUTHORITATIVE:
         LOGGER.warning(f"Roadmap repository discovery {linked.discovery.value}.")
     _retire(collection, linked.has_lost)
-    engine = studio.cache.engine
     for repository in sorted(linked.accessible):
         try:
             if not await collection.check(repository, clock()):
@@ -199,7 +218,11 @@ class RoadmapAccess:
         )
 
 
-async def _run(config: StudioServiceConfig, transport: GitHubAppTransport) -> None:
+async def _run(
+    config: StudioServiceConfig,
+    transport: GitHubAppTransport,
+    schedule: RoadmapSchedule,
+) -> None:
     """Run immediately and keep the same cursor across observer reconnects."""
     studio = StudioService(config)
     try:
@@ -209,17 +232,20 @@ async def _run(config: StudioServiceConfig, transport: GitHubAppTransport) -> No
         )
         while True:
             try:
-                await collect_pass(studio, collection)
+                await collect_pass(studio, collection, schedule.clock)
             except _FAILURES as error:
                 _log_unavailable("discovery", error)
-            await asyncio.sleep(_POLL_SECONDS)
+            await schedule.sleep(schedule.pause_seconds)
     finally:
         await studio.close()
 
 
 @contextlib.asynccontextmanager
 async def roadmap_worker(
-    access: RoadmapAccess, store: Store, selector: str
+    access: RoadmapAccess,
+    store: Store,
+    selector: str,
+    schedule: RoadmapSchedule = _SCHEDULE,
 ) -> cabc.AsyncIterator[None]:
     """Own one worker for a workspace, reaping it before GitHub closes.
 
@@ -229,7 +255,7 @@ async def roadmap_worker(
         The lifetime of the supervisor run, across every source reconnect.
     """
     config = access.studio_config(store.workspace_id, selector)
-    task = observed_task(_run(config, access.transport), "roadmaps")
+    task = observed_task(_run(config, access.transport, schedule), "roadmaps")
     try:
         yield
     finally:

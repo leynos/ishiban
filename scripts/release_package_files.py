@@ -121,6 +121,8 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/roadmap_examples.py",
     "ishiban/roadmap_exporter.py",
     "ishiban/roadmap_files.py",
+    "ishiban/roadmap_picker.py",
+    "ishiban/roadmap_plans.py",
     "ishiban/roadmap_profile.py",
     "ishiban/roadmap_prompt_api.py",
     "ishiban/roadmap_render.py",
