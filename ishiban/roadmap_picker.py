@@ -1,8 +1,15 @@
 """Translate a stored roadmap export into the browser's picker fields."""
 
+import dataclasses as dc
+
 import msgspec
 
-from ishiban.roadmap_summary import Publication, RoadmapStanding, roadmap_standing
+from ishiban.roadmap_summary import (
+    Publication,
+    RoadmapGraph,
+    RoadmapStanding,
+    roadmap_standing,
+)
 
 
 def decode_publication(raw: str | None) -> Publication | None:
@@ -34,6 +41,28 @@ def _progress(standing: RoadmapStanding) -> str:
     return f"{done}/{total} · {percent}%"
 
 
+def _graph_fields(graph: RoadmapGraph) -> dict[str, object]:
+    """Write the graph as ``RoadmapGraph`` in ``studio-contracts.ts`` reads it.
+
+    Returns
+    -------
+    dict
+        For example, ``{"groups": {"1": ["1.1.1"]}, "tasks": [...]}``.
+    """
+    return {
+        "groups": {number: list(tasks) for number, tasks in graph.groups.items()},
+        "tasks": [
+            {
+                "number": task.number,
+                "state": task.state,
+                "requires": list(task.requires),
+                "external_requires": [dc.asdict(s) for s in task.external_requires],
+            }
+            for task in graph.tasks
+        ],
+    }
+
+
 def picker_fields(
     publication: Publication | None, fallback: str | None
 ) -> dict[str, object]:
@@ -49,7 +78,7 @@ def picker_fields(
         return {"roadmapProgress": fallback, "roadmapReady": []}
     standing = roadmap_standing(publication)
     return {
-        "roadmapGraph": msgspec.to_builtins(standing.graph),
+        "roadmapGraph": _graph_fields(standing.graph),
         "roadmapProgress": _progress(standing),
         "roadmapReady": list(standing.ready),
         "roadmapUnverified": standing.is_unverified,
