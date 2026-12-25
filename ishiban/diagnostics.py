@@ -94,6 +94,7 @@ _INFO_LOGGERS = (
     "ishiban.activity_enrichment",
     "ishiban.collector_log",
     "ishiban.collector_roadmaps",
+    "ishiban.event_log_api",
     "ishiban.stale_active_reconciler",
 )
 _WARNING_LOGGERS = (

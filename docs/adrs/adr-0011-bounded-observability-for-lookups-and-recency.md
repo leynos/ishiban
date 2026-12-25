@@ -769,11 +769,8 @@ not each refused request:
 - `operation=event_log.read outcome=recovered` is an INFO record.
 
 The page reads once for each request that a person makes, and any other client
-may poll, so a record for each refusal could repeat. `serve` prints the INFO
-record only once it has its own handler, which
-[#182](https://github.com/leynos/ishiban/issues/182) adds. Until then a
-recovery is not visible, although the warning is. Counters remain deferred, as
-above.
+may poll, so a record for each refusal could repeat. `serve` prints both
+records. Counters remain deferred, as above.
 
 ### 2026-12-25: Uneven roadmap tables
 

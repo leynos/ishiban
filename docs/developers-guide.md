@@ -3675,13 +3675,13 @@ first two of these, and builds the handler for the third:
   `diagnostics.get_logger(name)` so only the boundary imports Femtologging.
 - **Level policy.** Femtologging loggers keep their own level and never inherit
   a parent's, so `configure_levels()` names every Ishiban logger: the
-  collector, its enrichment, reconciliation and roadmap workers at INFO, and
-  every other logger at WARNING. The list is `known_logger_names()`, and both
-  commands apply all of it. Add a new logger there.
-  `tests/test_diagnostics_ownership.py` fails when a module imports `logging`,
-  imports Femtologging outside the boundary, or acquires an unlisted name. It
-  can read only a direct `diagnostics.get_logger(...)` call, so it also rejects
-  an imported or renamed `get_logger`.
+  collector, its enrichment, reconciliation, roadmap and event log workers, and
+  the event log route at INFO, and every other logger at WARNING. The list is
+  `known_logger_names()`, and both commands apply all of it. Add a new logger
+  there. `tests/test_diagnostics_ownership.py` fails when a module imports
+  `logging`, imports Femtologging outside the boundary, or acquires an unlisted
+  name. It can read only a direct `diagnostics.get_logger(...)` call, so it
+  also rejects an imported or renamed `get_logger`.
 - **Handler lifecycle.** `ishiban/command_diagnostics.py` owns this part.
   `collect` and `serve` each run inside its `owned_stderr_handler()`, which
   attaches one bounded stderr handler to the Femtologging root, never on

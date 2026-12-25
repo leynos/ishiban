@@ -8,7 +8,6 @@ exist only in this adapter.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
 import falcon
@@ -16,7 +15,7 @@ import falcon
 from ishiban import diagnostics
 from ishiban.event_log import LogQuery, LogUnavailableError
 
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = diagnostics.get_logger("ishiban.event_log_api")
 _MAX_FILTER = 256
 
 if typ.TYPE_CHECKING:
@@ -121,6 +120,6 @@ class EventLogResource:
             return
         cause = error.__cause__ if isinstance(error.__cause__, Exception) else error
         _LOGGER.warning(
-            "operation=event_log.read outcome=unavailable error_class=%s",
-            diagnostics.source_failure_category(cause),
+            "operation=event_log.read outcome=unavailable "
+            f"error_class={diagnostics.source_failure_category(cause)}"
         )
