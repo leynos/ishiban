@@ -12,12 +12,12 @@ from http import HTTPStatus
 import falcon
 
 from ishiban.protocol import ProtocolError
+from ishiban.roadmap_plans import TASK_NUMBER
 from ishiban.roadmap_resolution import (
     RoadmapRevision,
     UnknownRevisionError,
     parse_revision,
 )
-from ishiban.studio_execplan import TASK_NUMBER
 from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:

@@ -310,6 +310,18 @@ The encoder writes wire keys, so the architecture policy groups it with
 `ishiban/public_projection.py` and not with the policy modules. Domain, policy
 and port modules cannot import it.
 
+### 2026-12-25: roadmap picker translation
+
+`ishiban/roadmap_summary.py` judges a roadmap from frozen dataclasses and
+returns counts, ready task numbers and a flag. It imports no codec.
+`ishiban/roadmap_picker.py` decodes a stored export into those values and
+writes the browser's keys and progress label. The architecture policy gives it
+a group of its own, which the roadmap decisions cannot import.
+
+`ishiban/roadmap_plans.py` holds the rules that match branches and files to a
+task. `ishiban/studio_execplan.py` keeps the GitHub queries and response
+records.
+
 ## References
 
 - [PR #9][pr-9] records the original Domain Architecture finding and the POC

@@ -371,11 +371,18 @@ prefixes = [
   "ishiban.roadmap_collection",
   "ishiban.roadmap_context",
   "ishiban.roadmap_examples",
+  "ishiban.roadmap_plans",
   "ishiban.roadmap_profile",
   "ishiban.roadmap_resolution",
   "ishiban.roadmap_summary",
 ]
 allowed = ["roadmap_facts", "codec"]
+
+# Translates stored exports for the picker, so the summary stays free of codecs.
+[[tool.hecate.groups]]
+name = "roadmap_picker"
+prefixes = ["ishiban.roadmap_picker"]
+allowed = ["roadmap_picker", "roadmap_facts", "codec"]
 
 # Only prompt rendering and its endpoint use these engines.
 [[tool.hecate.groups]]
@@ -427,6 +434,7 @@ allowed = [
   "roadmap_github",
   "studio_rows",
   "roadmap_facts",
+  "roadmap_picker",
   "prompt_rendering",
   "prompt_bank",
   "templates",
