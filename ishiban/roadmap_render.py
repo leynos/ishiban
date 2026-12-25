@@ -7,6 +7,7 @@ template with ``validate_template`` before saving it. Every operation that can
 grow text checks its size first, so a small template cannot exhaust memory.
 """
 
+import contextlib
 import re
 import typing as typ
 
@@ -200,7 +201,11 @@ def _environment() -> ImmutableSandboxedEnvironment:
     ImmutableSandboxedEnvironment
         A fresh renderer without shared variables.
     """
-    env = ImmutableSandboxedEnvironment(autoescape=False, undefined=StrictUndefined)
+    # Constant folding retries every filter below each one, so a chain of 190
+    # took over a second to compile. It never changes the rendered text.
+    env = ImmutableSandboxedEnvironment(
+        autoescape=False, undefined=StrictUndefined, optimized=False
+    )
     env.globals.clear()
     env.filters.clear()
     env.filters.update(_FILTERS, **{_CONCAT: _concat})
@@ -265,25 +270,42 @@ def _compile(
         r"(?m)^[ \t]*(\{%(?:(?!%\}).)*%\}|\{#(?:(?!#\}).)*#\})[ \t]*\n", r"\1", body
     )
     env = _environment()
-    tree = env.parse(body)
-    _validate(tree)
-    _BoundConcatenation().visit(tree)
+    with _explains_nesting():
+        tree = env.parse(body)
+        _validate(tree)
+        _BoundConcatenation().visit(tree)
     return defaults, tree, env
 
 
+@contextlib.contextmanager
+def _explains_nesting() -> cabc.Iterator[None]:
+    """Refuse a template that Jinja or Python cannot process for its depth.
+
+    Jinja recurses into each nested expression or block. Python also limits
+    nested calls to 200, and each filter in a chain adds one. For example, 400
+    chained filters are refused and do not fail the request.
+
+    Yields
+    ------
+    None
+        Control while one compilation stage runs.
+    """
+    try:
+        yield
+    except RecursionError, SyntaxError:
+        problem("The template nests too deeply. Use fewer chained filters or blocks.")
+
+
 def _load(env: ImmutableSandboxedEnvironment, tree: nodes.Template) -> Template:
-    """Compile a checked tree, explaining one that Python itself refuses.
+    """Compile a checked tree to Python.
 
     Returns
     -------
     jinja2.Template
         The template, ready to generate text.
     """
-    try:
+    with _explains_nesting():
         return env.from_string(tree)
-    except SyntaxError:
-        # Python limits nested calls to 200, and each filter in a chain adds one.
-        problem("The template nests too deeply. Use fewer chained filters.")
 
 
 def validate_template(source: str) -> None:
