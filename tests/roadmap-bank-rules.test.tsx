@@ -42,7 +42,7 @@ function mount(drafts = new Map<string, SavedDraft>()) {
     catalogue: undefined,
     commandParents: []
   };
-  return render(<Draft {...{context, task, drafts}} path="docs/roadmap.md" />);
+  return render(<Draft {...{context, task, drafts}} suggestions={[]} path="docs/roadmap.md" />);
 }
 /** Read the visible prompt. */
 function prompt() {
