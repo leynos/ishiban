@@ -1,6 +1,7 @@
 /** @file Check that late or mismatched Studio responses never replace current data. */
 import {expect, it, mock} from 'bun:test';
-import {act, render, renderHook, screen} from '@testing-library/react';
+import {act, render, renderHook, screen, waitFor} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {useRead} from '../src/ui/use-studio-read';
 import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
@@ -45,6 +46,32 @@ it.each([
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt').value;
   expect(prompt).toContain('Implement roadmap milestone 4.2.1.');
   expect(prompt).not.toContain('Foreign');
+});
+
+it('reads the details of checked issues one at a time', async () => {
+  installStudioFetchMock();
+  const answer = globalThis.fetch;
+  let inFlight = 0;
+  let peak = 0;
+  const requested: string[] = [];
+  const slow = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://localhost');
+    if (url.pathname !== '/api/v1/studio/issue') return answer(input, init);
+    requested.push(url.searchParams.get('number') ?? '');
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    await Bun.sleep(5);
+    inFlight -= 1;
+    return answer(input, init);
+  };
+  globalThis.fetch = Object.assign(slow, {preconnect: () => null});
+  render(<StudioPage isDemo={false} />);
+  await waitFor(() => expect(requested).toEqual(['104']));
+  await waitFor(() => expect(inFlight).toBe(0));
+  await userEvent.setup().click(screen.getByLabelText('Select issue #108 for bundle'));
+  await waitFor(() => expect(requested).toEqual(['104', '104', '108']));
+  await waitFor(() => expect(inFlight).toBe(0));
+  expect(peak).toBe(1);
 });
 
 const Frame = Schema.Struct({name: Schema.String});

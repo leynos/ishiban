@@ -1,4 +1,5 @@
 /** @file Extract a conservative task outline from Markdown when export is unavailable. */
+import {trackIndentation} from './roadmap-indentation';
 import {sourceLines, taskRequirements} from './roadmap-requirements';
 export interface Section {
   level: number;
@@ -82,9 +83,9 @@ function pushHeading(headings: Section[], match: RegExpExecArray) {
   headings.push(section);
   return section;
 }
-/** Do not treat fenced examples as real headings or tasks. */
-function classify(row: {literal: boolean; line: string}) {
-  if (row.literal) return {};
+/** Do not treat fenced or indented examples as real headings or tasks. */
+function classify(row: {literal: boolean; line: string}, isCode: (line: string) => boolean) {
+  if (row.literal || isCode(row.line)) return {};
   return {section: heading.exec(row.line), match: checkbox.exec(row.line)};
 }
 /** Exclude vault source markers from introductory paragraphs. */
@@ -100,11 +101,12 @@ export function outline(markdown: string) {
   const tasks: Task[] = [];
   const headings: Section[] = [];
   const rows = [...sourceLines({markdown})];
+  const isCode = trackIndentation();
   let intro: Section | undefined;
   let skip = 0;
   for (const [i, row] of rows.entries()) {
     if (i < skip) continue;
-    const {section, match} = classify(row);
+    const {section, match} = classify(row, isCode);
     if (section) intro = pushHeading(headings, section);
     else if (match) {
       intro = undefined;

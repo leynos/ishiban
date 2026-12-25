@@ -3,20 +3,11 @@ import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {preview} from './command-parent-support';
+import {emptyBank, scope, task} from './roadmap-draft-support';
 import {Draft, type SavedDraft} from '../src/ui/issue-studio/roadmap-draft';
 
 const originalFetch = globalThis.fetch;
-const scope = {repository: 'team/project', workspaceId: 'ws'};
-const task = {anchor: '2.2.1', title: 'Ship', done: false, lines: ['- [ ] 2.2.1 Ship'], requires: [], section: 'Phase'};
-const bank = {
-  ...scope,
-  revision: '1',
-  templates: {Implement: 'Template'},
-  builtins: ['Implement'],
-  template: 'Implement',
-  options: '',
-  references: []
-};
+const bank = {...emptyBank, templates: {Implement: 'Template'}, builtins: ['Implement'], template: 'Implement'};
 
 afterEach(() => {
   cleanup();

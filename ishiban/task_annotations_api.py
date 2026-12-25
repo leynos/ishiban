@@ -15,7 +15,7 @@ import msgspec
 
 from ishiban import task_annotation_policy as annotation_policy
 from ishiban.annotation_sse import AnnotationBroadcaster
-from ishiban.request_body import read_bounded_body
+from ishiban.request_body import is_json_content_type, read_bounded_body
 from ishiban.task_annotations_app import (
     TaskAnnotationCommand,
     TaskAnnotationCoordinator,
@@ -40,18 +40,6 @@ class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=Tr
     task_id: str = msgspec.field(name="taskId")
     status: str | msgspec.UnsetType | None = msgspec.UNSET
     note: str | msgspec.UnsetType = msgspec.UNSET
-
-
-def _is_json_content_type(content_type: str | None) -> bool:
-    """Accept application/json requests with or without media parameters.
-
-    Returns
-    -------
-    bool
-        Whether the declared media type is ``application/json``.
-    """
-    media_type = (content_type or "").partition(";")[0].strip().lower()
-    return media_type == "application/json"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -95,7 +83,7 @@ class TaskAnnotationsResource:
         falcon.HTTPConflict
             If the workspace has reached its bounded annotation limit.
         """
-        if not _is_json_content_type(req.content_type):
+        if not is_json_content_type(req.content_type):
             raise falcon.HTTPUnsupportedMediaType
         body = await read_bounded_body(
             req,

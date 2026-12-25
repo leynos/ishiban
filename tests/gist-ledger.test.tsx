@@ -57,6 +57,14 @@ it.each([
   expect(statusTotals()).toEqual(['1 done', '0 in flight', '1 blocked', '1 ready']);
 });
 
+it('draws the same completed share for the roadmap and its phase', () => {
+  mount();
+  const rail = screen.getByRole('complementary', {name: 'Roadmap catalogue'});
+  const bars = [...rail.querySelectorAll<HTMLElement>('.progress-fill')];
+  expect(bars.map((bar) => bar.style.width)).toEqual(['33%', '33%']);
+  expect(within(rail).getByText('1/3')).toBeTruthy();
+});
+
 it('combines a query with a filter and explains an empty ledger', async () => {
   const user = mount();
   const field = screen.getByRole('searchbox', {name: 'Filter roadmap items'});

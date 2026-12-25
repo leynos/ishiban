@@ -25,6 +25,30 @@ it('keeps ordered tasks and details, ignoring fenced examples', () => {
   expect(tasks[1]?.lines.at(-1)).toContain('released');
 });
 
+it.each([
+  ['a paragraph', ['Example:', '', '    - [ ] 9.9.9 Example only', '']],
+  ['a heading', ['## Build', '    - [ ] 9.9.9 Example only']],
+  ['a tab', ['Example:', '', '\t- [ ] 9.9.9 Example only', '']],
+  ['a list item', ['- Notes', '', '      - [ ] 9.9.9 Example only', '']],
+  ['a finished list', ['- Notes', '', 'Example:', '', '    - [ ] 9.9.9 Example only', '']]
+])('ignores a task in indented code after %s', (_place, example) => {
+  const tasks = outline([...example, '- [ ] 1.1.1 Ship', '    - [ ] Evidence'].join('\n'));
+  expect(tasks.map((task) => task.anchor)).toEqual(['1.1.1']);
+  expect(tasks[0]?.lines).toEqual(['- [ ] 1.1.1 Ship', '    - [ ] Evidence']);
+});
+
+it.each([
+  ['three spaces', ['   - [ ] 1.1.1 Ship']],
+  ['a bullet', ['- Group', '  - [ ] 1.1.1 Ship']],
+  ['a wide bullet', ['-   Group', '', '    - [ ] 1.1.1 Ship']],
+  ['a wrapped bullet', ['- Group', 'continued', '  - [ ] 1.1.1 Ship']],
+  ['an ordered item', ['10. Group', '', '    - [ ] 1.1.1 Ship']],
+  ['nested bullets', ['- Phase', '  - Step', '    - [ ] 1.1.1 Ship']],
+  ['another task', ['- Group', '  - [ ] 1.1.0 First', '  - [ ] 1.1.1 Ship']]
+])('keeps an indented task under %s', (_place, lines) => {
+  expect(outline(lines.join('\n')).at(-1)?.anchor).toBe('1.1.1');
+});
+
 it('keeps only the selected task, its wrapped title and both numbered introductions', () => {
   const source = [
     '# Roadmap',

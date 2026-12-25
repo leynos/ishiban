@@ -309,13 +309,18 @@ function Feedback({locked, state}: {locked: boolean; state: EditorState}) {
 }
 /**
  * Load portable configuration for one selected task.
+ * After a failed read, an edited prompt stays available without the template controls.
  * @param props Workspace, source facts and the editable draft surface.
  * @returns A scoped template editor or a visible read error.
  */
 export function PromptBank(props: Props) {
   const frame = useRead(endpoint(props.repository), Bank);
   if (!frame) return <section role="status">Loading templates…</section>;
-  if (frame.data?.repository !== props.repository || frame.data.workspaceId !== props.workspace)
-    return <section role="alert">Cannot load project templates. Check the local configuration and reload.</section>;
+  if (frame.data?.repository !== props.repository || frame.data.workspaceId !== props.workspace) {
+    const alert = (
+      <section role="alert">Cannot load project templates. Check the local configuration and reload.</section>
+    );
+    return props.locked ? props.children(alert) : alert;
+  }
   return <Editor initial={frame.data} props={props} />;
 }

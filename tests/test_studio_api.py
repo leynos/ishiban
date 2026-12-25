@@ -250,6 +250,9 @@ async def _check_roadmap(client: testing.ASGIConductor) -> None:
     assert (await client.get(f"{roadmap}?repo=other/team")).status_code == 404, (
         "Reject unlinked roadmap requests."
     )
+    for query in ("", "?repo=bad"):
+        invalid = await client.get(f"{roadmap}{query}")
+        assert invalid.status_code == 400, "Name an owner and a repository."
     document = await client.get(f"{roadmap}?repo=leynos/ishiban")
     assert document.status_code == 200, "Read a linked roadmap."
     assert document.json["export"]["format_version"] == 2, "Use the installed exporter."

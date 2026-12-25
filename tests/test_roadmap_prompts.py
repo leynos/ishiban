@@ -4,19 +4,21 @@ import re
 import shlex
 import tracemalloc
 import typing as typ
+from unittest import mock
 
 import msgspec
 import pytest
 from falcon import testing
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from ishiban import roadmap_render
 from ishiban.api import AppConfig, create_app
 from ishiban.roadmap_context import Task, facts
 from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_profile import check_bank
-from ishiban.roadmap_render import Preview, _shell_quote, render
+from ishiban.roadmap_render import Preview, _shell_quote, render, validate_template
 from ishiban.storage import Store
 from tests.roadmap_prompt_support import prompt_client
 
@@ -317,6 +319,51 @@ def test_concatenation_stops_before_building_oversized_text(
     finally:
         tracemalloc.stop()
     assert peak < 5_000_000, "Refuse the text without building all of it."
+
+
+def test_concatenation_stops_before_evaluating_every_operand() -> None:
+    """Filtered operands each allocate, so refuse the join part-way through."""
+    calls = 0
+
+    def _count(value: object) -> str:
+        """Return the filtered text while counting evaluations.
+
+        Returns
+        -------
+        str
+            The unchanged text.
+        """
+        nonlocal calls
+        calls += 1
+        return str(value)
+
+    long = msgspec.convert({**_FACTS, "block": "x" * 100_000}, type=Task)
+    source = "{{ " + " ~ ".join(["(task.block | code)"] * 40) + " }}"
+    with (
+        mock.patch.dict(roadmap_render._FILTERS, code=_count),
+        pytest.raises(ValueError, match="Concatenated text is too long"),
+    ):
+        render("team/project", _preview(source, task=long))
+    assert calls == 2, "Stop at the first join that passes the limit."
+
+
+@given(count=st.integers(min_value=2, max_value=600))
+@settings(max_examples=20, deadline=None)
+def test_concatenation_keeps_every_operand_in_order(count: int) -> None:
+    """A long join must neither lose text nor exceed Python's nesting limit."""
+    source = "{{ " + " ~ ".join(f"'{index},'" for index in range(count)) + " }}"
+    rendered = render("team/project", _preview(source))
+    expected = "".join(f"{index}," for index in range(count))
+    assert rendered["prompt"] == f"{expected}\n", "Join every value in order."
+
+
+def test_deeply_nested_filters_are_rejected() -> None:
+    """Python cannot compile this template, so refuse to save or render it."""
+    source = "{{ branch" + " | code" * 250 + " }}"
+    with pytest.raises(ValueError, match="nests too deeply"):
+        validate_template(source)
+    with pytest.raises(ValueError, match="nests too deeply"):
+        render("team/project", _preview(source))
 
 
 def test_short_concatenation_keeps_its_text() -> None:

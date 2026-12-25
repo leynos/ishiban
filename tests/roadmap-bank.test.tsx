@@ -3,14 +3,13 @@ import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {PromptBank} from '../src/ui/issue-studio/prompt-bank';
+import {scope, task} from './roadmap-draft-support';
 
 const original = globalThis.fetch;
 afterEach(() => {
   cleanup();
   globalThis.fetch = original;
 });
-const scope = {repository: 'team/project', workspaceId: 'ws'};
-const task = {anchor: '2.2.1', title: 'Ship', done: false, lines: ['- [ ] 2.2.1 Ship'], requires: [], section: 'Phase'};
 /** Mount a fresh editor for the same source revision. */
 function mount() {
   return render(
