@@ -157,6 +157,21 @@ it('hides a phase with notes when a filter removes all its tasks', () => {
   expect(screen.queryByRole('cell', {name: 'Translate exports'})).toBeNull();
 });
 
+it.each([
+  ['step note', 'all', ['Step note'], 0],
+  ['absent', 'all', [], 0],
+  ['', 'ready', [], 1]
+] as const)('finds a step without tasks beside one with tasks for "%s" and %s', (query, filter, cells, tasks) => {
+  const [phase] = withoutTasks().phases;
+  const [worked] = tableRoadmap().phases[0]?.steps ?? [];
+  if (!phase || !worked) throw new Error('Expected a phase with a step');
+  const steps = [{...worked, entries: [], trailing: []}, ...phase.steps.map((step) => ({...step, number: '1.2'}))];
+  const data = {...tableRoadmap(), phases: [{...phase, steps}]};
+  render(<Ledger data={data} controls={gistControls(data, '1.1.1')} filters={{query, filter}} />);
+  expect(screen.queryAllByRole('cell').map((cell) => cell.textContent)).toEqual([...cells]);
+  expect(screen.queryAllByRole('button', {name: /^1\.1\.\d /})).toHaveLength(tasks);
+});
+
 it('gives column headers to a table nested below a trailing note', () => {
   const table = {header: ['Nested'], rows: [['Inner cell']]};
   const inner = {key: null, value: '', entries: [], table};

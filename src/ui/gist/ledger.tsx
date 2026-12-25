@@ -154,7 +154,7 @@ function visibleSteps(phase: Phase, index: Index, filters: Filters) {
     return isShown ? [{step, tasks}] : [];
   });
 }
-/** Hide a phase whose tasks were all filtered out, but not one that only has notes. */
+/** Show a phase for any step that matches. Without one, show it only if it has notes and no tasks. */
 function isPhaseShown(phase: Phase, steps: readonly unknown[], filters: Filters) {
   if (steps.length > 0) return true;
   return phase.steps.every((step) => step.tasks.length === 0) && showsNotes(phase, phaseText(phase), filters);
