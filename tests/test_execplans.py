@@ -16,7 +16,7 @@ from test_github_pr_support import make_installation_payload
 from ishiban.github_app_config import GitHubAppAuthError, GitHubRateLimitError
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
-from ishiban.studio_execplan import ExecPlans
+from ishiban.studio_execplan import ExecPlans, reports_failed_storage
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
@@ -211,21 +211,30 @@ async def test_the_service_stores_the_quota_that_a_lookup_used(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("outcome", "category"),
+    ("outcome", "quota", "category"),
     [
-        (_response({}, errors=[{"message": "secret"}]), "protocol"),
-        (TimeoutError(), "deadline"),
-        (GitHubAppAuthError("secret"), "auth"),
-        (GitHubRateLimitError("secret"), "rate_limited"),
+        (_response({}, errors=[{"message": "secret"}]), None, "protocol"),
+        (TimeoutError(), None, "deadline"),
+        (GitHubAppAuthError("secret"), None, "auth"),
+        (GitHubRateLimitError("secret"), None, "rate_limited"),
+        (_response({}), TimeoutError("secret"), "storage"),
+        (_response({}), OSError("secret"), "storage"),
     ],
-    ids=["graphql-errors", "timeout", "auth", "rate-limit"],
+    ids=["graphql-errors", "timeout", "auth", "rate-limit", "slow-write", "write"],
 )
 async def test_a_failed_lookup_is_unavailable_and_logged(
-    caplog: pytest.LogCaptureFixture, outcome: object, category: str
+    caplog: pytest.LogCaptureFixture,
+    outcome: object,
+    quota: Exception | None,
+    category: str,
 ) -> None:
-    """One warning names a fixed category and nothing about the request."""
+    """One warning names a fixed category and nothing about the request.
+
+    A failed quota write is a storage failure, even when it timed out.
+    """
     github = mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=[outcome]))
-    response = await _ask(github)
+    record_quota = mock.AsyncMock(side_effect=quota)
+    response = await reports_failed_storage(_ask)(github, record_quota)
     drain()
     assert response.result == "unavailable", "A failure is not an absence."
     records = [r for r in caplog.records if r.name == LOGGER_NAME]

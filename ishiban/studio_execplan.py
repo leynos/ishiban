@@ -205,12 +205,19 @@ class ExecPlans:
         ------
         ValueError
             If GitHub returned partial or foreign data.
+        OSError
+            If storage timed out. A ``TimeoutError`` would read as the lookup's
+            own deadline, which instead cancels a write that is still waiting.
         """
         owner, name = self.repository.split("/")
         result = await self.transport.execute_graphql(
             owner, query, variables={"owner": owner, "name": name, **values}
         )
-        await self.record_quota(result.rate_limit)
+        try:
+            await self.record_quota(result.rate_limit)
+        except TimeoutError as error:
+            message = "The quota was not stored in time."
+            raise OSError(message) from error
         frame = msgspec.json.decode(result.body, type=_Frame)
         repo = frame.data.repository
         # GitHub keeps the owner's spelling; the Studio's name is lower case.
