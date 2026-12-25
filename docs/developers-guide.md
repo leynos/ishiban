@@ -2623,6 +2623,11 @@ The Studio service owns its clients and cache for one API worker. See the
 - Read Studio data through `readStudio` in `src/studio-contracts.ts`. It never
   uses the browser's HTTP cache, rejects a response that is not OK, and decodes
   the body with the caller's Effect schema.
+- `useRead` in `src/ui/use-studio-read.ts` wraps `readStudio` for a component.
+  It aborts on a change of URL and never returns an older URL's frame.
+- `src/ui/issue-studio/issue-studio.tsx` reads the workspace projections and
+  chooses the repository. `issue-ledger.tsx` reads that repository's issues and
+  owns their filters and selection.
 - `commandParents` in `src/ui/issue-studio/command-parents.ts` offers only
   sessions whose upstream identity the board proves for the original Lody
   provider and this workspace. A command copies the upstream ID. The public ID
