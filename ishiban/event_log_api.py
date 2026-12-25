@@ -8,12 +8,15 @@ exist only in this adapter.
 """
 
 import dataclasses as dc
+import logging
 import typing as typ
 
 import falcon
 
+from ishiban import diagnostics
 from ishiban.event_log import LogQuery, LogUnavailableError
 
+_LOGGER = logging.getLogger(__name__)
 _MAX_FILTER = 256
 
 if typ.TYPE_CHECKING:
@@ -83,6 +86,7 @@ class EventLogResource:
     def __init__(self, log: EventLog) -> None:
         """Bind the local read port."""
         self._log = log
+        self._is_available = True
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Read a page, for example GET /api/v1/event-log?q=failed.
@@ -100,6 +104,23 @@ class EventLogResource:
         )
         resp.set_header("Cache-Control", "no-store")
         try:
-            resp.media = _frame(await self._log.page(query))
+            page = await self._log.page(query)
         except LogUnavailableError as error:
+            self._report(error)
             raise falcon.HTTPServiceUnavailable(retry_after=5) from error
+        self._report()
+        resp.media = _frame(page)
+
+    def _report(self, error: LogUnavailableError | None = None) -> None:
+        """Log only a change, however often someone reads a missing index."""
+        if self._is_available is (error is None):
+            return
+        self._is_available = error is None
+        if error is None:
+            _LOGGER.info("operation=event_log.read outcome=recovered")
+            return
+        cause = error.__cause__ if isinstance(error.__cause__, Exception) else error
+        _LOGGER.warning(
+            "operation=event_log.read outcome=unavailable error_class=%s",
+            diagnostics.source_failure_category(cause),
+        )

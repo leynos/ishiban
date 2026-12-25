@@ -17,6 +17,7 @@ its own read-only connection. ``open_log`` binds the two for the ``Store``.
 import asyncio
 import dataclasses as dc
 import typing as typ
+import uuid
 
 import msgspec
 import sqlalchemy as sa
@@ -30,7 +31,7 @@ from ishiban.storage.database import (
     sidecar_database_url,
 )
 from ishiban.storage.event_log_reader import LogReader, read_checkpoint
-from ishiban.storage.log_search import document
+from ishiban.storage.log_search import WORDS_TABLE, document
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import string_field
 
@@ -50,6 +51,8 @@ _OCCURRENCES: dict[str, Occurrence] = {
     "turn.started": "turn-started",
     "turn.finished": "turn-finished",
 }
+# Raise the version when the tables change. An older index is built again.
+_VERSION = 1
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS progress (workspace TEXT PRIMARY KEY, cursor INTEGER)",
     """CREATE TABLE IF NOT EXISTS states (
@@ -60,7 +63,7 @@ _SCHEMA = (
         kind TEXT, title TEXT, detail TEXT, repository TEXT, config TEXT)""",
     "CREATE INDEX IF NOT EXISTS chronology ON entries(workspace, id)",
     "CREATE INDEX IF NOT EXISTS by_session ON entries(workspace, session)",
-    "CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(body)",
+    WORDS_TABLE,
 )
 
 
@@ -140,15 +143,25 @@ class LogWriter:
         """
         try:
             async with self._lock, self._index.begin() as db:
-                if not self._ready:
-                    for statement in _SCHEMA:
-                        await db.exec_driver_sql(statement)
+                await self._prepare(db)
                 cursor, pending = await self._advance(db)
         except (SQLAlchemyError, msgspec.DecodeError, OSError) as error:
             raise LogIndexError(self._indexed) from error
         self._ready = True
         self._indexed = cursor
         return pending
+
+    async def _prepare(self, db: AsyncConnection) -> None:
+        """Create the tables once, first dropping those of another version."""
+        if self._ready:
+            return
+        version = (await db.exec_driver_sql("PRAGMA user_version")).scalar()
+        if version != _VERSION:
+            for table in ("progress", "states", "entries", "words"):
+                await db.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
+            self._indexed = None
+        for statement in (*_SCHEMA, f"PRAGMA user_version={_VERSION}"):
+            await db.exec_driver_sql(statement)
 
     async def _advance(self, db: AsyncConnection) -> tuple[int, bool]:
         """Commit evidence, search documents and progress together.
@@ -368,6 +381,11 @@ def open_log(journal: AsyncEngine, workspace: str) -> SidecarLog:
         A writable engine for the collector and a read-only one for the API.
     """
     url = sidecar_database_url(journal.url, ".log.sqlite3")
+    if url.database in {None, "", ":memory:"}:
+        # Two private databases would never meet, so name one for both sides.
+        # Each side keeps its connection open, so the database lasts as long.
+        query = {"mode": "memory", "cache": "shared", "uri": "true"}
+        url = url.set(database=f"file:event-log-{uuid.uuid4().hex}", query=query)
     return SidecarLog(
         LogWriter(journal, create_engine(url), workspace),
         LogReader(create_read_only_engine(url), workspace),
