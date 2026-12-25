@@ -6,12 +6,18 @@ path.
 """
 
 import asyncio
+import os
 import pathlib
 import signal
 import sys
+import time
+import typing as typ
 
 import pytest
 from serve_process_support import finish
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 CHILD = pathlib.Path(__file__).with_name("blocked_sink_process.py")
 # The flush barrier has a fixed two-second deadline; allow a generous margin for
@@ -84,8 +90,10 @@ with diagnostics.owned_stderr_handler():
 """
 
 
-async def _stop_with_a_paused_reader() -> asyncio.subprocess.Process:
+async def _stop_with_a_paused_reader(stderr: int) -> asyncio.subprocess.Process:
     """Start a child whose standard error nobody reads yet.
+
+    Pass ``asyncio.subprocess.PIPE``, or a descriptor that the test owns.
 
     Returns
     -------
@@ -98,7 +106,7 @@ async def _stop_with_a_paused_reader() -> asyncio.subprocess.Process:
         "-c",
         _STOPPING,
         stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+        stderr=stderr,
         limit=1,
     )
     if process.stdout is None:
@@ -111,21 +119,44 @@ async def _stop_with_a_paused_reader() -> asyncio.subprocess.Process:
 @pytest.mark.asyncio
 async def test_a_slow_reader_receives_every_record() -> None:
     """A pause longer than one flush does not lose accepted records."""
-    process = await _stop_with_a_paused_reader()
+    process = await _stop_with_a_paused_reader(asyncio.subprocess.PIPE)
     await asyncio.sleep(3)
     _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
     assert stderr.count(b"[WARN] n=") == _BURST, "Wait for the reader to resume."
     assert process.returncode == -signal.SIGTERM, "Keep the signal's exit status."
 
 
+@pytest.fixture
+def unread_pipe() -> cabc.Iterator[tuple[typ.BinaryIO, int]]:
+    """Own a pipe that asyncio does not watch.
+
+    Some asyncio versions report an exit only after each of their own pipes
+    closes, which an unread pipe never does.
+
+    Yields
+    ------
+    tuple
+        The reader, and the descriptor that the test must close after use.
+    """
+    unread, write_end = os.pipe()
+    with os.fdopen(unread, "rb") as reader:
+        yield reader, write_end
+
+
 @pytest.mark.asyncio
-async def test_a_stalled_reader_does_not_hang_the_command() -> None:
+async def test_a_stalled_reader_does_not_hang_the_command(
+    unread_pipe: tuple[typ.BinaryIO, int],
+) -> None:
     """Shutdown stays bounded, so the remaining records are lost."""
-    process = await _stop_with_a_paused_reader()
+    reader, write_end = unread_pipe
     try:
-        async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
-            status = await process.wait()
+        process = await _stop_with_a_paused_reader(write_end)
     finally:
-        _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
-    assert status == -signal.SIGTERM, "End by the signal, not by the test."
-    assert stderr.count(b"[WARN] n=") < _BURST, "The pipe must have been full."
+        os.close(write_end)
+    started = time.monotonic()
+    await finish(process, CHILD_DEADLINE_SECONDS)
+    elapsed = time.monotonic() - started
+    stderr = await asyncio.to_thread(reader.read)
+    assert process.returncode == -signal.SIGTERM, "End by the signal, not by the test."
+    assert elapsed < 12, "Allow eight seconds, and four for a loaded host."
+    assert 0 < stderr.count(b"[WARN] n=") < _BURST, "The pipe must have been full."

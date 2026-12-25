@@ -207,6 +207,32 @@ def test_records_of_one_phase_wait_for_delivery(
     assert messages == ["probe"], "Drain before the phase query too."
 
 
+def test_shutdown_waits_at_most_eight_seconds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Flushes that all time out end at the documented limit."""
+    now = [0.0]
+
+    def pass_time(seconds: float) -> bool:
+        """Advance the clock and report a flush that timed out.
+
+        Returns
+        -------
+        bool
+            Always ``False``.
+        """
+        now[0] += seconds
+        return False
+
+    root = mock.Mock(flush_handlers=lambda: pass_time(2.0))
+    handler = mock.Mock(close=mock.Mock(side_effect=lambda: pass_time(1.0)))
+    clock = mock.Mock(monotonic=lambda: now[0], sleep=pass_time)
+    monkeypatch.setattr(diagnostics, "get_logger", lambda _name: root)
+    monkeypatch.setattr(diagnostics, "time", clock)
+    diagnostics.shut_down(handler)
+    monkeypatch.undo()
+    handler.close.assert_called_once_with()
+    assert 5.0 < now[0] <= 8.0, "Keep trying for five seconds, then stop."
+
+
 def test_a_slow_flush_is_repeated() -> None:
     """One timed-out flush does not fail a test on a loaded host."""
     flush = mock.Mock(side_effect=[False, False, True])

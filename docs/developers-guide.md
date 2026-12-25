@@ -3684,13 +3684,14 @@ things:
   an imported or renamed `get_logger`.
 - **Handler lifecycle.** `collect` and `serve` each run inside
   `owned_stderr_handler()`, which attaches one bounded stderr handler to the
-  Femtologging root, never on import. It repeats Femtologging's two-second
-  flush for up to five seconds, then closes the handler on every exit path,
-  including a failed startup. Uvicorn sends SIGTERM again after a graceful
-  stop, which would end the process before a `finally` block. The owner
-  therefore closes the handler on SIGTERM and then lets the default action end
-  the process, so the exit status does not change. A second SIGTERM ends the
-  process at once. It leaves an ignored signal, or another handler, in place.
+  Femtologging root, never on import. On every exit path, including a failed
+  startup, it repeats Femtologging's two-second flush and then closes the
+  handler. It starts no flush after five seconds, so the whole shutdown takes
+  at most about eight. Uvicorn sends SIGTERM again after a graceful stop, which
+  would end the process before a `finally` block. The owner therefore closes
+  the handler on SIGTERM and then lets the default action end the process, so
+  the exit status does not change. A second SIGTERM ends the process at once.
+  It leaves an ignored signal, or another handler, in place.
   `tests/test_serve_diagnostics.py` checks this with real processes.
 
 Design constraints that must hold:
