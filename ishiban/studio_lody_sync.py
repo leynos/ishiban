@@ -5,6 +5,7 @@ import typing as typ
 
 from ishiban.read_failure import read_failure_category
 from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark
+from ishiban.storage.remote_cache_watermarks import put_failed_watermark
 
 MAX_BACKOFF_SECONDS = 900
 PARTIAL_ACCESS = "partial"
@@ -102,7 +103,8 @@ async def record_sync_failure(
     failures = 1 if previous is None else previous.consecutive_failures + 1
     delay = backoff_seconds(failures, retry_after_seconds)
     now = store.clock.now_iso()
-    await store.write_watermark(
+    await put_failed_watermark(
+        store,
         SyncWatermark(
             resource_kind=resource_kind,
             scope_key=scope_key,
@@ -113,5 +115,5 @@ async def record_sync_failure(
             last_error_category=None if is_partial else category,
             consecutive_failures=failures,
             retry_after_at=store.clock.after_iso(delay),
-        )
+        ),
     )

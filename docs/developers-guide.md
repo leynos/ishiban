@@ -2554,6 +2554,7 @@ The Studio service owns its clients and cache for one API worker. See the
 - `put_watermark` writes a watermark in the caller's transaction. Use it with
   the rows that the watermark describes. `renew_watermark` answers a 304, and
   returns False when the ETag has gone and the caller must read in full.
+  `put_failed_watermark` records a failure, and drops an ETag that has gone.
 - `SyncFlights` shares one running sync between requests. A request that waits
   when the cache closes receives an `InterruptedError`. Its `on_end` callback
   runs once when the sync finishes, even if every request has left.
@@ -2593,8 +2594,9 @@ The Studio service owns its clients and cache for one API worker. See the
   failure category comes from `read_failure_category`.
 - `upsert_issues` and `save_issue_detail` return `False` when they keep a
   private repository's issues out because access is unproven. Each checks
-  access in the transaction that writes. The sync then records a
-  `not_installed` failure without an ETag.
+  access in the transaction that writes. `upsert_issues` checks every
+  repository in the batch, and one refusal keeps the whole batch out. The sync
+  then records a `not_installed` failure without an ETag.
 - An installation check that cannot read every selection is `partial`. Its
   watermark holds the longest delay that any owner asked for, so later reads
   wait. A repository of unknown access forces a check before its first read.
@@ -2606,6 +2608,35 @@ The Studio service owns its clients and cache for one API worker. See the
   closure could leave the page unchanged and return `304`.
 - Run `FORGET_ISSUE_SYNC` in the transaction that purges a repository's issues.
   An ETag that outlives its rows turns the next `304` into an empty list.
+
+### Prompt helpers
+
+`ishiban/issue_prompt.py` holds pure text functions for untrusted Markdown.
+
+- `extract_combined_agent_prompt` returns CodeRabbit's combined prompt from one
+  comment, or `None` when the comment has none.
+- `clean_issue_markdown` prepares an issue body for a prompt.
+- `extract_roadmap_anchors` returns the GIST roadmap numbers in a text.
+
+### Browser boundary
+
+- Read Studio data through `readStudio` in `src/studio-contracts.ts`. It never
+  uses the browser's HTTP cache, rejects a response that is not OK, and decodes
+  the body with the caller's Effect schema.
+- `commandParents` in `src/ui/issue-studio/command-parents.ts` offers only
+  sessions whose upstream identity the board proves for the original Lody
+  provider and this workspace. A command copies the upstream ID. The public ID
+  identifies the option in the page, and must never reach a command.
+- `buildLodyCreateCommand` in `src/ui/issue-studio/cli-builder.ts` quotes every
+  value for the shell. With a parent, it omits the work-context flags that Lody
+  rejects.
+- `IssueComposer` owns the parent choice, because the prompt and the command
+  must agree. Pass `branch: null` to `buildStudioPrompt` and
+  `promptBranchMismatch` when a parent supplies the branch.
+- `useComposerMemory` in `src/ui/issue-studio/composer-memory.ts` holds drafts
+  and branches by `bundleKey`: the workspace, the repository and the issues in
+  selection order. They survive navigation, selection changes and the switch
+  between Live and Demo, which keep separate state. A page reload loses them.
 
 ## Duplication review
 

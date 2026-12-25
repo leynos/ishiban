@@ -64,7 +64,9 @@ def _studio_issue() -> dict[str, object]:
     }
 
 
-def _graphql_response(request: httpx2.Request) -> httpx2.Response:
+def _graphql_response(
+    request: httpx2.Request, issue_obj: dict[str, object]
+) -> httpx2.Response:
     """Return the list or detail fixture selected by one GraphQL query.
 
     Returns
@@ -74,7 +76,6 @@ def _graphql_response(request: httpx2.Request) -> httpx2.Response:
     """
     payload = json.loads(request.content.decode("utf-8"))
     query = str(payload.get("query", ""))
-    issue_obj = _studio_issue()
     if "issue(number:" in query:
         return httpx2.Response(
             200,
@@ -147,10 +148,38 @@ def studio_transport(
                 return httpx2.Response(304, headers={"ETag": 'W/"bdd"'})
             return httpx2.Response(200, headers={"ETag": 'W/"bdd"'}, json=[])
         if request.url.path == "/graphql":
-            return _graphql_response(request)
+            return _graphql_response(request, _studio_issue())
         return httpx2.Response(404)
 
     return app_transport(installs, _api)
+
+
+def altered_issue_transport(changes: dict[str, object]) -> GitHubAppTransport:
+    """Serve one altered issue, whatever number a query asks for.
+
+    Its list ETag differs from ``studio_transport``, so a filled cache reads
+    the list again. For example, ``{"number": 105}`` answers a request for
+    issue 104 with another issue.
+
+    Returns
+    -------
+    GitHubAppTransport
+        In-process client that the test must close.
+    """
+
+    def _api(request: httpx2.Request) -> httpx2.Response:
+        """Answer the list probe, then either GraphQL query.
+
+        Returns
+        -------
+        httpx2.Response
+            Scripted API response.
+        """
+        if request.url.path == "/graphql":
+            return _graphql_response(request, _studio_issue() | changes)
+        return httpx2.Response(200, headers={"ETag": 'W/"altered"'}, json=[])
+
+    return app_transport([make_installation_payload(101, "leynos")], _api)
 
 
 class _LinkedReader(StudioLodyReader):

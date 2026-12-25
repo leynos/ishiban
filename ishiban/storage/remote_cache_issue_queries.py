@@ -289,13 +289,18 @@ async def upsert_issues(
     Returns
     -------
     bool
-        ``False`` when a private repository without proven access kept the
-        issues out of the cache. The caller must not record a successful sync.
+        ``False``, with nothing written, when any of the issues belongs to a
+        private repository without proven access. The caller must not record a
+        successful sync.
     """
     async with store.engine.begin() as conn:
+        repositories = {item.repository for item in issues}
         if replace_open_for:
-            if not await _may_cache(conn, replace_open_for):
+            repositories.add(replace_open_for)
+        for repository in sorted(repositories):
+            if not await _may_cache(conn, repository):
                 return False
+        if replace_open_for:
             await _drop_missing_open(conn, replace_open_for, issues)
         for item in issues:
             await conn.execute(_ISSUE_UPSERT, _issue_values(item))
