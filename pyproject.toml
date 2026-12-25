@@ -1205,8 +1205,8 @@ members = ["tests/test_studio_limits.py", "tests/test_studio_selection.py"]
 reason = "Only runtime and typing imports match. Limits and installation selection are separate contracts with their own scripted answers. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_selection.py"]
-reason = "The match holds fixture imports and two literal constants. Each module tests a different access rule, and the scripted GitHub client is already shared in tests/studio_support.py. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_identity.py", "tests/test_studio_selection.py"]
+reason = "The matches hold fixture imports and two literal constants. Each module tests a different access rule, and the scripted GitHub client is already shared in tests/studio_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_roadmap.py", "ishiban/storage/source_journal.py", "tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "ishiban/enrichment_sweep.py"]
