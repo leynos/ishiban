@@ -21,6 +21,7 @@ from ishiban.stale_active_reconciler import (
     StaleActiveOptions,
     StaleActiveReconciler,
 )
+from ishiban.stale_active_scheduler import StaleActiveScheduler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -119,7 +120,7 @@ async def _seeded_reconciler(
         StaleActiveOptions(
             clock_ms=lambda: 1_796_840_000_000,
             reader_factory=reader_factory,
-            sleep=sleep,
+            scheduler=StaleActiveScheduler(sleep),
             publication_scope=selected.publication_scope,
         ),
     )

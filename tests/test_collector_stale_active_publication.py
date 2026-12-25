@@ -14,6 +14,7 @@ from stale_active_reader_support import (
     blocking_reader_factory,
     idle_observation,
     idle_row,
+    seed_stale_sessions,
     store_evidence,
     stub_reader_factory,
 )
@@ -92,6 +93,32 @@ def _collector_for(
     collector.generation = generation
     collector.stale_active.note_catalogue([idle_row("s1")])
     return collector
+
+
+@pytest.mark.asyncio
+async def test_the_composed_collector_sweeps_again_on_publication(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The collector's own wiring wakes the worker before its interval ends."""
+    reads: asyncio.Queue[str] = asyncio.Queue()
+
+    async def record(session_id: str, _revision: int) -> None:
+        """Report the read and leave the session stale."""
+        await reads.put(session_id)
+
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await seed_stale_sessions(store, ["s1"])
+        collector = _collector_for(store, generation, stub_reader_factory(record))
+        worker = asyncio.create_task(
+            collector.stale_active.run_forever(lambda: generation)
+        )
+        try:
+            async with asyncio.timeout(5):
+                assert await reads.get() == "s1", "Sweep the first catalogue."
+                collector.stale_active.note_catalogue([idle_row("s1")])
+                assert await reads.get() == "s1", "Sweep the new catalogue."
+        finally:
+            await cancel_and_reap((worker,))
 
 
 @contextlib.asynccontextmanager

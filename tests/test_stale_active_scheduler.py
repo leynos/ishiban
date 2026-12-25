@@ -24,7 +24,10 @@ from ishiban import stale_active_reconciler
 from ishiban.domain import ObservedSession
 from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.stale_active_read import UnavailableRead
-from ishiban.stale_active_scheduler import STALE_ACTIVE_SWEEP_INTERVAL_SECONDS
+from ishiban.stale_active_scheduler import (
+    STALE_ACTIVE_SWEEP_INTERVAL_SECONDS,
+    StaleActiveScheduler,
+)
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.stale_reconciliation import Rejected
 
@@ -58,7 +61,8 @@ async def test_storage_outage_retries_and_closes_generation_reader(
             store,
             "leynos",
             stale_active_reconciler.StaleActiveOptions(
-                reader_factory=lambda: reader, sleep=sleep
+                reader_factory=lambda: reader,
+                scheduler=StaleActiveScheduler(sleep),
             ),
         )
         reconciler.note_catalogue([
@@ -231,12 +235,13 @@ async def test_sweep_abort_propagates_without_logging(
         message = "the scheduler must not sleep after an abort"
         raise AssertionError(message)
 
-    scheduler = stale_active_reconciler.StaleActiveScheduler(failing_sweep, sleep)
+    scheduler = StaleActiveScheduler(sleep)
+    scheduler.published.set()
     with (
         caplog.at_level(logging.ERROR, logger="ishiban.stale_active_scheduler"),
         pytest.raises(ValueError, match="secret session detail"),
     ):
-        await scheduler.run()
+        await scheduler.run(failing_sweep)
     assert error_records(caplog) == [], (
         "The owning task callback, not the scheduler, records the abort."
     )
@@ -299,12 +304,13 @@ async def test_storage_outage_warns_once_and_sleeps_the_fixed_interval(
         await asyncio.sleep(0)
         delays.append(seconds)
 
-    scheduler = stale_active_reconciler.StaleActiveScheduler(sweep, sleep)
+    scheduler = StaleActiveScheduler(sleep)
+    scheduler.published.set()
     with (
         caplog.at_level(logging.WARNING, logger="ishiban.stale_active_scheduler"),
         pytest.raises(RuntimeError, match="stop after outage"),
     ):
-        await scheduler.run()
+        await scheduler.run(sweep)
     assert sweep_summaries(caplog) == [], (
         "No sweep summary is emitted when the sweep itself raises."
     )

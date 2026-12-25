@@ -1,7 +1,7 @@
 """Check that a new catalogue wakes reconciliation and fences the old one.
 
-The signal tests cover the pause on its own. The reconciler tests use the
-production pause, which every other ``run_forever`` test replaces, and change
+The signal and scheduler tests cover pacing on its own. The reconciler tests use
+the production pause, which every other ``run_forever`` test replaces, and change
 the catalogue at each point of a sweep.
 """
 
@@ -29,7 +29,9 @@ from ishiban.stale_active_reconciler import (
 from ishiban.stale_active_scheduler import (
     STALE_ACTIVE_SWEEP_INTERVAL_SECONDS,
     CatalogueSignal,
+    StaleActiveScheduler,
 )
+from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -69,6 +71,53 @@ async def test_a_quiet_pause_ends_after_its_delay() -> None:
     async with asyncio.timeout(5):
         await CatalogueSignal().pause(0.05)
     assert loop.time() - started >= 0.04, "Wait for the delay."
+
+
+@pytest.mark.asyncio
+async def test_the_scheduler_owns_every_wait_between_sweeps() -> None:
+    """Wait for a catalogue, keep one from mid-sweep, and forget on request."""
+    scheduler = StaleActiveScheduler()
+    sweeps: asyncio.Queue[int] = asyncio.Queue()
+    republish = iter([scheduler.published.set])
+
+    async def sweep() -> int:
+        """Publish once more inside the first sweep only.
+
+        Returns
+        -------
+        int
+            No committed observations.
+        """
+        for publish in republish:
+            publish()
+        await sweeps.put(1)
+        return 0
+
+    async with asyncio.timeout(5):
+        scheduler.published.set()
+        scheduler.published.clear()
+        worker = asyncio.create_task(scheduler.run(sweep))
+        try:
+            await _stays_empty(sweeps, "A forgotten catalogue starts no sweep.")
+            scheduler.published.set()
+            await sweeps.get()
+            await sweeps.get()
+            await _stays_empty(sweeps, "One publication ends one pause.")
+        finally:
+            await cancel_and_reap((worker,))
+
+
+async def _stays_empty(sweeps: asyncio.Queue[int], reason: str) -> None:
+    """Fail when another sweep starts within a fraction of the interval.
+
+    Raises
+    ------
+    AssertionError
+        If a sweep starts.
+    """
+    await asyncio.sleep(0.1)
+    if not sweeps.empty():
+        raise AssertionError(reason)
 
 
 @contextlib.asynccontextmanager
