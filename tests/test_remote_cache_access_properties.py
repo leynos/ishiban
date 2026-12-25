@@ -241,8 +241,9 @@ async def _put_issue_watermark(
 async def _seed(store: RemoteCacheStore, specs: cabc.Sequence[_Spec]) -> None:
     """Store every repository with its issue and watermark, then link some.
 
-    The installation goes first because an accessible row references it. Links
-    come last, and they keep the access status the seeding stored.
+    An accessible row references the installation, so that goes first. A private
+    repository without proven access refuses issues, so each one starts public.
+    Links come last, and they keep the access status the seeding stored.
     """
     await upsert_installation(
         store,
@@ -258,17 +259,16 @@ async def _seed(store: RemoteCacheStore, specs: cabc.Sequence[_Spec]) -> None:
     links: list[CachedWorkspaceRepoLink] = []
     for name, spec in zip(_POOL, specs, strict=False):
         prior = _prior_row(spec)
-        await upsert_repository(
-            store,
-            CachedRepositoryWrite(
-                repository=name,
-                fetched_at=_NOW,
-                access_status=prior.access_status,
-                installation_id=prior.installation_id,
-                is_private=spec.is_private,
-            ),
+        final = CachedRepositoryWrite(
+            repository=name,
+            fetched_at=_NOW,
+            access_status=prior.access_status,
+            installation_id=prior.installation_id,
+            is_private=spec.is_private,
         )
-        await upsert_issues(store, [_issue(name)])
+        await upsert_repository(store, dc.replace(final, is_private=False))
+        assert await upsert_issues(store, [_issue(name)]), "Store a public issue."
+        await upsert_repository(store, final)
         if spec.watermark is not None:
             await _put_issue_watermark(store, name, spec.watermark)
         if spec.is_linked:
