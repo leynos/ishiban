@@ -18,7 +18,7 @@ from ishiban.roadmap_context import Task, facts
 from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_profile import check_bank
-from ishiban.roadmap_render import Preview, _shell_quote, render, validate_template
+from ishiban.roadmap_render import Preview, _shell_quote, render
 from ishiban.storage import Store
 from tests.roadmap_prompt_support import prompt_client
 
@@ -355,15 +355,6 @@ def test_concatenation_keeps_every_operand_in_order(count: int) -> None:
     rendered = render("team/project", _preview(source))
     expected = "".join(f"{index}," for index in range(count))
     assert rendered["prompt"] == f"{expected}\n", "Join every value in order."
-
-
-def test_deeply_nested_filters_are_rejected() -> None:
-    """Python cannot compile this template, so refuse to save or render it."""
-    source = "{{ branch" + " | code" * 250 + " }}"
-    with pytest.raises(ValueError, match="nests too deeply"):
-        validate_template(source)
-    with pytest.raises(ValueError, match="nests too deeply"):
-        render("team/project", _preview(source))
 
 
 def test_short_concatenation_keeps_its_text() -> None:

@@ -2,6 +2,7 @@
 
 import logging
 import os
+import time
 import typing as typ
 from unittest import mock
 
@@ -11,6 +12,7 @@ import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
 
 from ishiban.api_routes import AppConfig
+from ishiban.roadmap_render import Preview, render, validate_template
 from tests.roadmap_prompt_support import prompt_client
 
 if typ.TYPE_CHECKING:
@@ -198,3 +200,28 @@ async def test_missing_configuration_directory_stops_only_the_bank(
     assert rendered.json["prompt"] == "1.1.1\n", "Rendering needs no directory."
     message = "Roadmap prompt request rejected category=storage"
     assert_warning_contract(caplog, [(_LOGGER, message)], secrets=[str(tmp_path)])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param("{{ branch" + " | code" * 250 + " }}", id="python-call-limit"),
+        pytest.param("{{ branch" + " | code" * 400 + " }}", id="filters"),
+        pytest.param("{{ " + "(" * 1000 + "branch" + ")" * 1000 + " }}", id="groups"),
+        pytest.param("{{ branch" + ".a" * 1000 + " }}", id="attributes"),
+        pytest.param("{% if branch %}" * 1000 + "{% endif %}" * 1000, id="blocks"),
+    ],
+)
+def test_deeply_nested_templates_are_rejected(source: str) -> None:
+    """Refuse to save or render a template too deep for Jinja or Python."""
+    with pytest.raises(ValueError, match="nests too deeply"):
+        validate_template(source)
+    with pytest.raises(ValueError, match="nests too deeply"):
+        render("team/tool", msgspec.convert(_REQUEST | {"source": source}, Preview))
+
+
+def test_a_long_filter_chain_compiles_quickly() -> None:
+    """Compilation must not revisit each inner filter for every outer one."""
+    started = time.process_time()
+    validate_template("{{ branch" + " | code" * 190 + " }}")
+    assert time.process_time() - started < 0.75, "Compile the chain in one pass."
