@@ -26,7 +26,6 @@ prefixes = [
   "ishiban.source_health",
   "ishiban.source_policy",
   "ishiban.task_annotation_policy",
-  "ishiban.turn_fields",
   "ishiban.workflow",
 ]
 allowed = ["policy", "domain"]
@@ -59,6 +58,7 @@ prefixes = [
   "ishiban.public_projection",
   "ishiban.runtime_evidence",
   "ishiban.stale_active_candidates",
+  "ishiban.turn_fields",
 ]
 allowed = ["facts", "policy", "domain", "ports", "codec"]
 

@@ -43,7 +43,6 @@ _ALLOWED = {
     "source_policy": {"ishiban.session_registry", "typing"},
     "stale_active_read": {"dataclasses", "ishiban.domain", "typing"},
     "task_annotation_policy": {"dataclasses", "ishiban.session_identity", "typing"},
-    "turn_fields": _DOMAIN,
     "workflow": _DOMAIN,
     "workspace_identity": {"dataclasses"},
 }

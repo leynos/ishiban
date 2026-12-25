@@ -120,8 +120,8 @@ Accept the following adapter responsibilities, each at its current boundary.
 - `apply_turn_event` copies the decoded projection, applies the typed plan,
   and preserves legacy items and unknown fields; it retains the documented
   malformed-item treatment and input immutability.
-- `encode_turn_fields` encodes the shared optional turn shape, including
-  camel-case keys, omitted unavailable fields and the bounded failed-turn error.
+- `_turn_fields` encodes the shared optional turn shape, including camel-case
+  keys, omitted unavailable fields and the bounded failed-turn error.
 - `public_session` computes the full-set multiset revision and the
   deterministic bounded preview over wire-named fields, as
   [ADR 006](adr-0006-public-turn-previews-and-cursors.md) defines. The revision
@@ -298,6 +298,17 @@ Native sweep orchestration consumes the ownership and lookup ports. Their
 adapters translate storage faults. The direct import guard in
 `tests/test_policy_imports.py` keeps storage and SQLAlchemy dependencies out of
 `ishiban/native_sweep_batch.py`.
+
+### 2026-12-25: turn-shape encoder
+
+`encode_turn_fields` in `ishiban/turn_fields.py` replaces the private
+`_turn_fields` encoder in the storage projections, so that the history route
+renders the same shape. Projections are encoded as before. The history route
+also keeps an empty stored error.
+
+The encoder writes wire keys, so the architecture policy groups it with
+`ishiban/public_projection.py` and not with the policy modules. Domain, policy
+and port modules cannot import it.
 
 ## References
 
