@@ -1032,7 +1032,9 @@ a disposable mirror of the journal. Its parts are these.
 - `ishiban/storage/event_log_reader.py` holds `LogReader`, the `EventLog`. Its
   engine comes from `create_read_only_engine`, so a query cannot create or
   change the sidecar. Keep all writes in the writer.
-- `ishiban/storage/log_search.py` tokenizes documents and queries for FTS5.
+- `ishiban/storage/log_search.py` tokenizes documents and queries for FTS5, and
+  defines the table that holds them. Raise `_VERSION` in `event_log.py` when
+  any index table changes. The collector then rebuilds an older index.
 - `ishiban/event_log_api.py` serves `GET /api/v1/event-log`. It accepts
   `before`, `repository`, `config` and `q`, with text bounded at 256
   characters. A page holds at most 80 entries. It returns HTTP 503 with
@@ -3739,6 +3741,7 @@ transition warning.
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
 | `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
 | `ishiban.collector_log`                 | An event log batch fails; the same batch is retried                               | `operation=event_log.index outcome=unavailable error_class=<ClassName> after=<id\|None> journal_id=<id\|None> attempt=<n> failures=<n> retry_seconds=<s>`                                             |
+| `ishiban.event_log_api`                 | The event log index becomes unreadable; repeats are not logged                    | `operation=event_log.read outcome=unavailable error_class=<ClassName>`                                                                                                                                |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

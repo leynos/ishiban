@@ -90,7 +90,8 @@ def create_engine(
     if url.drivername != "sqlite+aiosqlite":
         raise ValueError
 
-    engine = create_async_engine(url, connect_args={"timeout": 5.0})
+    pool = sa.StaticPool if url.query.get("mode") == "memory" else None
+    engine = create_async_engine(url, connect_args={"timeout": 5.0}, poolclass=pool)
 
     @sa_event.listens_for(engine.sync_engine, "connect")
     def configure_connection(dbapi_connection: object, _: object) -> None:
@@ -142,7 +143,7 @@ def create_read_only_engine(database_url: str | URL) -> AsyncEngine:
         An engine whose connections fail when the file is absent.
     """
     url = make_url(database_url)
-    if url.database not in {None, "", ":memory:"}:
+    if url.database not in {None, "", ":memory:"} and url.query.get("mode") != "memory":
         uri = Path(url.database or "").absolute().as_uri()
         url = url.set(database=uri, query={**url.query, "mode": "ro", "uri": "true"})
     return create_engine(url, is_read_only=True)

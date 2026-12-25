@@ -110,6 +110,64 @@ async def test_a_corrupt_index_is_unavailable(tmp_path: Path) -> None:
         await _refused(store)
 
 
+@pytest.mark.asyncio
+async def test_a_refused_read_is_logged_once_until_it_recovers(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Repeated reads repeat neither the warning nor the recovery."""
+    caplog.set_level("INFO", "ishiban.event_log_api")
+    async with (
+        opened_store(tmp_path) as store,
+        testing.ASGIConductor(create_app(store)) as client,
+    ):
+        for _ in range(2):
+            assert (await client.get("/api/v1/event-log")).status_code == 503, "Wait."
+        await store.log.writer.collect_batch()
+        for _ in range(2):
+            assert (await client.get("/api/v1/event-log")).status_code == 200, "Read."
+    name = "ishiban.event_log_api"
+    assert [r.getMessage() for r in caplog.records if r.name == name] == [
+        "operation=event_log.read outcome=unavailable error_class=OperationalError",
+        "operation=event_log.read outcome=recovered",
+    ], "Report each change once."
+
+
+@pytest.mark.asyncio
+async def test_an_index_of_another_version_is_built_again(tmp_path: Path) -> None:
+    """Old tables are replaced from the journal, with nothing lost or repeated."""
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await ingest_creations(store, generation, 3)
+        await store.log.writer.collect_batch()
+        path = tmp_path / "ishiban.sqlite3.log.sqlite3"
+        with contextlib.closing(sqlite3.connect(path)) as index, index:
+            index.execute("DROP TABLE words")
+            index.execute("CREATE VIRTUAL TABLE words USING fts5(body)")
+            index.execute("PRAGMA user_version=0")
+    async with opened_store(tmp_path) as store:
+        await store.log.writer.collect_batch()
+        assert await _found(store, "observed") == ["First observed"] * 3, "Rebuild."
+        with contextlib.closing(sqlite3.connect(path)) as index:
+            table = index.execute("SELECT sql FROM sqlite_schema WHERE name='words'")
+            assert "categories" in table.fetchone()[0], "Use the present tokenizer."
+
+
+@pytest.mark.asyncio
+async def test_an_in_memory_store_reads_its_own_log() -> None:
+    """Both sides of the log share one database that belongs to one store."""
+    first, second = (Store("sqlite+aiosqlite:///:memory:", "w1") for _ in range(2))
+    async with contextlib.AsyncExitStack() as stack:
+        for store in (first, second):
+            stack.push_async_callback(store.close)
+            await store.initialize()
+            await store.log.writer.collect_batch()
+        generation = await first.begin_generation()
+        await ingest_creations(first, generation, 2)
+        await first.log.writer.collect_batch()
+        assert len(await _found(first, "observed")) == 2, "Read what was indexed."
+        assert await _found(second, "observed") == [], "Keep stores apart."
+
+
 async def _found(store: Store, search: str) -> list[str]:
     """Search the index.
 

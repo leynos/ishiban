@@ -345,8 +345,8 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.storage.event_log.LogWriter.collect_batch", "ishiban.storage.event_log.LogWriter._advance", "ishiban.storage.event_log.LogWriter._project", "ishiban.storage.event_log.LogWriter._fold", "ishiban.storage.event_log._Batch.save", "ishiban.storage.event_log._Batch.relabelled", "ishiban.storage.event_log._Batch._documents"]
-reason = "The collector's log_worker calls collect_batch through the LogIndexer protocol, which hides its _advance, _project and every call below them from Skylos. The offline event log scenario exercises the real worker before opening a reader."
+full_name = ["ishiban.storage.event_log.LogWriter.collect_batch", "ishiban.storage.event_log.LogWriter._prepare", "ishiban.storage.event_log.LogWriter._advance", "ishiban.storage.event_log.LogWriter._project", "ishiban.storage.event_log.LogWriter._fold", "ishiban.storage.event_log._Batch.save", "ishiban.storage.event_log._Batch.relabelled", "ishiban.storage.event_log._Batch._documents"]
+reason = "The collector's log_worker calls collect_batch through the LogIndexer protocol, which hides its _prepare, _advance, _project and every call below them from Skylos. The offline event log scenario exercises the real worker before opening a reader."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "class"

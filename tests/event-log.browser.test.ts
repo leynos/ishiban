@@ -76,7 +76,9 @@ async function verifyLastRow(): Promise<void> {
     `(()=>{const list=document.querySelector('ol[aria-label="Session events"]');
       const pane=list.parentElement; pane.scrollTop=pane.scrollHeight;
       const row=list.querySelector('li[data-index="79"]');
-      return !!row && row.getBoundingClientRect().top<pane.getBoundingClientRect().bottom;})()`
+      if (!row) return false;
+      const [inner,outer]=[row,pane].map((box)=>box.getBoundingClientRect());
+      return inner.top<outer.bottom && inner.bottom>outer.top;})()`
   );
   const mounted = await browserJson('document.querySelectorAll("li[data-index]").length', S.Number);
   expect(mounted).toBeLessThan(80);

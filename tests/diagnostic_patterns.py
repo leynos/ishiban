@@ -68,6 +68,12 @@ WARNING_PATTERNS = {
             r"retry_seconds=[0-9]{1,6}(?:\.[0-9]{1,6})?\Z"
         ),
     ),
+    "ishiban.event_log_api": (
+        re.compile(
+            r"operation=event_log\.read outcome=unavailable "
+            r"error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
+        ),
+    ),
     "ishiban.storage.remote_cache": (
         re.compile(r"Remote cache purged reason=eviction" + _PURGED_ROWS),
         # A new App can find a cache that holds only links, so none is valid.
