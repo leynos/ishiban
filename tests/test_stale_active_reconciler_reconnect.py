@@ -11,6 +11,7 @@ from storage_support import as_snapshot, opened_store
 
 from ishiban import domain, stale_active_reconciler
 from ishiban.stale_active_candidates import IdleCatalogueRow
+from ishiban.stale_active_scheduler import StaleActiveScheduler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -183,7 +184,7 @@ async def _reconnected_reconciler(
             stale_active_reconciler.StaleActiveOptions(
                 clock_ms=lambda: 1_796_997_900_000,
                 reader_factory=reader_factory,
-                sleep=pause,
+                scheduler=StaleActiveScheduler(pause),
             ),
         )
         _note_idle_catalogue(reconciler)

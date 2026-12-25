@@ -1443,12 +1443,18 @@ generation-scoped reader. The next worker waits for a catalogue published after
 the previous worker exits. A catalogue published before the new worker starts
 remains ready.
 
-`CatalogueSignal` in `ishiban/stale_active_scheduler.py` owns that readiness.
-`note_catalogue` sets it, and each sweep clears it on starting. When
-`StaleActiveOptions.sleep` is `None`, the worker waits with
-`CatalogueSignal.pause`, so a catalogue published during a sweep or a pause
-starts the next sweep before the 60 seconds are up. A storage retry can also
-start early for this reason. Each publication ends at most one pause.
+`StaleActiveScheduler` in `ishiban/stale_active_scheduler.py` owns every wait
+and its `published` signal holds that readiness. The reconciler sets the signal
+in `note_catalogue`, passes its sweep to `run`, and clears the signal when the
+worker ends. `run` waits for the first catalogue and clears the signal as each
+sweep starts. A catalogue published during a sweep or a pause therefore starts
+the next sweep before the 60 seconds are up. A storage retry can also start
+early for this reason. Each publication ends at most one pause. A sweep itself
+never reads or changes the signal.
+
+`CollectorReaders` composes the scheduler and passes it as
+`StaleActiveOptions.scheduler`. Give each reconciler its own scheduler.
+`StaleActiveScheduler(sleep)` replaces the pause and so ignores publications.
 
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
@@ -1476,22 +1482,23 @@ skipping cancelled tasks, so `cancel_and_reap` cannot swallow the reason.
 `TargetedReader` is the protocol for a generation-owned typed reader, and
 `ReaderFactory` is its zero-argument factory alias. The protocol lives in
 `ishiban/stale_active_read.py` beside the outcomes that a reader returns. The
-reconciler depends on the protocol; tests inject a factory. Inject `sleep` for
-deterministic retry tests; `tests/test_stale_active_wake.py` covers the default
-pause. Each direct sweep creates and closes one reader; `run_forever` shares
-one reader only within its generation. A `SessionReader` returns typed
-evidence; unavailable and ineligible results have separate aggregate counts and
-neither commits a projection. The reconciler passes store calls through
-`storage_call`, so its scheduler catches only the neutral
-`StorageUnavailableError`. The two bounded workers share the semaphore with
-collector enrichment. They confirm catalogue-idle contradictions through
-`lody session status` before normalizing orphaned turns; an unavailable idle
-confirmation skips the write so a later sweep can retry. The store composes
-`StoreEnrichment` with its existing engine, write lock, and journal writer, and
-`Store.reconcile_stale_observation` returns typed `Committed` or `Rejected`
-results from `ishiban/storage/enrichment_writer.py`. The collaborator owns the
-targeted transaction while the store remains the public API and sole owner of
-those resources.
+reconciler depends on the protocol; tests inject a factory. Pass
+`StaleActiveScheduler(sleep)` for deterministic retry tests;
+`tests/test_stale_active_wake.py` covers the default pause. Each direct sweep
+creates and closes one reader; `run_forever` shares one reader only within its
+generation. A `SessionReader` returns typed evidence; unavailable and
+ineligible results have separate aggregate counts and neither commits a
+projection. The reconciler passes store calls through `storage_call`, so its
+scheduler catches only the neutral `StorageUnavailableError`. The two bounded
+workers share the semaphore with collector enrichment. They confirm
+catalogue-idle contradictions through `lody session status` before normalizing
+orphaned turns; an unavailable idle confirmation skips the write so a later
+sweep can retry. The store composes `StoreEnrichment` with its existing engine,
+write lock, and journal writer, and `Store.reconcile_stale_observation` returns
+typed `Committed` or `Rejected` results from
+`ishiban/storage/enrichment_writer.py`. The collaborator owns the targeted
+transaction while the store remains the public API and sole owner of those
+resources.
 
 Use `select_stale_active_candidates` for one bounded page of typed
 `CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
