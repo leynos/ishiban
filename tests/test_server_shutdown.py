@@ -2,16 +2,11 @@
 
 import asyncio
 import signal
-import sys
 import typing as typ
 
-import msgspec
 import pytest
 from distribution_support import unused_port
-
-from ishiban.cli import database_url
-from ishiban.storage import Store
-from ishiban.workspace_state import WorkspaceConfig
+from serve_process_support import serve_command
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -40,29 +35,9 @@ async def test_server_shutdown_is_bounded_with_an_open_event_stream(
     tmp_path: pathlib.Path,
 ) -> None:
     """Stopping the API must cancel a long-lived browser stream and exit."""
-    store = Store(database_url(tmp_path), "workspace")
-    await store.initialize()
-    await store.begin_generation()
-    await store.close()
-    marker = WorkspaceConfig(workspace_id="workspace", selector="fixture")
-    (tmp_path / "workspace.json").write_bytes(msgspec.json.encode(marker))
-    assets = tmp_path / "web"
-    assets.mkdir()
-    (assets / "index.html").write_text(
-        "<!doctype html><title>Server lifetime fixture</title>"
-    )
     port = unused_port()
     process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-m",
-        "ishiban.cli",
-        "serve",
-        "--state-directory",
-        str(tmp_path),
-        "--port",
-        str(port),
-        "--web-root",
-        str(assets),
+        *await serve_command(tmp_path, port),
         cwd=tmp_path,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,

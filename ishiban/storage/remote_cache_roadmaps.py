@@ -11,12 +11,12 @@ row, but it still refuses an older check that finishes later.
 
 import contextlib
 import dataclasses as dc
-import logging
 import typing as typ
 
 import msgspec
 import sqlalchemy as sa
 
+from ishiban import diagnostics
 from ishiban.roadmap_resolution import (
     CachedRoadmap,
     DocumentListing,
@@ -32,7 +32,7 @@ if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 # Stored in place of a digest when no exporter could run.
 _NO_EXPORTER = "unavailable"

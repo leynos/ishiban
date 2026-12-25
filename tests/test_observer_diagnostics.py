@@ -6,7 +6,7 @@ import sqlite3
 import typing as typ
 
 import pytest
-from diagnostic_assertions import assert_warning_contract, drain
+from diagnostic_assertions import assert_warning_contract
 from hypothesis import given
 from hypothesis import strategies as st
 from sqlalchemy.exc import OperationalError
@@ -355,7 +355,6 @@ async def test_pending_cancellation_wins_over_observer_refusal(
             await blocked.wait()
             task.cancel()
         assert task.cancelled(), "Keep cancellation visible at the owner boundary."
-    drain()
     assert caplog.messages == ["Rate limited; still following the observer."], (
         "Only the refusal was reported before cancellation."
     )

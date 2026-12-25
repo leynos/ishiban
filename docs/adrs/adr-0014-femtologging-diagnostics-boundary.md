@@ -132,12 +132,16 @@ through `diagnostics.get_logger` as well. The governed set gains two loggers:
 
 ### 2026-12-23: GitHub App batch timing
 
+Replaced by the last amendment.
+
 `ishiban.github_app_transport`, the logger for GitHub App batch timing, token
 retries and rate limits, joins `ishiban.github_pr` and
 `ishiban.github_transport` on the standard library. `collect` and `serve` share
 it, and `serve` installs no Femtologging handler.
 
 ### 2026-12-25: Studio and roadmap diagnostics
+
+Replaced by the next amendment.
 
 The Studio and roadmap loggers stay on the standard library for the same reason.
 `serve` owns the Studio routes, the prompt bank, the remote cache and the
@@ -146,6 +150,35 @@ roadmap exporter. Moving `ishiban.studio_*`, `ishiban.roadmap_*` or
 installs a handler would silently drop their warnings. This also applies to a
 module that `collect` shares. A module that only `collect` runs uses the
 boundary, whatever its name.
+
+### 2026-12-25: `serve` owns a handler, and every Ishiban logger moves
+
+This amendment implements [issue #182][issue-182]. It replaces the governed set
+in the decision, both earlier amendments that keep loggers on the standard
+library, and the recorded gap in the server path.
+
+- `ishiban serve` now applies the level policy and installs the same bounded
+  handler as `ishiban collect`, through `diagnostics.owned_stderr_handler()`.
+- Every Ishiban logger comes from `diagnostics.get_logger`. The ones that move
+  here are governed at `WARNING`, the level at which `serve` reported them
+  before. Logger names, messages, levels and redaction do not change.
+- A test rejects a module that imports `logging` or names an ungoverned logger,
+  so a new logger cannot lose its records.
+- The handler is flushed and closed after a normal stop, a failed startup,
+  SIGINT and SIGTERM. Exit statuses do not change.
+
+Three effects are visible to an operator. A `serve` record now starts with its
+logger name and level, for example `ishiban.studio_service [WARN]`; Python's
+fallback handler printed only the message. A burst larger than the handler's
+1,024-record queue drops and counts records instead of delaying a request.
+`collect` also writes its queued records on SIGTERM, which used to end it
+without a flush.
+
+One limitation remains. Femtologging writes a record and its newline
+separately, so a line from Uvicorn can sometimes follow a record without a
+break. Both messages are complete.
+
+Third-party loggers stay on the standard library.
 
 ## Related records
 
@@ -156,3 +189,4 @@ boundary, whatever its name.
   and the vendored [Femtologging users' guide](../femtologging-users-guide.md).
 
 [issue-119]: https://github.com/leynos/ishiban/issues/119
+[issue-182]: https://github.com/leynos/ishiban/issues/182

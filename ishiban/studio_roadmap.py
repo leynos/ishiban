@@ -13,12 +13,12 @@ outcome.
 """
 
 import asyncio
-import logging
 import typing as typ
 
 import msgspec
 from sqlalchemy import exc as sa_exc
 
+from ishiban import diagnostics
 from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_collection import RECHECK_SECONDS
 from ishiban.roadmap_document_policy import default_documents
@@ -42,7 +42,7 @@ if typ.TYPE_CHECKING:
     from ishiban.roadmap_resolution import ExporterIdentity, Publications, RoadmapKey
     from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 _READ_ERRORS = (
     GitHubAppError,
@@ -77,10 +77,10 @@ async def list_documents(
         if is_cache_damage(error):
             raise
         LOGGER.warning(
-            "Studio document listing unavailable category=%s", failure_category(error)
+            f"Studio document listing unavailable category={failure_category(error)}"
         )
         return ListingState.FAILED
-    LOGGER.debug("Studio document listing outcome=%s", "found" if names else "absent")
+    LOGGER.debug(f"Studio document listing outcome={'found' if names else 'absent'}")
     return names
 
 
@@ -164,13 +164,12 @@ class CachedRoadmaps:
         """
         if resolved.source is None or resolved.ref is None:
             LOGGER.debug(
-                "Studio roadmap read outcome=absent revision=%s", revision.value
+                f"Studio roadmap read outcome=absent revision={revision.value}"
             )
             return RoadmapRead("missing")
         LOGGER.debug(
-            "Studio roadmap read outcome=%s revision=%s",
-            resolved.freshness,
-            revision.value,
+            f"Studio roadmap read outcome={resolved.freshness} "
+            f"revision={revision.value}",
         )
         document = browser_document(self._workspace, repository, resolved.source) | {
             "revision": revision.value,
@@ -300,11 +299,10 @@ def _unavailable(
     """
     category = failure_category(error)
     if revision is None:
-        LOGGER.warning("Studio roadmap read unavailable category=%s", category)
+        LOGGER.warning(f"Studio roadmap read unavailable category={category}")
     else:
         LOGGER.warning(
-            "Studio roadmap read unavailable category=%s revision=%s",
-            category,
-            revision.value,
+            f"Studio roadmap read unavailable category={category} "
+            f"revision={revision.value}",
         )
     return RoadmapRead("unavailable")

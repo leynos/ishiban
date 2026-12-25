@@ -5,7 +5,6 @@ from unittest import mock
 
 import msgspec
 import pytest
-from diagnostic_assertions import drain
 from storage_support import EventOptions, envelope, opened_store, rejected_source
 from test_collector_enrichment import _catalogue_entry
 
@@ -319,7 +318,6 @@ async def test_peer_probe_records_only_outages(
         )
         if probe is not None:
             probe.assert_awaited_once()
-    drain()
     warnings = [
         record.getMessage()
         for record in caplog.records
@@ -347,7 +345,6 @@ async def test_peer_probe_preserves_failure_category(
         await _publish(store, [_NATIVE])
         await worker.reconcile(_PAGE)
         assert await _sweep(worker) == 0, "A failed probe cannot change membership."
-    drain()
     assert [
         record.getMessage()
         for record in caplog.records

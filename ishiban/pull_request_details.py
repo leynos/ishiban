@@ -10,12 +10,12 @@ import asyncio
 import collections
 import collections.abc as cabc
 import dataclasses as dc
-import logging
 import time
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
 from ishiban.github_app_config import GitHubAppError
 from ishiban.github_pr import failure_category, unconfigured_transport
@@ -36,7 +36,7 @@ MAX_CACHE_ENTRIES = 256
 POSITIVE_TTL_SECONDS = 300.0
 NEGATIVE_TTL_SECONDS = 30.0
 LOOKUP_TIMEOUT_SECONDS = 20.0
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -287,7 +287,7 @@ class PullRequestTitles:
             GitHubAppError,
         ) as error:
             category = failure_category(error)
-            LOGGER.warning("PR titles unavailable category=%s", category)
+            LOGGER.warning(f"PR titles unavailable category={category}")
             return _LookupOutcome(None, category)
         if lookup.is_partial:
             LOGGER.warning("PR titles incomplete category=partial")

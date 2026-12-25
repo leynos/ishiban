@@ -7,12 +7,12 @@ advancing the observation cursor.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
 import falcon
 import msgspec
 
+from ishiban import diagnostics
 from ishiban import task_annotation_policy as annotation_policy
 from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.request_body import is_json_content_type, read_bounded_body
@@ -31,7 +31,7 @@ if typ.TYPE_CHECKING:
 
 MAX_ANNOTATION_REQUEST_BYTES = 16_384
 MAX_ANNOTATION_REQUEST_ERROR = "Task annotation request exceeds 16,384 bytes."
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = diagnostics.get_logger(__name__)
 
 
 class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -103,9 +103,9 @@ class TaskAnnotationsResource:
         except annotation_policy.TaskAnnotationCapacityError as error:
             self.diagnostics.record_capacity_rejected()
             _LOGGER.warning(
-                "task_annotation_capacity_rejected workspace_id=%s limit=%d",
-                self.store.workspace_id,
-                annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE,
+                "task_annotation_capacity_rejected "
+                f"workspace_id={self.store.workspace_id} "
+                f"limit={annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE}",
             )
             raise falcon.HTTPConflict(
                 description="Workspace task annotation limit reached."

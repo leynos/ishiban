@@ -12,9 +12,9 @@ reference material.
   defines ownership, source evidence and dependency direction.
 
 - [Femtologging diagnostics boundary](adrs/adr-0014-femtologging-diagnostics-boundary.md)
-  records the decision to run the collector-exclusive diagnostics through
-  Femtologging behind one boundary, the preserved ADR 0011 contract, and the
-  deferred server path.
+  records the decision to run every Ishiban diagnostic through Femtologging
+  behind one boundary, the preserved ADR 0011 contract, and the handler that
+  `collect` and `serve` each own.
 - [Cuprum command execution](adrs/adr-0013-cuprum-command-execution.md) records
   the decision to replace the in-house process adapter with Cuprum, the
   preserved invariants, and the deliberately changed teardown behaviour.
