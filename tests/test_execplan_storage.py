@@ -8,7 +8,6 @@ from unittest import mock
 
 import pytest
 import pytest_asyncio
-from diagnostic_assertions import drain
 from roadmap_worker_support import storage_error
 from studio_support import linked_reader, studio_transport
 
@@ -96,7 +95,6 @@ async def test_a_lookup_reports_failed_storage_and_recovers_from_damage(
     )
     with mock.patch.object(studio_service, step, failing):
         response = await warm_studio.get_execplan(_REPO, "1.2.3")
-    drain()
     is_unavailable = result == "unavailable"
     assert response.result == result, "Only damage can be repaired."
     assert warm_studio.cache.is_open_on(before) is is_unavailable, "Rebuild for damage."
