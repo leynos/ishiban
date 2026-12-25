@@ -159,6 +159,9 @@ library, and the recorded gap in the server path.
 
 - `ishiban serve` now applies the level policy and installs the same bounded
   handler as `ishiban collect`, through `diagnostics.owned_stderr_handler()`.
+- `ishiban collect` now owns the handler from before discovery until its GitHub
+  client closes. It used to install the handler after opening the store, which
+  would have lost the store's own warnings once their loggers moved.
 - Every Ishiban logger comes from `diagnostics.get_logger`. The ones that move
   here are governed at `WARNING`, the level at which `serve` reported them
   before. Logger names, messages, levels and redaction do not change.

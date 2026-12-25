@@ -130,39 +130,41 @@ async def collect(
     """
     dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "collect")
-    gh_transport = None
-    companions = ()
-    if github:
-        resolved_config_dir = select_config_directory(
-            dirs.config_directory, environ=os.environ, command_chain=("collect",)
-        )
-        gh_transport = build_collector_github_transport(
-            resolved_config_dir, environ=os.environ
-        )
-        access = RoadmapAccess(
-            gh_transport,
-            cache_directory=select_cache_directory(
-                dirs.cache_directory,
-                environ=os.environ,
-                command_chain=("collect",),
-            ),
-        )
-        companions = (functools.partial(roadmap_worker, access),)
-    try:
-        await collect_workspace(
-            directory,
-            workspace,
-            CollectorOptions(
-                github=github,
-                github_transport=(
-                    gh_transport.read_pr_batch if gh_transport is not None else None
+    # Discovery and store start-up can warn, so own the handler before both.
+    with diagnostics.owned_stderr_handler():
+        gh_transport = None
+        companions = ()
+        if github:
+            resolved_config_dir = select_config_directory(
+                dirs.config_directory, environ=os.environ, command_chain=("collect",)
+            )
+            gh_transport = build_collector_github_transport(
+                resolved_config_dir, environ=os.environ
+            )
+            access = RoadmapAccess(
+                gh_transport,
+                cache_directory=select_cache_directory(
+                    dirs.cache_directory,
+                    environ=os.environ,
+                    command_chain=("collect",),
                 ),
-                companions=companions,
-            ),
-        )
-    finally:
-        if gh_transport is not None:
-            await gh_transport.close()
+            )
+            companions = (functools.partial(roadmap_worker, access),)
+        try:
+            await collect_workspace(
+                directory,
+                workspace,
+                CollectorOptions(
+                    github=github,
+                    github_transport=(
+                        gh_transport.read_pr_batch if gh_transport is not None else None
+                    ),
+                    companions=companions,
+                ),
+            )
+        finally:
+            if gh_transport is not None:
+                await gh_transport.close()
 
 
 async def _discover_workspace(
@@ -241,15 +243,15 @@ async def collect_workspace(
         async with _prepared_store(directory, saved, requested) as outcome:
             if isinstance(outcome, WorkspaceConflict):
                 workspace_console.reject_conflict(directory, outcome)
-            with workspace_console.reporting(has_catalogue=catalogue is not None):
-                worker = Collector.primary(outcome, workspace, options=options)
-                async with (
-                    log_worker(outcome.log.writer),
-                    contextlib.AsyncExitStack() as running,
-                ):
-                    for companion in options.companions:
-                        await running.enter_async_context(companion(outcome, workspace))
-                    await worker.run(catalogue)
+            workspace_console.announce_ready(has_catalogue=catalogue is not None)
+            worker = Collector.primary(outcome, workspace, options=options)
+            async with (
+                log_worker(outcome.log.writer),
+                contextlib.AsyncExitStack() as running,
+            ):
+                for companion in options.companions:
+                    await running.enter_async_context(companion(outcome, workspace))
+                await worker.run(catalogue)
 
 
 @app.command

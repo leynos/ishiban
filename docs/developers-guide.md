@@ -265,8 +265,9 @@ writers must respect the collector lock, which covers discovery, publication,
 collection and shutdown.
 
 `ishiban/workspace_console.py` owns the command-specific marker errors,
-conflict message and readiness announcement. Its `reporting` context manager
-installs the diagnostics handler after publication and shuts it down on exit.
+conflict message and readiness announcement. The `collect` command owns the
+diagnostics handler before discovery and store initialization, because both can
+warn.
 
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns
@@ -3678,7 +3679,9 @@ things:
   every other logger at WARNING. The list is `known_logger_names()`, and both
   commands apply all of it. Add a new logger there.
   `tests/test_diagnostics_ownership.py` fails when a module imports `logging`,
-  imports Femtologging outside the boundary, or acquires an unlisted name.
+  imports Femtologging outside the boundary, or acquires an unlisted name. It
+  can read only a direct `diagnostics.get_logger(...)` call, so it also rejects
+  an imported or renamed `get_logger`.
 - **Handler lifecycle.** `collect` and `serve` each run inside
   `owned_stderr_handler()`, which attaches one bounded stderr handler to the
   Femtologging root, never on import. It flushes (bounded to Femtologging's
@@ -3705,9 +3708,12 @@ Design constraints that must hold:
 - `tests/conftest.py` bridges Femtologging records into pytest's `caplog`
   through `StdlibHandlerAdapter`. It wraps `caplog.at_level` and
   `caplog.set_level` so a narrowed level also governs the Femtologging loggers.
-  Every read of `caplog.records`, `messages`, `record_tuples` or `text` first
-  drains the queue, so tests need no flush or delay. A test that attaches its
-  own handler must flush the root logger itself.
+  Every read of `caplog.records`, `messages`, `record_tuples`, `text` or
+  `get_records` first drains the queue, so tests need no flush or delay.
+  `tests/diagnostic_drain.py` repeats a timed-out flush and fails the test
+  after ten seconds, because an incomplete capture could satisfy an assertion
+  that expects no record. A test that attaches its own handler must pass
+  `flush_handlers` to `drain` itself.
 
 ### Lookup and recency diagnostic contract
 

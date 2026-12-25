@@ -4,8 +4,10 @@ import logging
 import signal
 import time
 import typing as typ
+from unittest import mock
 
 import pytest
+from diagnostic_drain import drain
 
 from ishiban import diagnostics
 
@@ -193,6 +195,29 @@ def test_every_capture_read_waits_for_queued_records(
     """No explicit drain is needed before any kind of capture read."""
     diagnostics.get_logger("ishiban.studio_service").warning("probe")
     assert "probe" in str(getattr(slow_capture, attribute)), "Drain on read."
+
+
+def test_records_of_one_phase_wait_for_delivery(
+    slow_capture: pytest.LogCaptureFixture,
+) -> None:
+    """The phase query is a method, so it needs its own drain."""
+    diagnostics.get_logger("ishiban.studio_service").warning("probe")
+    messages = [record.getMessage() for record in slow_capture.get_records("call")]
+    assert messages == ["probe"], "Drain before the phase query too."
+
+
+def test_a_slow_flush_is_repeated() -> None:
+    """One timed-out flush does not fail a test on a loaded host."""
+    flush = mock.Mock(side_effect=[False, False, True])
+    drain(flush, clock=lambda: 0.0)
+    assert flush.call_count == 3, "Stop at the first complete delivery."
+
+
+def test_an_undelivered_record_fails_the_test() -> None:
+    """An incomplete capture must not pass an assertion of silence."""
+    clock = mock.Mock(side_effect=[0.0, 5.0, 10.0])
+    with pytest.raises(pytest.fail.Exception, match="not delivered"):
+        drain(lambda: False, clock=clock)
 
 
 def test_set_level_governs_femtologging_loggers(

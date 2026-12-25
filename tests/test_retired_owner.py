@@ -150,7 +150,6 @@ async def test_retired_collector_keeps_history(
                 await enricher.enrich_once(
                     generation, readers=InjectedReaderPorts(lookup, lookup)
                 )
-            diagnostics.get_logger("root").flush_handlers()
             summaries = [
                 message
                 for message in caplog.messages
