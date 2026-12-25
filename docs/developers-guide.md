@@ -2738,7 +2738,8 @@ repositories on that installation when GitHub reports a balance.
   uses the browser's HTTP cache, rejects a response that is not OK, and decodes
   the body with the caller's Effect schema.
 - `useRead` in `src/ui/use-studio-read.ts` wraps `readStudio` for a component.
-  It aborts on a change of URL and never returns an older URL's frame.
+  It aborts on a change of URL and never returns an older URL's frame. Use it
+  for any read that belongs to the current selection.
 - `src/ui/issue-studio/issue-studio.tsx` reads the workspace projections and
   chooses the repository. `Ledger` in `issue-ledger.tsx` reads that
   repository's issues and owns their filters and selection.
@@ -4475,9 +4476,6 @@ remote-cache schema version 2.
 
 ### Roadmap browser modules
 
-- `use-studio-read.ts` supplies `useRead`, which decodes one URL through an
-  Effect schema, aborts on a change of URL and never returns an older URL's
-  frame. Use it for any read that belongs to the current selection.
 - `gist/sources.tsx` owns the repository picker. It checks the other linked
   repositories one at a time, so that a page load does not queue many exports.
   One failure leaves the other rows usable.
