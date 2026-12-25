@@ -10,10 +10,11 @@ import pytest_asyncio
 from studio_support import cached_issue, studio_transport
 
 from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.github_facts import IssueFacts
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_issue_reads import list_cached_issues
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-from ishiban.storage.remote_cache_queries import CachedIssueWrite, upsert_issues
+from ishiban.storage.remote_cache_queries import upsert_issues
 from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
