@@ -5,10 +5,19 @@ export into them and formats the result for the browser.
 """
 
 import dataclasses as dc
+import itertools
+import re
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+type RoadmapState = typ.Literal["open", "done"]
+
+# The browser decodes every project's graph in one response and requires the same
+# form, so one malformed number would hide them all.
+_ANCHOR = re.compile(r"[0-9]+(?:\.[0-9]+)*")
+_MALFORMED = "A roadmap anchor is not a dotted number."
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -25,12 +34,27 @@ class RoadmapNode:
     """Hold only the prerequisites and source state needed for readiness."""
 
     number: str | None = None
-    state: str = "open"
+    state: RoadmapState = "open"
     requires: tuple[str, ...] = ()
     external_requires: tuple[ExternalSelector, ...] = ()
     details: tuple[RoadmapNode, ...] = ()
     tasks: tuple[RoadmapNode, ...] = ()
     steps: tuple[RoadmapNode, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Refuse a number, requirement or selector end that is not a dotted number.
+
+        Raises
+        ------
+        ValueError
+            For example, for the requirement ``soon``.
+        """
+        ends = itertools.chain.from_iterable(
+            (selector.start, selector.end) for selector in self.external_requires
+        )
+        names = {self.number, *self.requires, *ends} - {None}
+        if not all(map(_ANCHOR.fullmatch, typ.cast("set[str]", names))):
+            raise ValueError(_MALFORMED)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -45,7 +69,7 @@ class RoadmapVertex:
     """One task and the dependencies that nothing in its roadmap satisfies."""
 
     number: str
-    state: str
+    state: RoadmapState
     requires: tuple[str, ...]
     external_requires: tuple[ExternalSelector, ...]
 

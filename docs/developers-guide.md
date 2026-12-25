@@ -4880,11 +4880,14 @@ fallback and numeric boundaries. `roadmap_summary.py` decides progress and
 readiness from plain values and serves only the repository list.
 `roadmap_picker.py` decodes the stored export into those values and formats the
 browser's fields. The storage reader decides what an undecodable export means.
-Neither module requests another repository. For an accessible project the
-picker also publishes `roadmapGraph`, which `RoadmapGraph` in
-`src/studio-contracts.ts` decodes. The graph carries task numbers, open or done
-states, unmet local requirements, external selectors and section members. It
-carries no titles, prose or session data.
+Neither module requests another repository. The browser decodes every graph in
+one response, so the values refuse any state but `open` or `done` and any
+anchor that is not a dotted number. Such an export falls back to its label, and
+the other projects stay visible. For an accessible project the picker also
+publishes `roadmapGraph`, which `RoadmapGraph` in `src/studio-contracts.ts`
+decodes. The graph carries task numbers, open or done states, unmet local
+requirements, external selectors and section members. It carries no titles,
+prose or session data.
 
 Use Radix UI primitives for interactive widgets. The observatory and roadmap
 share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The

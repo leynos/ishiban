@@ -138,6 +138,29 @@ def test_a_malformed_selector_falls_back_to_the_cached_label(selector: object) -
     )
 
 
+@pytest.mark.parametrize(
+    "task",
+    [
+        pytest.param({"number": "2.1", "state": "paused"}, id="state"),
+        pytest.param({"number": "2.x", "state": "open"}, id="number"),
+        pytest.param(_task("1.1.1", "soon"), id="requirement"),
+        pytest.param(
+            _task("1.1.1", external_requires=[{"project": "Weaver", "start": "x"}]),
+            id="selector",
+        ),
+        pytest.param(_task("1.1.1", details=[{"state": "paused"}]), id="detail"),
+    ],
+)
+def test_a_value_that_the_browser_rejects_never_leaves_the_server(
+    task: dict[str, object],
+) -> None:
+    """One malformed task must not hide every other project in the picker."""
+    assert _summary(_export(_task("1.1.2"), task), "Unavailable") == {
+        "roadmapProgress": "Unavailable",
+        "roadmapReady": [],
+    }, "Fall back to the label for this project alone."
+
+
 @dc.dataclass(frozen=True, slots=True)
 class _Drawn:
     """One generated task and the number of the step that holds it."""

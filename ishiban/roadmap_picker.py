@@ -18,7 +18,8 @@ def decode_publication(raw: str | None) -> Publication | None:
     Returns
     -------
     Publication or None
-        None without an export, or for one that has no readable phases.
+        None without an export, or for one that a roadmap value refuses, such
+        as a task whose state is neither open nor done.
     """
     if not raw:
         return None
