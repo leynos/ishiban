@@ -2,11 +2,11 @@
 
 import dataclasses as dc
 import json
-import logging
 import re
 import typing as typ
 from http import HTTPStatus
 
+from ishiban import diagnostics
 from ishiban.github_app_config import GitHubAppError, GitHubNotInstalledError
 from ishiban.github_app_limits import raise_for_graphql_limit
 from ishiban.protocol import ProtocolError
@@ -49,7 +49,7 @@ if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
     from ishiban.github_app_transport import GitHubAppTransport
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 __all__ = [
     "INSTALLATIONS_TTL_SECONDS",
@@ -169,7 +169,7 @@ class StudioGitHubSync:
             now,
         )
         if purged:
-            LOGGER.warning("Remote cache purged reason=access_revoked rows=%d", purged)
+            LOGGER.warning(f"Remote cache purged reason=access_revoked rows={purged}")
 
     async def _failure(self, kind: str, key: str, error: Exception) -> SyncOutcome:
         """Retain the last usable data on a failed refresh.

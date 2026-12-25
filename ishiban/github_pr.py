@@ -9,11 +9,11 @@ owns orchestration and the bounded diagnostic policy.
 
 import collections.abc as cabc
 import dataclasses as dc
-import logging
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
 from ishiban.domain import PullRequest
 from ishiban.github_app_config import GitHubAppAuthError, GitHubAppError
@@ -37,7 +37,7 @@ __all__ = [
     "unconfigured_transport",
 ]
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 class PullRequestLookupResult(msgspec.Struct):
@@ -183,7 +183,7 @@ def _valid_batches(urls: list[str]) -> cabc.Iterator[list[str]]:
 def _log_lookup_outcome(failure_categories: set[str], *, is_partial: bool) -> None:
     """Emit one bounded warning per failed category or a partial marker."""
     for category in sorted(failure_categories):
-        LOGGER.warning("GitHub PR lookup unavailable category=%s", category)
+        LOGGER.warning(f"GitHub PR lookup unavailable category={category}")
     if is_partial and not failure_categories:
         LOGGER.warning("GitHub PR lookup incomplete category=partial")
 

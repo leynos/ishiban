@@ -10,6 +10,7 @@ import pathlib
 import sys
 
 import pytest
+from serve_process_support import finish
 
 CHILD = pathlib.Path(__file__).with_name("blocked_sink_process.py")
 # The flush barrier has a fixed two-second deadline; allow a generous margin for
@@ -31,13 +32,7 @@ async def _run_child() -> tuple[int, bytes, bytes]:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    try:
-        async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
-            stdout, stderr = await process.communicate()
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+    stdout, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
     return process.returncode or 0, stdout, stderr
 
 

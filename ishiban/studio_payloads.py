@@ -9,9 +9,9 @@ Markdown. ADR 0021 bars the ``studio_payloads`` layer from importing Falcon, roa
 queries and stored exports, and this module imports none of them.
 """
 
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.issue_prompt import clean_issue_markdown
 from ishiban.roadmap_picker import decode_publication, picker_fields
 
@@ -24,7 +24,7 @@ if typ.TYPE_CHECKING:
     )
 
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 def _stored_picker_fields(raw: str | None, fallback: str | None) -> dict[str, object]:

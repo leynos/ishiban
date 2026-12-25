@@ -219,6 +219,5 @@ async def test_retirement_records_a_count_and_no_name(
     with caplog.at_level(logging.INFO, logger=_LOGGER):
         for _ in range(3):
             await collect_pass(studio, collection, time.monotonic)
-        diagnostic_assertions.drain()
     messages = [r.getMessage() for r in caplog.records if r.name == _LOGGER]
     assert messages == ["Roadmap repositories retired count=2"], "Count, never name."

@@ -2,12 +2,12 @@
 
 import asyncio
 import dataclasses
-import logging
 import time
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.domain import SessionShowMetadata as SessionShowMetadata
 from ishiban.history_time import valid_history_time
@@ -21,7 +21,7 @@ if typ.TYPE_CHECKING:
 
 MAX_SHOW_BYTES = 1_048_576
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 MAX_CACHE_ENTRIES = 256
 MAX_IN_FLIGHT_READS = 32
 MAX_CONCURRENT_SHOWS = 2

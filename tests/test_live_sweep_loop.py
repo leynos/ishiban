@@ -10,7 +10,6 @@ import hypothesis as hyp
 import hypothesis.strategies as st
 import pytest
 import storage_support
-from diagnostic_assertions import drain
 from sqlalchemy.exc import OperationalError
 from test_collector_enrichment import _catalogue_entry
 from test_collector_startup import _ready_observer_stream
@@ -99,7 +98,6 @@ async def test_live_sweep_loop_waits_retries_and_uses_injected_cadence(
     assert delays == [LIVE_STATUS_SWEEP_INTERVAL_SECONDS] == [90.0], (
         "Native sweep pacing must use its 90-second interval."
     )
-    drain()
     assert any(
         "Live background sweep storage unavailable; retrying later."
         in record.getMessage()

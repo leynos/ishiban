@@ -88,12 +88,8 @@ def reporting(*, has_catalogue: bool) -> cabc.Iterator[None]:
     """
     status = "Workspace catalogue connected" if has_catalogue else "Workspace ready"
     print(f"{status}. Start 'ishiban serve' in another terminal.")
-    diagnostics.configure_levels()
-    handler = diagnostics.install_stderr_handler()
-    try:
+    with diagnostics.owned_stderr_handler():
         yield
-    finally:
-        diagnostics.shut_down(handler)
 
 
 def legacy_state_notice(

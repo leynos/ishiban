@@ -2,11 +2,11 @@
 
 import asyncio
 import functools
-import logging
 import typing as typ
 
 import sqlalchemy.exc as sa_exc
 
+from ishiban import diagnostics
 from ishiban.github_facts import IssueQueryFilters, matches_issue_filters
 from ishiban.repository_access import LinkedRepositories, classify_repositories
 from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
@@ -57,7 +57,7 @@ __all__ = [
     "StudioServiceConfig",
 ]
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 class StudioService:
@@ -174,7 +174,7 @@ class StudioService:
             )
         except InterruptedError:
             # The cache closed first, so no finished sync reports this.
-            LOGGER.warning("%s category=storage", log_prefix)
+            LOGGER.warning(f"{log_prefix} category=storage")
         except (sa_exc.SQLAlchemyError, OSError) as error:
             if is_cache_damage(error):
                 raise
@@ -218,7 +218,7 @@ class StudioService:
         github, auth_category = await self._github.sync()
         if github is None:
             category = auth_category or "auth"
-            LOGGER.warning("Studio GitHub sync unavailable category=%s", category)
+            LOGGER.warning(f"Studio GitHub sync unavailable category={category}")
             return SyncOutcome(freshness="stale", error_category=category)
         if reuse := await self._flights.reuse(key, force=force):
             return reuse

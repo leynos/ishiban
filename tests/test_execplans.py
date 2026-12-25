@@ -9,7 +9,6 @@ from unittest import mock
 
 import httpx2
 import pytest
-from diagnostic_assertions import drain
 from studio_support import app_transport, linked_reader
 from test_github_pr_support import make_installation_payload
 
@@ -235,7 +234,6 @@ async def test_a_failed_lookup_is_unavailable_and_logged(
     github = mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=[outcome]))
     record_quota = mock.AsyncMock(side_effect=quota)
     response = await reports_failed_storage(_ask)(github, record_quota)
-    drain()
     assert response.result == "unavailable", "A failure is not an absence."
     records = [r for r in caplog.records if r.name == LOGGER_NAME]
     assert [(r.levelno, r.getMessage()) for r in records] == [
@@ -254,7 +252,6 @@ async def test_an_answered_lookup_logs_its_outcome(
     github, _ = _github({}, plans)
     with caplog.at_level(logging.DEBUG, logger=LOGGER_NAME):
         await _ask(github)
-        drain()
     records = [r for r in caplog.records if r.name == LOGGER_NAME]
     assert [r.getMessage() for r in records] == [
         f"Studio plan lookup outcome={outcome}"

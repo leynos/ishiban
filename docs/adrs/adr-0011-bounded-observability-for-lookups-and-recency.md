@@ -24,9 +24,9 @@ Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10). The
 registers fixed source and scan outcomes.
 
 Amended by [ADR 014](adr-0014-femtologging-diagnostics-boundary.md)
-(2026-12-14), which selects Femtologging as the library beneath this contract
-for the collector-exclusive loggers. The allowlist, redaction rules and levels
-below are unchanged.
+(2026-12-14), which selects Femtologging as the library beneath this contract.
+Every Ishiban logger has used it since 2026-12-25. The allowlist, redaction
+rules and levels below are unchanged.
 
 See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary)
 and the [owner read amendment](#2026-12-20-owner-read-outcomes).

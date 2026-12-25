@@ -10,12 +10,12 @@ row, but it still refuses an older check that finishes later.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
 import msgspec
 import sqlalchemy as sa
 
+from ishiban import diagnostics
 from ishiban.roadmap_resolution import (
     CachedRoadmap,
     RoadmapKey,
@@ -28,7 +28,7 @@ from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST
 if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache import RemoteCacheStore
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 # Stored in place of a digest when no exporter could run.
 _NO_EXPORTER = "unavailable"

@@ -1,12 +1,12 @@
 """Serve snapshots, dashboard exports and inspector detail through Falcon."""
 
 import datetime as dt
-import logging
 import typing as typ
 
 import falcon
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.dashboard_dump import build_dashboard_dump
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.diagnostics import ReadOutcome, identity_tag, record_read_outcome
@@ -21,7 +21,7 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 type BoardSurface = typ.Literal["snapshot", "session", "export", "events"]
@@ -40,10 +40,8 @@ def report_owner_failure(
     record_read_outcome(_OWNER_FAILURES[surface])
     LOGGER.warning(
         "operation=session_binding.owners category=storage_unavailable "
-        "surface=%s batch_size=%d workspace_tag=%s",
-        surface,
-        batch_size,
-        identity_tag(workspace_id),
+        f"surface={surface} batch_size={batch_size} "
+        f"workspace_tag={identity_tag(workspace_id)}",
     )
 
 

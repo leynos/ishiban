@@ -20,7 +20,12 @@ if typ.TYPE_CHECKING:
 
     from ishiban.observation import CataloguePage
 
-from ishiban import workspace_console, workspace_identity, workspace_state
+from ishiban import (
+    diagnostics,
+    workspace_console,
+    workspace_identity,
+    workspace_state,
+)
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
@@ -357,18 +362,19 @@ def _serve_board(
 
     For example, keep extracted assets alive until the server stops.
     """
-    store = Store(database_url(state_directory), config.workspace_id)
-    uvicorn.run(
-        create_app(
-            store,
-            app_config,
-            sources=ApiReaders(workspace_slug=config.selector),
-        ),
-        host="127.0.0.1",
-        port=port,
-        workers=1,
-        timeout_graceful_shutdown=3,
-    )
+    with diagnostics.owned_stderr_handler():
+        store = Store(database_url(state_directory), config.workspace_id)
+        uvicorn.run(
+            create_app(
+                store,
+                app_config,
+                sources=ApiReaders(workspace_slug=config.selector),
+            ),
+            host="127.0.0.1",
+            port=port,
+            workers=1,
+            timeout_graceful_shutdown=3,
+        )
 
 
 if __name__ == "__main__":

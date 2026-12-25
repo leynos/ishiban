@@ -8,13 +8,13 @@ agent lookups or title memo operations. Only POST refreshes cached titles.
 Agent details expose display names without revealing configuration secrets.
 """
 
-import logging
 import typing as typ
 
 import falcon
 import msgspec
 from sqlalchemy.exc import OperationalError
 
+from ishiban import diagnostics
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.detail_pagination import parse_event_id
 from ishiban.domain import PullRequest, StorageUnavailableError
@@ -28,7 +28,7 @@ if typ.TYPE_CHECKING:
     from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 def requested_session_id(req: asgi.Request, session_id: str | None) -> str:

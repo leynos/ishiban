@@ -1155,6 +1155,13 @@ storage failures. A `partial` PR-title warning retains known sibling titles
 while some requested titles remain unavailable. Diagnostic messages omit source
 payloads and provider error text.
 
+`ishiban collect` and `ishiban serve` write diagnostics to standard error. Each
+line starts with the part of Ishiban that wrote it and a level, for example
+`ishiban.studio_service [WARN] Studio GitHub sync unavailable category=deadline`.
+Both commands write their remaining lines before they stop on Ctrl+C or
+`SIGTERM`. If more than 1,024 lines are waiting, Ishiban drops new lines so
+that requests are not delayed.
+
 ## Turn a roadmap task into a prompt
 
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked

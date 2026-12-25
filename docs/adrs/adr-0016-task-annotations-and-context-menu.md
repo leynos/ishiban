@@ -152,8 +152,8 @@ each annotation broadcaster or resource receives an owned
 `TaskAnnotationDiagnostics` recorder rather than sharing module-level mutable
 state. The earlier addendum's info-level capacity wording and no-counter
 statement describe the prior candidate; the revision-column migration now also
-emits a warning record on the shared standard-library logger so it remains
-observable by default during both `collect` and `serve` startup under
+emits a warning record so it remains observable by default during both
+`collect` and `serve` startup under
 [ADR 0014](adr-0014-femtologging-diagnostics-boundary.md).
 
 `ishiban/annotation_sse.py` owns annotation SSE envelope serialization,
