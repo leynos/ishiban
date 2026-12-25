@@ -1,13 +1,15 @@
 """Resolve one task's ExecPlan on a matching branch, then on main."""
 
 import asyncio
+import functools
 import logging
-import re
 import typing as typ
 
 import msgspec
+from sqlalchemy.exc import SQLAlchemyError
 
 from ishiban.github_app_config import GitHubAppError
+from ishiban.roadmap_plans import plan_branches, plan_filename
 from ishiban.studio_responses import StudioResponse
 from ishiban.studio_roadmap_results import failure_category
 
@@ -19,10 +21,6 @@ if typ.TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
-# Mapsplice numbers each component with a u32, which has up to ten digits.
-TASK_NUMBER = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){2,6}")
-# The lookahead keeps each component whole: "1-2-3rd" identifies 1.2, not 1.2.3.
-_IDENTIFIER = re.compile(r"[0-9]+(?:[-.][0-9]+)*(?=-|\Z)")
 _REFS = """
 query PlanBranches($owner:String!, $name:String!, $slug:String!, $number:String!) {
   repository(owner:$owner, name:$name) {
@@ -101,29 +99,13 @@ class _Frame(msgspec.Struct):
     errors: list[object] | None = None
 
 
-def _matches(name: str, number: str) -> bool:
-    """Match the whole leading task identifier, not merely a prefix of it.
-
-    For example, ``1-2-3-fix`` identifies 1.2.3, while ``1-2-3-4-plan``
-    identifies its subtask 1.2.3.4.
-
-    Returns
-    -------
-    bool
-        Whether the final path component identifies this task.
-    """
-    base = name.rsplit("/", 1)[-1].removeprefix("roadmap-").removesuffix(".md")
-    found = _IDENTIFIER.match(base)
-    return found is not None and re.split(r"[-.]", found[0]) == number.split(".")
-
-
-def _candidates(repo: _Repository, number: str) -> list[_Ref]:
-    """Prefer matching task branches and always reserve a slot for main.
+def _heads(repo: _Repository, number: str) -> list[_Ref]:
+    """Resolve the branches to search to the heads that GitHub reported.
 
     Returns
     -------
     list
-        Up to three distinct task branches followed by main when present.
+        One head for each branch that ``plan_branches`` selects.
 
     Raises
     ------
@@ -132,31 +114,70 @@ def _candidates(repo: _Repository, number: str) -> list[_Ref]:
     """
     if repo.dashed is None or repo.dotted is None:
         raise ValueError
-    matches = {
-        ref.name: ref
-        for ref in (*repo.dashed.nodes, *repo.dotted.nodes)
-        if _matches(ref.name, number)
-    }
-    refs = [matches[name] for name in sorted(matches)[:3]]
-    if repo.main and repo.main.name == "main":
-        refs.append(repo.main)
-    return refs
+    heads = {ref.name: ref for ref in (*repo.dashed.nodes, *repo.dotted.nodes)}
+    main = repo.main if repo.main and repo.main.name == "main" else None
+    if main is not None:
+        heads["main"] = main
+    names = plan_branches(heads, number, has_main=main is not None)
+    return [heads[name] for name in names]
 
 
-def _plan_filename(tree: _Tree | None, number: str) -> str | None:
-    """Find the first Markdown file for a task in one plan directory.
+def _filenames(tree: _Tree | None) -> list[str]:
+    """List the regular files of one plan directory.
 
     Returns
     -------
-    str or None
-        For example ``1-2-3-fix.md``, or None without a directory or a match.
+    list
+        Direct children in GitHub's order; none without a directory.
     """
     entries = () if tree is None else tree.entries
-    names = (entry.name for entry in entries if entry.type == "blob")
-    return next(
-        (name for name in names if name.endswith(".md") and _matches(name, number)),
-        None,
+    return [entry.name for entry in entries if entry.type == "blob"]
+
+
+def reports_failed_storage[**P](
+    lookup: cabc.Callable[P, cabc.Awaitable[StudioResponse]],
+) -> cabc.Callable[P, cabc.Coroutine[object, object, StudioResponse]]:
+    """Answer ``unavailable`` when storage fails anywhere in a plan lookup.
+
+    For example, a locked cache can fail the access check, or the quota write
+    after GitHub has answered. Apply it outside ``recovers_cache``, which must
+    see a damaged file first.
+
+    Returns
+    -------
+    collections.abc.Callable
+        The lookup, which no longer raises storage errors.
+    """
+
+    @functools.wraps(lookup)
+    async def _lookup(*args: P.args, **kwargs: P.kwargs) -> StudioResponse:
+        """Look up the plan, and log only the category of a storage failure.
+
+        Returns
+        -------
+        StudioResponse
+            The lookup's own response, or ``unavailable``.
+        """
+        try:
+            return await lookup(*args, **kwargs)
+        except (SQLAlchemyError, OSError) as error:
+            return _unavailable(error)
+
+    return _lookup
+
+
+def _unavailable(error: Exception) -> StudioResponse:
+    """Record why a lookup failed without disclosing its detail.
+
+    Returns
+    -------
+    StudioResponse
+        A result that the browser may retry.
+    """
+    LOGGER.warning(
+        "Studio plan lookup unavailable category=%s", failure_category(error)
     )
+    return StudioResponse({}, "unavailable")
 
 
 class ExecPlans:
@@ -207,11 +228,11 @@ class ExecPlans:
             Immutable path evidence, or no matching plan.
         """
         repo = await self._query(_REFS, number=number, slug=number.replace(".", "-"))
-        for ref in _candidates(repo, number):
+        for ref in _heads(repo, number):
             tree = await self._query(
                 _TREE, expression=f"{ref.target.oid}:docs/execplans"
             )
-            filename = _plan_filename(tree.object, number)
+            filename = plan_filename(_filenames(tree.object), number)
             if filename is not None:
                 return {
                     "commitOid": ref.target.oid,
@@ -235,10 +256,7 @@ class ExecPlans:
             async with asyncio.timeout(12):
                 plan = await self._find(number)
         except (GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            LOGGER.warning(
-                "Studio plan lookup unavailable category=%s", failure_category(error)
-            )
-            return StudioResponse({}, "unavailable")
+            return _unavailable(error)
         outcome = "absent" if plan is None else "found"
         LOGGER.debug("Studio plan lookup outcome=%s", outcome)
         return StudioResponse({

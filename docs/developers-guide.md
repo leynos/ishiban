@@ -1074,16 +1074,17 @@ Alembic commands continue to use the separate `alembic.ini` target described
 below, and other modules should call the resolver rather than reading
 `XDG_STATE_HOME` themselves.
 
-Both commands declare `state_directory: pathlib.Path | None = None`. The `None`
-value is an omission marker, not a path: `select_state_directory` is a pure
-query that resolves the XDG default only for `None`, while every explicit
-override is returned unchanged, including a relative path. Cyclopts renders the
-stated default in help text instead of `None`, and the commands keep the
-recorded default in their parameter help. Do not replace the marker with a
-`Path(".ishiban")` default or compare an explicit override with that legacy
-path. `ishiban/xdg_paths.py` binds this same pure policy to state, config, and
-cache specifications through one local selector factory; callers should use the
-three named selectors rather than constructing new bindings.
+Both commands accept `directories: CommandDirectories | None = None`, whose
+fields supply the state, configuration and cache directories. A `None`
+`state_directory` is an omission marker, not a path: `select_state_directory`
+is a pure query that resolves the XDG default only for `None`, while every
+explicit override is returned unchanged, including a relative path. Cyclopts
+renders the stated default in help text instead of `None`, and the commands
+keep the recorded default in their parameter help. Do not replace the marker
+with a `Path(".ishiban")` default or compare an explicit override with that
+legacy path. `ishiban/xdg_paths.py` binds this same pure policy to state,
+config, and cache specifications through one local selector factory; callers
+should use the three named selectors rather than constructing new bindings.
 
 The CLI queries `Path.cwd()` only when the default is selected. If that lookup
 raises `OSError`, the command warns on standard error and continues without a
@@ -2633,15 +2634,18 @@ The Studio service owns its clients and cache for one API worker. See the
   the watermark and returns the cached or stale outcome, or None when a read is
   due. `force=True` skips the freshness check but still respects a provider's
   backoff.
-- `LinkedRepositories.listable` selects the cached rows that a workspace may
-  list. Judge availability by those rows, not by everything in the cache.
-- `LinkedRepositories.from_rows` builds that selection from the cached
-  repositories and the two refresh outcomes. It leaves out a repository with a
-  known refusal; one that has not been checked yet stays readable. `is_known`
-  says whether Lody answered. A roadmap read for a missing name reports
-  `unlinked` only then. Otherwise it reports `unavailable`, which the API
-  returns as HTTP 503, because a failed listing proves nothing. A storage
-  failure while reading access is also `unavailable`.
+- `ReadableRepositories.listable` in `studio_responses.py` selects the cached
+  rows that a workspace may list. Judge availability by those rows, not by
+  everything in the cache. `LinkedRepositories` in `repository_access.py` is a
+  different type: `StudioService.discover_repositories` refreshes the cached
+  links and access, then returns it to classify each name by the evidence.
+- `ReadableRepositories.from_statuses` builds that selection from each
+  repository's access status and the two refresh outcomes. It leaves out a
+  repository with a known refusal; one that has not been checked yet stays
+  readable. `is_known` says whether Lody answered. A roadmap read for a missing
+  name reports `unlinked` only then. Otherwise it reports `unavailable`, which
+  the API returns as HTTP 503, because a failed listing proves nothing. A
+  storage failure while reading access is also `unavailable`.
   `tests/test_studio_linked.py` and `tests/test_studio_roadmap_access.py` cover
   these rules.
 - Apply `recovers_cache` to each public read. When SQLite reports a damaged
@@ -4796,19 +4800,25 @@ collector's unconditional recheck and the age at which `Roadmaps.recent` stops
 answering from the cache. `RoadmapRevision.is_answered_by_commit` decides which
 revisions that cache may answer.
 
-`collect_pass` takes its clock as an argument. A process clock dates its
-checkpoints, because they do not outlive the process. The shared rows use the
-cache's own clock instead, because other processes compare them. When a check
-finds a damaged cache, the pass rebuilds the file, forgets every checkpoint,
-discovers the repositories again and publishes each one. It makes that second
-attempt once. If the second attempt finds damage too, the pass forgets the
-checkpoints again, so the next pass publishes every roadmap.
+`RoadmapSchedule` supplies the worker's clock, sleep and pause, so a test can
+replace them through `roadmap_worker`. A process clock dates its checkpoints,
+because they do not outlive the process. The shared rows use the cache's own
+clock instead, because other processes compare them. When a check finds a
+damaged cache, the pass rebuilds the file, forgets every checkpoint, discovers
+the repositories again and publishes each one. It makes that second attempt
+once. The same happens when discovery itself rebuilds the file. If the second
+attempt finds damage too, the pass forgets the checkpoints again, so the next
+pass publishes every roadmap.
 
 `ExecPlans` in `studio_execplan.py` finds the plan for one task. It asks GitHub
 for matching branches, searches the plan directory of the first three by name
 and then of `main`, and stops at the first match. The lookup has twelve
 seconds. A failure returns `unavailable` and logs only its category. The caller
-supplies the port that records the quota each query used.
+supplies the port that records the quota each query used. `roadmap_plans.py`
+holds the rules for which branches and files identify a task.
+`reports_failed_storage` wraps `StudioService.get_execplan` outside
+`recovers_cache`, so a damaged file is rebuilt first and a lock becomes
+`unavailable`.
 
 Keep `roadmap_collection.py` and `roadmap_resolution.py` independent of
 database, process, HTTP and clock implementations. The former owns the
@@ -4847,10 +4857,11 @@ Use the Bun roadmap scenarios for fragment, filter, clipboard and menu
 behaviour. The React test harness uses the explicit cleanup entry point so a
 scenario can retain the mounted page between steps. The Python ExecPlan
 scenario uses the local Simulacat GitHub App script to check branch priority,
-fallback and numeric boundaries. The picker projection in `roadmap_summary.py`
-is specific to the repository list. It takes a decoded publication, so the
-storage reader decides what an undecodable export means. It never publishes
-source state or requests another repository.
+fallback and numeric boundaries. `roadmap_summary.py` decides progress and
+readiness from plain values and serves only the repository list.
+`roadmap_picker.py` decodes the stored export into those values and formats the
+browser's fields. The storage reader decides what an undecodable export means.
+Neither module publishes source state or requests another repository.
 
 Use Radix UI primitives for interactive widgets. The observatory and roadmap
 share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The

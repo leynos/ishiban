@@ -13,7 +13,7 @@ from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_execplan import ExecPlans
+from ishiban.studio_execplan import ExecPlans, reports_failed_storage
 from ishiban.studio_flights import SyncFlights, log_failed_sync
 from ishiban.studio_github import parse_repo_slug, read_cached_issue_detail
 from ishiban.studio_github_binding import GitHubBinding
@@ -129,7 +129,7 @@ class StudioService:
 
     @recovers_cache
     async def discover_repositories(self) -> LinkedRepositories:
-        """Classify linked repositories by what each upstream just confirmed.
+        """Refresh repository links and access through the cache, then classify them.
 
         Returns
         -------
@@ -280,9 +280,10 @@ class StudioService:
             transport, repository, is_forced=refresh, revision=revision
         )
 
+    @reports_failed_storage
     @recovers_cache
     async def get_execplan(self, repo: str, number: str) -> StudioResponse:
-        """Find a linked repository's plan for one task, for example 1.2.3.
+        """Ask GitHub for one task's plan, for example 1.2.3, and record the quota.
 
         Returns
         -------

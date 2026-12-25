@@ -1,4 +1,4 @@
-"""Test the picker projection of a cached roadmap export."""
+"""Test the standing of a roadmap, and its translation for the picker."""
 
 import dataclasses as dc
 import decimal
@@ -9,7 +9,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ishiban.roadmap_summary import decode_publication, roadmap_summary
+from ishiban.roadmap_picker import decode_publication, picker_fields
+from ishiban.roadmap_summary import (
+    Publication,
+    RoadmapNode,
+    RoadmapStanding,
+    roadmap_standing,
+)
 
 _GATE = {"project": "Weaver", "start": "2.1"}
 
@@ -22,7 +28,7 @@ def _summary(export: str | None, fallback: str | None = None) -> dict[str, objec
     dict
         The picker fields for one repository.
     """
-    return roadmap_summary(decode_publication(export), fallback)
+    return picker_fields(decode_publication(export), fallback)
 
 
 def _export(*tasks: dict[str, object]) -> str:
@@ -47,6 +53,22 @@ def _task(number: str, *requires: str, **fields: object) -> dict[str, object]:
         For example, ``_task("1.1.2", "1.1.1")`` requires ``1.1.1``.
     """
     return {"number": number, "state": "open", "requires": requires, **fields}
+
+
+def test_a_standing_needs_no_export_or_browser_format() -> None:
+    """Judge plain values, where a checked detail satisfies its consumer."""
+    detail = RoadmapNode("1.1.1.1", "done")
+    tasks = (
+        RoadmapNode("1.1.1", details=(detail,)),
+        RoadmapNode("1.1.2", requires=("1.1.1.1",)),
+        RoadmapNode("1.1.3", requires=("1.1.1",)),
+        RoadmapNode("1.1.4", "done"),
+        RoadmapNode("1.1.5", external_requires=("Weaver 2.1",)),
+    )
+    phase = RoadmapNode("1", steps=(RoadmapNode("1.1", tasks=tasks),))
+    assert roadmap_standing(Publication((phase,))) == RoadmapStanding(
+        done=1, total=5, ready=("1.1.1", "1.1.2"), is_unverified=True
+    ), "Only unblocked local tasks are ready."
 
 
 def test_external_requirements_withhold_readiness() -> None:

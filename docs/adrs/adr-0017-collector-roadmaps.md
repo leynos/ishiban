@@ -2,9 +2,15 @@
 
 ## Status
 
-Accepted on 2026-12-15.
+Accepted on 2026-12-15. The collector exports linked roadmaps in the background
+and shares them with the API through the Studio cache. The API still checks
+access on each read, and reads a roadmap itself when no recent copy exists.
 
-## Context
+## Date
+
+2026-12-15.
+
+## Context and problem statement
 
 A workspace can link many repositories. Opening Roadmap → Prompt used to start
 the first default-branch check and Mapsplice export for each repository. The
@@ -25,9 +31,11 @@ unavailable. A restart resets the in-memory checkpoints.
 
 If a check finds that the cache file is damaged, the worker rebuilds it. The
 new file has no access evidence and no documents, so the worker discovers the
-repositories again before it publishes them. It tries that once in a pass. If
-the new file is damaged too, the next pass publishes every roadmap again. A
-lock does not discard the cache.
+repositories again before it publishes them. Discovery can also find the damage
+and rebuild the file itself, and the worker then forgets its checkpoints in the
+same way. It makes this second attempt once in a pass. If the new file is
+damaged too, the next pass publishes every roadmap again. A lock does not
+discard the cache.
 
 Discovery returns typed evidence rather than the API's response. It separates
 confirmed access, confirmed refusals and names that no current read vouches
@@ -43,7 +51,7 @@ workspace identity and opened the store. The worker surrounds the supervisor
 run, so an observer reconnect neither restarts nor duplicates it. It is reaped
 before the store and the GitHub client close. It borrows the client that serves
 the collector's pull-request lookups, and never closes it. `--no-github`
-disables roadmap collection alone.
+disables both those lookups and roadmap collection.
 
 The application owns two policies. Collection decides when a repository needs a
 check. Resolution decides whether to reuse, render or retire a document. Both

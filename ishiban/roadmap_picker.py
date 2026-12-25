@@ -1,0 +1,55 @@
+"""Translate a stored roadmap export into the browser's picker fields."""
+
+import msgspec
+
+from ishiban.roadmap_summary import Publication, RoadmapStanding, roadmap_standing
+
+
+def decode_publication(raw: str | None) -> Publication | None:
+    """Read a stored export, which an older exporter may have written.
+
+    Returns
+    -------
+    Publication or None
+        None without an export, or for one that has no readable phases.
+    """
+    if not raw:
+        return None
+    try:
+        return msgspec.json.decode(raw, type=Publication)
+    except msgspec.DecodeError:
+        return None
+
+
+def _progress(standing: RoadmapStanding) -> str:
+    """Format completion like the browser, rounding a half up.
+
+    Returns
+    -------
+    str
+        For example, one task of eight is ``1/8 · 13%``.
+    """
+    done, total = standing.done, standing.total
+    percent = (200 * done + total) // (2 * total) if total else 0
+    return f"{done}/{total} · {percent}%"
+
+
+def picker_fields(
+    publication: Publication | None, fallback: str | None
+) -> dict[str, object]:
+    """Describe one accessible roadmap with the keys that the picker decodes.
+
+    Returns
+    -------
+    dict
+        For example, one independent open task yields a ready anchor.
+        Unknown upstream revisions remain unverified until the ledger opens.
+    """
+    if publication is None:
+        return {"roadmapProgress": fallback, "roadmapReady": []}
+    standing = roadmap_standing(publication)
+    return {
+        "roadmapProgress": _progress(standing),
+        "roadmapReady": list(standing.ready),
+        "roadmapUnverified": standing.is_unverified,
+    }

@@ -1606,8 +1606,8 @@ current accessible set before any read. Missing or blocked storage leaves the
 controls usable. Demo sessions, task selections, search terms, drafts and
 remote evidence stay out of this store and the interface cookie.
 
-The read-only roadmap route accepts an optional `plan` task number. Only the
-menu requests this projection. After the normal workspace access check,
+The roadmap route accepts an optional `plan` task number. Only the menu
+requests this projection. After the normal workspace access check,
 `studio_execplan.py` asks the GitHub App for up to 20 candidates per dotted and
 dashed spelling, checks up to three matching branches in name order and falls
 back to `main`. Only direct Markdown blobs in `docs/execplans` qualify.
