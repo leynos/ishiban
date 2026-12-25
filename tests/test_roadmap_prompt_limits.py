@@ -1,4 +1,4 @@
-"""Check prompt size limits and failure records at the HTTP boundary."""
+"""Check prompt and bank size limits, and failure records over HTTP."""
 
 import logging
 import os
@@ -10,8 +10,11 @@ import msgspec
 import pytest
 import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
+from hypothesis import given
+from hypothesis import strategies as st
 
 from ishiban.api_routes import AppConfig
+from ishiban.roadmap_profile import check_bank
 from ishiban.roadmap_render import Preview, render, validate_template
 from tests.roadmap_prompt_support import prompt_client
 
@@ -228,3 +231,22 @@ def test_a_long_filter_chain_compiles_quickly() -> None:
     started = time.process_time()
     validate_template("{{ branch" + " | code" * 190 + " }}")
     assert time.process_time() - started < 0.75, "Compile the chain in one pass."
+
+
+@given(
+    count=st.integers(min_value=0, max_value=66),
+    size=st.integers(min_value=0, max_value=17_000),
+)
+def test_template_bank_enforces_file_count_and_total_bytes(
+    count: int, size: int
+) -> None:
+    """The whole bank stays within both independent storage limits."""
+    templates: dict[str, str] = {
+        f"template-{index}": "x" * size for index in range(count)
+    }
+    is_excessive = count > 64 or count * size > 1024 * 1024
+    if is_excessive:
+        with pytest.raises(ValueError, match="64 templates"):
+            check_bank(templates)
+    else:
+        check_bank(templates)

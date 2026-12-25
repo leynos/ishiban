@@ -1,4 +1,4 @@
-"""Check the prompt bank's revision contract, storage port and size limits."""
+"""Check the prompt bank: its documents, revisions, storage port and limits."""
 
 import contextlib
 import pathlib
@@ -12,6 +12,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 from ishiban import roadmap_bank
 from ishiban.roadmap_bank import SaveProfile, SaveTemplate, read_bank, save_bank
+from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_examples import BUILTINS
 from ishiban.roadmap_files import BankFiles
 
@@ -279,3 +280,43 @@ def test_external_edit_during_a_save_is_replaced(tmp_path: pathlib.Path) -> None
     assert stored is not None, "The save must store a profile."
     assert "external" not in stored, "The save replaces the late edit completely."
     assert read_bank(store, _REPO) == saved, "The response describes the final file."
+
+
+def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
+    """A template read never follows a link outside the configured bank."""
+    source = tmp_path / "outside.md"
+    source.write_text("private")
+    bank = tmp_path / "bank"
+    (bank / "templates").mkdir(parents=True)
+    (bank / "templates" / "Link.md").symlink_to(source)
+    with pytest.raises(ValueError, match="regular Markdown"):
+        list(BankFiles(bank).templates())
+    assert source.read_text() == "private", "A failed read must not change the target."
+
+
+def test_document_header_ignores_line_endings() -> None:
+    """A template saved on Windows has the same settings and body."""
+    source = "---\nfocus: local\n---\n# Body\n"
+    expected = ({"focus": "local"}, "# Body\n")
+    assert split_document(source) == expected, "Separate the header."
+    assert split_document(source.replace("\n", "\r\n")) == expected, "Treat CRLF as LF."
+
+
+def test_unclosed_document_header_is_rejected() -> None:
+    """A missing marker must not turn the whole body into settings."""
+    with pytest.raises(ValueError, match="Close the YAML header"):
+        split_document("---\nfocus: local\n# Body\n")
+
+
+@pytest.mark.parametrize("header", ["skills: [", "no closing line", "a: &x 1\nb: *x"])
+def test_broken_template_still_opens(tmp_path: pathlib.Path, header: str) -> None:
+    """One invalid imported header must not lock the operator out of the bank."""
+    files = BankFiles(tmp_path)
+    closing = "" if header.startswith("no") else "\n---\n"
+    files.write_template("Broken", f"---\n{header}{closing}")
+    files.write_profile("a/b", "---\ntemplate: Broken.md\n---\n")
+    bank = read_bank(files, "a/b")
+    assert "Broken" in str(bank["templates"]), "Offer the source for repair."
+    assert bank["documents"] == {"source": "discovered", "fallback": "template"}, (
+        "An unreadable header lists nothing."
+    )
