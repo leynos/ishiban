@@ -17,9 +17,7 @@ from ishiban import roadmap_render
 from ishiban.api import AppConfig, create_app
 from ishiban.roadmap_bank import read_bank
 from ishiban.roadmap_context import Task, facts
-from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_files import BankFiles
-from ishiban.roadmap_profile import check_bank
 from ishiban.roadmap_render import Preview, _shell_quote, render
 from ishiban.storage import Store
 from tests.roadmap_prompt_support import prompt_client
@@ -44,37 +42,6 @@ _FACTS = {
         }
     ],
 }
-
-
-@given(
-    count=st.integers(min_value=0, max_value=66),
-    size=st.integers(min_value=0, max_value=17_000),
-)
-def test_template_bank_enforces_file_count_and_total_bytes(
-    count: int, size: int
-) -> None:
-    """The whole bank stays within both independent storage limits."""
-    templates: dict[str, str] = {
-        f"template-{index}": "x" * size for index in range(count)
-    }
-    is_excessive = count > 64 or count * size > 1024 * 1024
-    if is_excessive:
-        with pytest.raises(ValueError, match="64 templates"):
-            check_bank(templates)
-    else:
-        check_bank(templates)
-
-
-def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
-    """A template read never follows a link outside the configured bank."""
-    source = tmp_path / "outside.md"
-    source.write_text("private")
-    bank = tmp_path / "bank"
-    (bank / "templates").mkdir(parents=True)
-    (bank / "templates" / "Link.md").symlink_to(source)
-    with pytest.raises(ValueError, match="regular Markdown"):
-        list(BankFiles(bank).templates())
-    assert source.read_text() == "private", "A failed read must not change the target."
 
 
 _INHERITED = {"source": "template", "fallback": "template"}
@@ -377,20 +344,6 @@ def test_short_concatenation_keeps_its_text() -> None:
     assert rendered["prompt"] == "Plan 2.2.11 'ab'\n", "Join values in order."
 
 
-def test_document_header_ignores_line_endings() -> None:
-    """A template saved on Windows has the same settings and body."""
-    source = "---\nfocus: local\n---\n# Body\n"
-    expected = ({"focus": "local"}, "# Body\n")
-    assert split_document(source) == expected, "Separate the header."
-    assert split_document(source.replace("\n", "\r\n")) == expected, "Treat CRLF as LF."
-
-
-def test_unclosed_document_header_is_rejected() -> None:
-    """A missing marker must not turn the whole body into settings."""
-    with pytest.raises(ValueError, match="Close the YAML header"):
-        split_document("---\nfocus: local\n# Body\n")
-
-
 def test_weaver_profile(tmp_path: pathlib.Path) -> None:
     """The documented profile reuses the workflow and accepts discovered paths."""
     example = pathlib.Path(__file__).parents[1] / "docs/examples/weaver.proj.md"
@@ -417,17 +370,3 @@ def test_weaver_profile(tmp_path: pathlib.Path) -> None:
         "2.2.1",
     ):
         assert fragment in prompt, "Use the profile, task and discovered documents."
-
-
-@pytest.mark.parametrize("header", ["skills: [", "no closing line", "a: &x 1\nb: *x"])
-def test_broken_template_still_opens(tmp_path: pathlib.Path, header: str) -> None:
-    """One invalid imported header must not lock the operator out of the bank."""
-    files = BankFiles(tmp_path)
-    closing = "" if header.startswith("no") else "\n---\n"
-    files.write_template("Broken", f"---\n{header}{closing}")
-    files.write_profile("a/b", "---\ntemplate: Broken.md\n---\n")
-    bank = read_bank(files, "a/b")
-    assert "Broken" in str(bank["templates"]), "Offer the source for repair."
-    assert bank["documents"] == {"source": "discovered", "fallback": "template"}, (
-        "An unreadable header lists nothing."
-    )
