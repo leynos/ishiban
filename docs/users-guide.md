@@ -1159,8 +1159,9 @@ payloads and provider error text.
 line starts with the part of Ishiban that wrote it and a level, for example
 `ishiban.studio_service [WARN] Studio GitHub sync unavailable category=deadline`.
 Both commands write their remaining lines before they stop on Ctrl+C or
-`SIGTERM`. If more than 1,024 lines are waiting, Ishiban drops new lines so
-that requests are not delayed.
+`SIGTERM`. If a pager or a pipe stops reading, they wait a few seconds and then
+stop without the rest. If more than 1,024 lines are waiting, Ishiban drops new
+lines so that requests are not delayed.
 
 ## Turn a roadmap task into a prompt
 

@@ -184,8 +184,9 @@ def test_level_block_delivers_records_before_returning(
     name = "ishiban.activity_enrichment"
     with slow_capture.at_level(logging.INFO, logger=name):
         diagnostics.get_logger(name).info("probe")
-        assert slow_capture.messages == ["probe"], "Drain inside the block too."
-    assert slow_capture.messages == ["probe"], "Deliver the record once."
+    # Read the handler, because reading ``caplog`` would drain the queue itself.
+    delivered = [record.getMessage() for record in slow_capture.handler.records]
+    assert delivered == ["probe"], "Leaving the block delivers the record once."
 
 
 @pytest.mark.parametrize("attribute", ["records", "messages", "record_tuples", "text"])

@@ -169,6 +169,10 @@ library, and the recorded gap in the server path.
   so a new logger cannot lose its records.
 - The handler is flushed and closed after a normal stop, a failed startup,
   SIGINT and SIGTERM. Exit statuses do not change.
+- Shutdown now repeats a timed-out flush for up to five seconds, so a reader
+  that pauses briefly still receives every accepted record. A reader that stays
+  stalled loses the remaining records, because it must not hang the command. A
+  second SIGTERM ends the process at once.
 
 Three effects are visible to an operator. A `serve` record now starts with its
 logger name and level, for example `ishiban.studio_service [WARN]`; Python's

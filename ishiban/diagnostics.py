@@ -31,6 +31,7 @@ import hashlib
 import re
 import signal
 import threading
+import time
 import typing as typ
 
 import femtologging
@@ -135,6 +136,8 @@ _WARNING_LOGGERS = (
 # bounded on purpose: a saturated handler drops and counts rather than stalling
 # the event loop.
 _STDERR_CAPACITY = 1_024
+_SHUTDOWN_SECONDS = 5.0
+_FLUSH_RETRY_SECONDS = 0.05
 
 
 def known_logger_names() -> tuple[str, ...]:
@@ -220,11 +223,12 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
 
 
 def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
-    """Flush accepted diagnostics once, then close ``handler``.
+    """Write the accepted diagnostics, then close ``handler``.
 
-    Normal shutdown drains the records already queued when the flush starts.
-    The flush has Femtologging's fixed two-second deadline, so a stalled sink
-    cannot hang the process; delivery is not promised on forced termination.
+    One Femtologging flush gives up after two seconds, so repeat it while a
+    slow reader catches up. Stop after five seconds: a stalled reader must not
+    hang the process, and its remaining records are lost. For example, a pager
+    that pauses for three seconds still receives every record.
 
     Parameters
     ----------
@@ -232,9 +236,14 @@ def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
         The handler returned by :func:`install_stderr_handler`.
     """
     root = get_logger("root")
-    root.flush_handlers()
-    root.remove_handler(handler)
-    handler.close()
+    deadline = time.monotonic() + _SHUTDOWN_SECONDS
+    try:
+        while not root.flush_handlers() and time.monotonic() < deadline:
+            # A handler that fails at once must not turn this into a busy loop.
+            time.sleep(_FLUSH_RETRY_SECONDS)
+    finally:
+        root.remove_handler(handler)
+        handler.close()
 
 
 @contextlib.contextmanager
@@ -261,8 +270,9 @@ def owned_stderr_handler() -> cabc.Iterator[None]:
 
     def _close_then_stop(number: int, _frame: object) -> None:
         """Write the queued records before the default action ends the process."""
-        shut_down(handler)
+        # A second signal ends the process at once, even while this one waits.
         signal.signal(number, signal.SIG_DFL)
+        shut_down(handler)
         signal.raise_signal(number)
 
     if is_owner:
