@@ -3,8 +3,6 @@
 import collections
 import dataclasses as dc
 import json
-import typing as typ
-from unittest import mock
 
 import msgspec
 import pytest
@@ -12,16 +10,11 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from session_history_support import FakeTime
 
-from ishiban.cache_entries import fresh_cache_entry
+from ishiban.history_cache import HistoryCache, HistoryKey
 from ishiban.history_facts import HistoryMessage, SessionHistory
 from ishiban.lody_history import HistoryResponse, history_facts
 from ishiban.protocol import ProtocolError
-from ishiban.session_history import HistoryKey, SessionHistoryReader
 from ishiban.session_read_results import ReadResult, ReadStatus
-from ishiban.session_reads import SessionReads
-
-if typ.TYPE_CHECKING:
-    from ishiban.session_read_ports import SessionQueries
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -38,21 +31,22 @@ class HistoryCase:
 
 
 def touch_cache(
-    reader: SessionHistoryReader,
+    cache: HistoryCache,
     expected: collections.OrderedDict[HistoryKey, None],
     key: HistoryKey,
     frame: ReadResult[SessionHistory],
 ) -> None:
     """Apply one selection to both the worker cache and its LRU oracle."""
     if key in expected:
-        assert fresh_cache_entry(reader._recent, key, now=100.0) is not None, (
+        assert cache.fresh(key) is frame, (
             "An unexpired selected revision must remain readable."
         )
         expected.move_to_end(key)
         return
-    reader._remember(key, frame)
+    is_full = len(expected) == 8
+    assert cache.remember(key, frame) == int(is_full), "Report each displaced reply."
     expected[key] = None
-    if len(expected) > 8:
+    if is_full:
         expected.popitem(last=False)
 
 
@@ -245,23 +239,19 @@ def test_history_cache_capacity_lru_and_expiry(
 ) -> None:
     """Generated selections evict the oldest used revision and expire on time."""
     time_source = FakeTime()
-    reader = SessionHistoryReader(
-        SessionReads(typ.cast("SessionQueries", mock.Mock(workspace_id="w1")), {}),
-        clock=lambda: time_source.now,
-        schedule=time_source.schedule,
-    )
+    cache = HistoryCache(clock=lambda: time_source.now, schedule=time_source.schedule)
     expected: collections.OrderedDict[HistoryKey, None] = collections.OrderedDict()
     frame = ReadResult(ReadStatus.EMPTY, 1, SessionHistory("child", 0, ()))
     for session_number, revision in selections:
         key = HistoryKey(f"child-{session_number}", revision)
-        touch_cache(reader, expected, key, frame)
-        assert tuple(reader._recent) == tuple(expected), (
+        touch_cache(cache, expected, key, frame)
+        assert cache.keys() == tuple(expected), (
             "The worker must retain at most eight revisions in LRU order."
         )
-        assert len(reader._recent) <= 8, "History prose cannot exceed cache capacity."
-    assert len(time_source.pending()) == len(reader._recent), (
+        assert len(cache.keys()) <= 8, "History prose cannot exceed cache capacity."
+    assert len(time_source.pending()) == len(cache.keys()), (
         "Displaced revisions must withdraw their timers."
     )
     time_source.now += 16
     time_source.fire()
-    assert not reader._recent, "All cached prose must expire after fifteen seconds."
+    assert not cache.keys(), "All cached prose must expire after fifteen seconds."

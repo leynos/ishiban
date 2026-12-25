@@ -118,6 +118,7 @@ prefixes = [
   "ishiban.session_reads",
   "ishiban.provider_read",
   "ishiban.provider_sweep",
+  "ishiban.history_cache",
   "ishiban.session_conversations",
   "ishiban.session_history",
   "ishiban.session_read_fence",
