@@ -88,6 +88,21 @@ function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string>) {
   const branch = branchAnchor(session.branchName, taskNumbers);
   return branch === null ? dotted : [...dotted, branch];
 }
+/** Collect the numbers that a generated branch may name. */
+function numberedTasks(data: Data): ReadonlySet<string> {
+  return new Set(data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks.map((task) => task.number))));
+}
+/** Describe one session, preferring its first pull request to a Lody label. */
+function sessionLink(session: Session): Link {
+  const pr = session.pullRequests[0]?.url.split('/').at(-1);
+  return {
+    title: session.title,
+    stage: session.stage,
+    id: session.sessionId,
+    pr: pr ? `#${pr}` : 'Lody',
+    coderabbit: !!session.hasCodeRabbitReview
+  };
+}
 /**
  * Match only sessions already scoped to the selected repository.
  * @param sessions Unarchived snapshot members or synthetic demo links.
@@ -98,19 +113,10 @@ function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string>) {
 export function links(sessions: readonly Session[], sample: string, data: Data) {
   const example = samples.get(sample);
   if (example) return new Map<string, Link>(Object.entries(example.sessionsByAnchor));
-  const taskNumbers = new Set(
-    data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks.map((task) => task.number)))
-  );
+  const taskNumbers = numberedTasks(data);
   const result = new Map<string, Link>();
   for (const session of sessions.toSorted((a, b) => a.lastEventId - b.lastEventId)) {
-    const pr = session.pullRequests[0]?.url.split('/').at(-1);
-    const link = {
-      title: session.title,
-      stage: session.stage,
-      id: session.sessionId,
-      pr: pr ? `#${pr}` : 'Lody',
-      coderabbit: !!session.hasCodeRabbitReview
-    };
+    const link = sessionLink(session);
     for (const anchor of sessionAnchors(session, taskNumbers)) result.set(anchor, link);
   }
   return result;

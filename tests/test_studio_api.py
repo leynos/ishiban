@@ -253,6 +253,7 @@ async def _check_roadmap(client: testing.ASGIConductor) -> None:
     for query in ("", "?repo=bad"):
         invalid = await client.get(f"{roadmap}{query}")
         assert invalid.status_code == 400, "Name an owner and a repository."
+        assert invalid.headers["cache-control"] == "no-store", "Never cache a refusal."
     document = await client.get(f"{roadmap}?repo=leynos/ishiban")
     assert document.status_code == 200, "Read a linked roadmap."
     assert document.json["export"]["format_version"] == 2, "Use the installed exporter."

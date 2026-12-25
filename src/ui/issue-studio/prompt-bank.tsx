@@ -190,8 +190,14 @@ function saver(props: Props, state: EditorState) {
   }
   return save;
 }
+type Save = ReturnType<typeof saver>;
+/** Refuse a save that changes nothing, has no name or would replace another template. */
+function isTemplateSaveBlocked({changed, name, selected, bank}: EditorState) {
+  const isTaken = name !== selected && Object.hasOwn(bank.templates, name);
+  return !changed || !name.trim() || isTaken || bank.builtins.includes(name);
+}
 /** Keep the shared template controls separate from per-project settings. */
-function TemplateControls({state, save}: {state: EditorState; save: ReturnType<typeof saver>}) {
+function TemplateControls({state, save}: {state: EditorState; save: Save}) {
   const {selected, changed, bank, choose, name, rename, source, edit} = state;
   return (
     <>
@@ -226,12 +232,7 @@ function TemplateControls({state, save}: {state: EditorState; save: ReturnType<t
         <button
           type="button"
           className="btn btn-sm"
-          disabled={
-            !changed ||
-            !name.trim() ||
-            (name !== selected && Object.hasOwn(bank.templates, name)) ||
-            bank.builtins.includes(name)
-          }
+          disabled={isTemplateSaveBlocked(state)}
           onClick={() => void save('template')}
         >
           {name === selected ? 'Update shared template' : 'Save new template'}
@@ -243,52 +244,59 @@ function TemplateControls({state, save}: {state: EditorState; save: ReturnType<t
     </>
   );
 }
+/** Save the selected template, defaults and documents for one repository. */
+function ProjectControls({repository, state, save}: {repository: string; state: EditorState; save: Save}) {
+  const {options, configure, inherit, setInherit, docs, remember, changed, preview} = state;
+  return (
+    <details>
+      <summary>Project defaults and documents</summary>
+      <p>
+        Save the selected template and these settings for <strong>{repository}</strong>.
+      </p>
+      <label>
+        Project defaults (YAML)
+        <textarea
+          placeholder={'test_profile: rust\nskills: [rust-router]\ngates: [make test]'}
+          value={options}
+          onChange={(e) => configure(e.target.value)}
+        />
+      </label>
+      <label className="flex items-baseline gap-2">
+        <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
+        <span>Use template documents</span>
+      </label>
+      <label>
+        Reference documents
+        <textarea
+          aria-label="Reference documents"
+          placeholder="docs/design.md"
+          value={docs}
+          disabled={inherit}
+          onChange={(e) => remember(e.target.value)}
+        />
+      </label>
+      <p>One path per line. Templates receive these names as references. Files stay on disk.</p>
+      <button
+        className="btn btn-primary btn-sm"
+        type="button"
+        disabled={changed || !preview?.result}
+        onClick={() => void save('project')}
+      >
+        Save project defaults
+      </button>
+    </details>
+  );
+}
 /** Present the current preview beside a project-specific document list. */
 function Editor({props, initial}: {props: Props; initial: Settings}) {
   const state = useEditor(props, initial);
   const save = saver(props, state);
-  const {saving, options, configure, inherit, setInherit, docs, remember, changed, preview} = state;
+  const {saving, preview} = state;
   const controls = (
     <div className="prompt-bank">
       <fieldset disabled={props.locked || saving}>
         <TemplateControls state={state} save={save} />
-        <details>
-          <summary>Project defaults and documents</summary>
-          <p>
-            Save the selected template and these settings for <strong>{props.repository}</strong>.
-          </p>
-          <label>
-            Project defaults (YAML)
-            <textarea
-              placeholder={'test_profile: rust\nskills: [rust-router]\ngates: [make test]'}
-              value={options}
-              onChange={(e) => configure(e.target.value)}
-            />
-          </label>
-          <label className="flex items-baseline gap-2">
-            <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />
-            <span>Use template documents</span>
-          </label>
-          <label>
-            Reference documents
-            <textarea
-              aria-label="Reference documents"
-              placeholder="docs/design.md"
-              value={docs}
-              disabled={inherit}
-              onChange={(e) => remember(e.target.value)}
-            />
-          </label>
-          <p>One path per line. Templates receive these names as references. Files stay on disk.</p>
-          <button
-            className="btn btn-primary btn-sm"
-            type="button"
-            disabled={changed || !preview?.result}
-            onClick={() => void save('project')}
-          >
-            Save project defaults
-          </button>
-        </details>
+        <ProjectControls repository={props.repository} state={state} save={save} />
       </fieldset>
       <Feedback locked={props.locked} state={state} />
     </div>
