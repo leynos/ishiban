@@ -8,6 +8,7 @@ import asyncio
 import itertools
 import re
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 from unittest import mock
@@ -22,7 +23,7 @@ from ishiban.event_log import Evidence, LatestTurn, LogKind, LogQuery, Observati
 from ishiban.log_wording import describe
 from ishiban.storage import event_log as writer_module
 from ishiban.storage.event_log_reader import LogReader
-from ishiban.storage.log_search import Words, document, expression
+from ishiban.storage.log_search import WORDS_TABLE, Words, document, expression
 
 _QUOTED_TERMS = re.compile(r'"[^"\s]*"( "[^"\s]*")*')
 _HOSTILE = ["a OR b", 'x" NEAR("y', "col:* -z ^", "Straße İ", "***", ""]
@@ -36,11 +37,33 @@ def test_search_text_is_only_ever_quoted_terms(text: str) -> None:
     query = expression(text)
     assert _QUOTED_TERMS.fullmatch(query), "Every term is a quoted literal."
     index = sqlite3.connect(":memory:")
-    index.execute("CREATE VIRTUAL TABLE words USING fts5(body)")
+    index.execute(WORDS_TABLE)
     index.execute("INSERT INTO words(body) VALUES (?)", (document(text),))
     found = index.execute("SELECT 1 FROM words WHERE words MATCH ?", (query,))
     assert bool(found.fetchall()) == (query != '""'), "Match exactly its own terms."
     index.close()
+
+
+def test_every_word_character_can_be_searched() -> None:
+    """SQLite's own Unicode tables must not discard a character ``Words`` keeps.
+
+    By default FTS5 drops 21 letters, such as U+19B0, that later versions of
+    Unicode moved out of the combining marks.
+    """
+    kept = [c for c in map(chr, range(sys.maxunicode + 1)) if document(c)]
+    index = sqlite3.connect(":memory:")
+    index.execute(WORDS_TABLE)
+    rows = [(ord(c), document(c)) for c in kept]
+    index.executemany("INSERT INTO words(rowid,body) VALUES (?,?)", rows)
+    match = "SELECT 1 FROM words WHERE words MATCH ? AND rowid=?"
+    lost = [
+        f"U+{ord(c):04X}"
+        for c in kept
+        if not index.execute(match, (expression(c), ord(c))).fetchone()
+    ]
+    index.close()
+    assert {"a", "\u0529", "\u19b0"} <= set(kept), "Cover old and newer letters."
+    assert not lost, "Find each character by itself."
 
 
 @settings(deadline=None)
@@ -234,14 +257,16 @@ def test_transitions_hold_over_any_history(steps: list[tuple]) -> None:
         previous = observation.evidence
 
 
-def test_steering_reports_the_running_turn() -> None:
-    """A new message during one running turn is worded with that turn."""
-    turn = _turn("t1", "running", "")
+@pytest.mark.parametrize("name", ["t1", "t" * 257])
+def test_steering_reports_the_running_turn(name: str) -> None:
+    """A new message is worded with its turn, bounded as every other entry is."""
+    turn = _turn(name, "running", "")
     first = Observation.of("turn-started", turn, archived=False, message="m1")
     later = Observation.of("catalogue", turn, archived=False, message="m2")
     assert [describe(change) for change in later.changes(first.evidence)] == [
-        "New input during turn · t1"
+        f"New input during turn · {name[:256]}"
     ], "Name the steered turn."
+    assert later.evidence.running == name, "Compare turns by their whole identity."
 
 
 async def _replay(

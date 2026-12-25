@@ -38,6 +38,10 @@ class Words(Tokenizer):
             yield match[0].casefold(), start, offset
 
 
+# SQLite splits a document again, by its own Unicode tables, and by default drops
+# some letters that ``Words`` keeps. Only a separator may end a token here.
+WORDS_TABLE = """CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(
+    body, tokenize="unicode61 categories 'L* M* N* P* S* C*'")"""
 _TOKENIZER = fts5.FTS3TokenizerAdaptor(Words())
 
 

@@ -65,3 +65,13 @@ A damaged index now answers like a missing one, with HTTP 503. The domain
 reports each change as facts, and `log_wording.py` words them. An entry that
 inherits its session's repository or configuration keeps its search document in
 step when that label changes. The decision above otherwise stands.
+
+## Addendum 2026-12-25
+
+SQLite splits each prepared document again. Its default categories dropped 21
+letters that the Python tokenizer keeps, so a term made only of them was never
+found. The table now ends a token only at a separator. The index records its
+schema version, and the collector rebuilds one with another version from the
+journal. The API logs when reads become unavailable and when they recover, once
+each. An in-memory journal, which only tests use, shares one named in-memory
+index between the writer and the reader.

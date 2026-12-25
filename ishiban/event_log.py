@@ -179,7 +179,7 @@ class Observation:
         """
         changes = [*self._lifecycle(previous), *self._turn_edges()]
         if previous and self._is_steer(previous):
-            changes.append(Change("steer", turn=self.evidence.running))
+            changes.append(Change("steer", turn=self.turn.user_turn_id))
         return changes
 
     def _lifecycle(self, previous: Evidence | None) -> cabc.Iterator[Change]:
