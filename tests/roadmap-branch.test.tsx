@@ -2,8 +2,9 @@
 import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {preview} from './command-parent-support';
+import {parentSelect, preview} from './command-parent-support';
 import {emptyBank, scope, task} from './roadmap-draft-support';
+import type {CommandParent} from '../src/ui/issue-studio/command-parents';
 import {Draft, type SavedDraft} from '../src/ui/issue-studio/roadmap-draft';
 
 const originalFetch = globalThis.fetch;
@@ -15,14 +16,14 @@ afterEach(() => {
 });
 
 /** Render each preview on the requested branch, or on a suggestion when none is given. */
-function mount(drafts = new Map<string, SavedDraft>(), isDemo = false) {
+function mount(drafts = new Map<string, SavedDraft>(), isDemo = false, commandParents: CommandParent[] = []) {
   const read = mock(async (_url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method !== 'POST') return Response.json(bank);
     const branch = JSON.parse(String(init.body)).branch || 'suggested';
     return Response.json({...scope, prompt: `Work on ${branch}.`, branch});
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
-  const context = {repository: scope.repository, workspace: 'ws', isDemo, catalogue: undefined, commandParents: []};
+  const context = {repository: scope.repository, workspace: 'ws', isDemo, catalogue: undefined, commandParents};
   render(<Draft context={context} task={task} path="docs/roadmap.md" drafts={drafts} />);
   return {drafts, read, user: userEvent.setup()};
 }
@@ -175,4 +176,18 @@ it('accepts a typed Demo branch without a request or a warning', async () => {
   expect(preview()).toContain("--branch 'mine'");
   expect(notice()).toBeUndefined();
   expect(read).not.toHaveBeenCalled();
+});
+
+it('warns while a child session prompt names a branch, until the operator removes it', async () => {
+  const {user} = mount(undefined, false, [{sessionId: 'public', externalId: 'upstream', title: 'Original'}]);
+  await prompt();
+  expect(screen.queryByText(/uses its parent's branch/)).toBeNull();
+  await user.selectOptions(parentSelect(), 'public');
+  expect(screen.getByText(/uses its parent's branch/).textContent).toContain('names branch suggested.');
+  expect(preview()).not.toContain('--branch');
+
+  await rewrite(user, 'Work on the task.');
+  expect(screen.queryByText(/uses its parent's branch/)).toBeNull();
+  await user.selectOptions(parentSelect(), '');
+  expect(preview()).toContain("--branch 'suggested'");
 });

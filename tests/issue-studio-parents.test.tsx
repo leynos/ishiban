@@ -150,7 +150,7 @@ it('copies no branch for a child session, in the prompt or the command', async (
   const user = userEvent.setup();
   render(composer([parent]));
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
-  const branch = `Branch: ${branchField().value}`;
+  const branch = `Branch: ${workContext().branch.value}`;
   expect(prompt.value).toContain(branch);
 
   await user.selectOptions(parentSelect(), 'public');
