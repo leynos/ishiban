@@ -209,7 +209,7 @@ async def test_reconnect_during_a_read_rejects_its_reply(tmp_path: Path) -> None
         result = await reader.read(public, revision)
         assert result.status == ReadStatus.STALE, "Fence the connection."
         assert result.value is None, "Discard the late prose."
-        assert not reader._recent, "Never retain a superseded reply."
+        assert not reader._cache.keys(), "Never retain a superseded reply."
 
 
 @pytest.mark.asyncio

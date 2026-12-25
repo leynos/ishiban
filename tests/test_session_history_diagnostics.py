@@ -20,9 +20,10 @@ from storage_support import as_snapshot, opened_store
 from ishiban.api import create_app
 from ishiban.diagnostics import identity_tag
 from ishiban.domain import StorageUnavailableError
+from ishiban.history_cache import HistoryKey
 from ishiban.history_facts import TurnEvidence
 from ishiban.lody_history import LodyHistoryReader
-from ishiban.session_history import HistoryKey, SessionHistoryReader
+from ishiban.session_history import SessionHistoryReader
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadResult, ReadStatus
 from ishiban.session_reads import SessionReads
@@ -241,10 +242,12 @@ async def test_cache_decisions_are_counted(tmp_path: Path) -> None:
         )
         with counted_reads("session_history.stale"):
             await reader.read("child", revision + 1)
-        # Seven more revisions fill the eight entries; the next displaces one.
-        for offset in range(1, 8):
-            reader._remember(HistoryKey("other", offset), result)
-        with counted_reads("session_history.cache_evicted"):
-            reader._remember(HistoryKey("other", 8), result)
+        # Eight other revisions displace this one, so reading it adds a ninth.
+        for offset in range(8):
+            reader._cache.remember(HistoryKey("other", offset), result)
+        with counted_reads(
+            "session_history.cache_miss", "session_history.cache_evicted"
+        ):
+            await reader.read("child", revision)
         with counted_reads():
-            reader.forget("other", 8)
+            reader.forget("other", 7)
