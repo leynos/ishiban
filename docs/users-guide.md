@@ -1230,7 +1230,8 @@ offline examples and never accesses local configuration.
    and the command agree. Editing the final prompt locks the settings until
    **Reset template**. A notice appears if an edited prompt was written for a
    different branch. An edited prompt stays available when a later preview
-   fails or the saved templates cannot be read.
+   fails or the saved templates cannot be read. A child session uses its
+   parent's branch, so a notice appears if its prompt still names one.
 
 For example, paste [the review template](roadmap-review.jinja) into **Jinja
 template**. The optional YAML header provides template defaults. Project

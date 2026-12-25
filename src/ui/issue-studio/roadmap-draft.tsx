@@ -65,6 +65,11 @@ function branchNotice({prompt, written, branch}: ReturnType<typeof resolveDraft>
   if (isEdited && hasReplacedBranch({prompt, written, branch})) return '';
   return `The prompt was written for branch ${written}. The command uses ${branch}. Change one to match.`;
 }
+/** Explain a prompt that names a branch although a parent session supplies it. */
+function childNotice({prompt, written = '', branch}: ReturnType<typeof resolveDraft>): string {
+  const named = [written, branch].find((name) => name && namesBranch(prompt, name));
+  return named ? `The prompt names branch ${named}. A child session uses its parent's branch.` : '';
+}
 /** Suggest a readable branch without a request in Demo. */
 function demoBranch(task: Task): string {
   const slug = task.title
@@ -118,7 +123,7 @@ export function Draft({
   function compose(controls: ReactNode, result?: Prepared) {
     const resolved = resolveDraft(draft, result);
     const {prompt, written, branch} = resolved;
-    const notice = branchNotice(resolved, isEdited);
+    const notice = parent.externalId ? childNotice(resolved) : branchNotice(resolved, isEdited);
     return (
       <>
         <section>
