@@ -1,5 +1,6 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
 import {useState} from 'react';
+import type {Schema} from 'effect';
 import {useRead} from '../use-studio-read';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Repositories} from '../../studio-contracts';
@@ -16,15 +17,20 @@ interface Props {
   workspaceSlug: string;
   memory: ComposerMemory;
 }
+type Projection<T> = {data: T | undefined; failed: boolean};
+/** Read one projection. A pending read and the demonstration both have no data and no failure. */
+function useProjection<T>(path: string, schema: Schema.Decoder<T>, isDemo: boolean): Projection<T> {
+  const frame = useRead(isDemo ? '' : path, schema);
+  return {data: frame?.data, failed: frame?.failed ?? false};
+}
 /** Fetch independent projections in parallel. */
 function useWorkspace({isDemo, refresh}: {isDemo: boolean; refresh: boolean}) {
   const suffix = refresh ? '?refresh=1' : '';
-  const repos = useRead(isDemo ? '' : `/api/v1/studio/repositories${suffix}`, Repositories);
-  const configs = useRead(isDemo ? '' : `/api/v1/studio/lody-catalogues${suffix}`, Catalogues);
-  const board = useRead(isDemo ? '' : '/api/v1/snapshot', SnapshotSchema);
+  const repos = useProjection(`/api/v1/studio/repositories${suffix}`, Repositories, isDemo);
+  const configs = useProjection(`/api/v1/studio/lody-catalogues${suffix}`, Catalogues, isDemo);
+  const board = useProjection('/api/v1/snapshot', SnapshotSchema, isDemo);
   return joinWorkspace({isDemo, repos, configs, board});
 }
-type Frame<T> = {data?: T; failed: boolean} | undefined;
 /** Join catalogue and snapshot data only within the selected workspace. */
 function joinWorkspace({
   isDemo,
@@ -33,13 +39,13 @@ function joinWorkspace({
   board
 }: {
   isDemo: boolean;
-  repos: Frame<typeof Repositories.Type>;
-  configs: Frame<typeof Catalogues.Type>;
-  board: Frame<typeof SnapshotSchema.Type>;
+  repos: Projection<typeof Repositories.Type>;
+  configs: Projection<typeof Catalogues.Type>;
+  board: Projection<typeof SnapshotSchema.Type>;
 }) {
-  const id = repos?.data?.workspaceId;
-  const snapshot = inWorkspace(board?.data, id);
-  const catalogue = isDemo ? demoCatalogue : inWorkspace(configs?.data, id);
+  const id = repos.data?.workspaceId;
+  const snapshot = inWorkspace(board.data, id);
+  const catalogue = isDemo ? demoCatalogue : inWorkspace(configs.data, id);
   return {repos, configs, snapshot, catalogue, id};
 }
 /** Reject frames from a different workspace after a server restart. */
@@ -51,9 +57,9 @@ function quotaText(remaining: number | null | undefined) {
   return remaining == null ? '' : `${String(remaining)} GraphQL points left`;
 }
 /** Keep catalogue errors independent of GitHub issue results. */
-function catalogueNotice(configs: Frame<typeof Catalogues.Type>, catalogue: typeof Catalogues.Type | undefined) {
-  if (configs?.failed) return 'Lody catalogue unavailable';
-  if (configs?.data && !catalogue) return 'Lody catalogue unavailable';
+function catalogueNotice(configs: Projection<typeof Catalogues.Type>, catalogue: typeof Catalogues.Type | undefined) {
+  if (configs.failed) return 'Lody catalogue unavailable';
+  if (configs.data && !catalogue) return 'Lody catalogue unavailable';
   return catalogue?.errorCategory;
 }
 /** Combine independent access and catalogue notices. */
@@ -69,7 +75,7 @@ function workspaceNotice({
   const {repos, configs, catalogue} = data;
   if (isDemo) return 'Demo · illustrative data';
   return [
-    repos?.failed ? 'Repositories unavailable' : repos?.data?.errorCategory,
+    repos.failed ? 'Repositories unavailable' : repos.data?.errorCategory,
     catalogueNotice(configs, catalogue),
     current?.accessStatus,
     quotaText(current?.graphqlRemaining)
@@ -101,7 +107,7 @@ function repositoryOptions({
 function roadmapOptions(isDemo: boolean, repos: ReturnType<typeof useWorkspace>['repos'], choice: string) {
   const options = isDemo
     ? [...samples.keys()]
-    : (repos?.data?.repositories.filter((r) => r.accessStatus === 'accessible').map((r) => r.repository) ?? []);
+    : (repos.data?.repositories.filter((r) => r.accessStatus === 'accessible').map((r) => r.repository) ?? []);
   const repository = options.includes(choice) ? choice : (options[0] ?? '');
   return {options, repository};
 }
@@ -138,7 +144,7 @@ function Workspace({
       />
     );
   }
-  const {options, current, repository} = repositoryOptions({isDemo, repos: repos?.data, choice});
+  const {options, current, repository} = repositoryOptions({isDemo, repos: repos.data, choice});
   const notice = workspaceNotice({isDemo, data, current});
   return (
     <>
