@@ -572,8 +572,10 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # storage/database.py, so Vulture cannot see the reader when scanning tests
 # alone. The diagnostics bridge is an autouse pytest fixture, so nothing
 # references it by name. The scripted Studio reader overrides
-# `list_repositories`, which only StudioLodyReader calls.
+# `list_repositories`, which only StudioLodyReader calls. Uvicorn reads
+# `should_exit`, which the loopback server fixture sets to stop it.
 ignore_names = [
+    "should_exit",
     "test_*",
     "pytestmark",
     "pytest_plugins",

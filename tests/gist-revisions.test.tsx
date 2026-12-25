@@ -185,4 +185,7 @@ it.each<[string, Record<string, string>]>([
   showRoadmap(change);
   expect(await screen.findAllByText('Roadmap unavailable')).toHaveLength(2);
   expect(screen.getAllByText('OrthoConfig 2.1 · unverified')).toHaveLength(2);
+  fireEvent.click(screen.getByText('Dependency Graph (DAG)'));
+  const box = screen.getByRole('link', {name: /Publish, unverified/}).querySelector('rect');
+  expect(box?.getAttribute('fill')).toBe('#eee7f5');
 });

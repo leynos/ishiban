@@ -2629,7 +2629,7 @@ The Studio service owns its clients and cache for one API worker. See the
   when the cache closes receives an `InterruptedError`. Its `on_end` callback
   runs once when the sync finishes, even if every request has left.
   `StudioService` passes `log_failed_sync` there, with its own logger.
-- Call `SyncFlights.reuse(key, force=...)` before you start a sync. It reads
+- Call `SyncFlights.reuse(key, force=...)` before starting a sync. It reads
   the watermark and returns the cached or stale outcome, or None when a read is
   due. `force=True` skips the freshness check but still respects a provider's
   backoff.
@@ -3913,15 +3913,17 @@ production timestamp parser. These finite generated checks complement the
 separate graph-reachability oracle.
 
 `tests/bun_test_capture.py` owns the bounded Bun child lifecycle shared by the
-recency, inspector-request and observed-timestamp cross-runtime contracts. It
-limits merged child output and a private POSIX FIFO to one MiB each while the
-child runs, preserves the 20-second timeout, and kills and reaps incomplete
-children. `tests/capture-writer.ts` writes these private contract payloads with
-an explicit byte-offset loop: Bun 1.4.3's `Bun.write` duplicated bytes under
-FIFO backpressure. Real-child tests exercise both size limits, cleanup and
-patterned multibyte payloads through a small pipe. Callers retain their own
-input fixtures and semantic assertions; these helpers serve cross-runtime test
-capture, not application subprocesses. See the
+recency, inspector-request, observed-timestamp and roadmap-revision
+cross-runtime contracts. The last one serves the real Studio route on a
+loopback port, and the Bun test drives the revision picker against it. The
+capture helper limits merged child output and a private POSIX FIFO to one MiB
+each while the child runs, preserves the 20-second timeout, and kills and reaps
+incomplete children. `tests/capture-writer.ts` writes these private contract
+payloads with an explicit byte-offset loop: Bun 1.4.3's `Bun.write` duplicated
+bytes under FIFO backpressure. Real-child tests exercise both size limits,
+cleanup and patterned multibyte payloads through a small pipe. Callers retain
+their own input fixtures and semantic assertions; these helpers serve
+cross-runtime test capture, not application subprocesses. See the
 [capture debugging record](debugging/debugging-plan-2026-11-11-multibyte-capture.md)
 for the bounded counterexample and transport comparison.
 
