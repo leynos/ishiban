@@ -1,10 +1,13 @@
 """Start and finish real Ishiban processes from source in a test."""
 
 import asyncio
+import os
 import sys
 import typing as typ
 
 import msgspec
+import pytest
+from cli_state_support import catalogue_payload
 
 from ishiban.cli import database_url
 from ishiban.storage import Store
@@ -48,6 +51,58 @@ async def serve_command(directory: pathlib.Path, port: int) -> list[str]:
         "--web-root",
         str(assets),
     ]
+
+
+async def start_collect(
+    directory: pathlib.Path, *, workspace_id: str
+) -> asyncio.subprocess.Process:
+    """Start ``ishiban collect`` with a Lody that lists no sessions.
+
+    The stand-in answers the catalogue read and refuses to observe, so the
+    collector starts and then waits to retry. For example, a warning about a
+    stored file is written before this returns, because the store is open.
+
+    Returns
+    -------
+    asyncio.subprocess.Process
+        The ready collector, which the caller must signal and ``finish``.
+    """
+    commands = directory / "bin"
+    commands.mkdir()
+    lody = commands / "lody"
+    payload = catalogue_payload(workspace_id=workspace_id)
+    lody.write_text(
+        f"#!/bin/sh\n[ \"$2\" = list ] || exit 1\nprintf '%s' '{payload}'\n",
+        encoding="utf-8",
+    )
+    lody.chmod(0o755)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "ishiban.cli",
+        "collect",
+        "--no-github",
+        "--state-directory",
+        str(directory),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={
+            **os.environ,
+            "PATH": f"{commands}{os.pathsep}{os.environ['PATH']}",
+            "PYTHONUNBUFFERED": "1",
+        },
+    )
+    try:
+        if process.stdout is None:
+            pytest.fail("The pipe carries the readiness line.")
+        async with asyncio.timeout(20):
+            ready = await process.stdout.readline()
+        if not ready.startswith(b"Workspace catalogue connected"):
+            pytest.fail(f"The collector did not start: {ready!r}")
+    except BaseException:
+        await finish(process, 0)
+        raise
+    return process
 
 
 async def finish(

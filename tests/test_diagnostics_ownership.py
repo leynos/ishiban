@@ -62,6 +62,79 @@ def _acquired_loggers(tree: ast.AST, module: str) -> set[str]:
     return names
 
 
+def _hidden_acquisitions(tree: ast.AST) -> list[str]:
+    """Find each route to ``get_logger`` that the policy check cannot read.
+
+    Only a direct ``diagnostics.get_logger(...)`` call is readable. A renamed
+    module, an imported function or a stored reference could supply a logger
+    whose name this file never sees.
+
+    Returns
+    -------
+    list of str
+        The offending source, for example ``"from ishiban import diagnostics as d"``.
+    """
+    calls = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call)}
+    hidden = []
+    for node in ast.walk(tree):
+        match node:
+            case ast.Import(names=names) | ast.ImportFrom(names=names):
+                is_hidden = any(_hides_boundary(node, alias) for alias in names)
+            case ast.Attribute(attr="get_logger"):
+                is_direct = ast.unparse(node) == "diagnostics.get_logger"
+                is_hidden = not (is_direct and id(node) in calls)
+            case _:
+                is_hidden = False
+        if is_hidden:
+            hidden.append(ast.unparse(node))
+    return hidden
+
+
+def _hides_boundary(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> bool:
+    """Decide whether one import gives the boundary or its factory another name.
+
+    Returns
+    -------
+    bool
+        For example, ``True`` for ``from ishiban.diagnostics import get_logger``.
+    """
+    if isinstance(node, ast.Import):
+        return alias.name == "ishiban.diagnostics"
+    is_module = alias.name == "diagnostics" and alias.asname is not None
+    return is_module or alias.name in {"get_logger", "*"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from ishiban.diagnostics import get_logger",
+        "from ishiban.diagnostics import get_logger as make",
+        "from ishiban.diagnostics import *",
+        "from ishiban import diagnostics as reports",
+        "import ishiban.diagnostics",
+        "import ishiban.diagnostics as reports",
+        "make = diagnostics.get_logger",
+        "LOGGER = reports.get_logger(__name__)",
+    ],
+)
+def test_hidden_acquisitions_are_rejected(source: str) -> None:
+    """Each form would otherwise supply a logger that the policy never checks."""
+    assert _hidden_acquisitions(ast.parse(source)), "Reject this route."
+
+
+def test_direct_acquisition_is_readable() -> None:
+    """The one supported form is checked by its name instead."""
+    tree = ast.parse(
+        "from ishiban import diagnostics\n"
+        "from ishiban.diagnostics import LoggerSink\n"
+        "LOGGER = diagnostics.get_logger('ishiban.unlisted')\n"
+    )
+    assert not _hidden_acquisitions(tree), "Accept the supported form."
+    assert _acquired_loggers(tree, "ishiban.example") == {"ishiban.unlisted"}, (
+        "Read the name so that the policy check can reject it."
+    )
+
+
 @pytest.mark.parametrize("path", _MODULES, ids=_module_name)
 def test_module_uses_only_governed_loggers(path: pathlib.Path) -> None:
     """A standard-library or unnamed logger would escape the level policy."""
@@ -70,6 +143,7 @@ def test_module_uses_only_governed_loggers(path: pathlib.Path) -> None:
     assert "logging" not in imported, "Acquire the logger through diagnostics."
     if path.name != "diagnostics.py":
         assert "femtologging" not in imported, "Only the boundary imports this."
+        assert not _hidden_acquisitions(tree), "Call diagnostics.get_logger directly."
     acquired = _acquired_loggers(tree, _module_name(path))
     assert acquired <= set(diagnostics.known_logger_names()), (
         "Name every logger in the level policy."
