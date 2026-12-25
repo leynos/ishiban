@@ -240,9 +240,12 @@ def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
     root = get_logger("root")
     deadline = time.monotonic() + _LAST_FLUSH_SECONDS
     try:
-        while not root.flush_handlers() and time.monotonic() < deadline:
+        while not root.flush_handlers():
             # A handler that fails at once must not turn this into a busy loop.
             time.sleep(_FLUSH_RETRY_SECONDS)
+            # Check after the pause, so that no flush starts past the deadline.
+            if time.monotonic() >= deadline:
+                break
     finally:
         root.remove_handler(handler)
         handler.close()
