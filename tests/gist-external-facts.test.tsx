@@ -2,6 +2,7 @@
 import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import {useState} from 'react';
 import {Inspector} from '../src/ui/gist/inspector';
 import {Ledger} from '../src/ui/gist/ledger';
 import {indexRoadmap} from '../src/ui/gist/model';
@@ -39,16 +40,30 @@ it.each<[string, readonly ('open' | 'done')[] | undefined, string, string[]]>([
   ).toEqual(open);
 });
 
+/** Keep the selection as the page does, so that a click has a visible result. */
+function Selectable({given}: {given: ReturnType<typeof controls>}) {
+  const [selected, jump] = useState('');
+  const live = {...given, selected, jump};
+  return (
+    <>
+      <Ledger data={data} controls={live} filters={{query: '', filter: 'all'}} />
+      <Inspector controls={live} path="docs/roadmap.md" />
+    </>
+  );
+}
+
 it.each<[readonly ('open' | 'done')[] | undefined, string]>([
   [['open', 'open'], '2 open'],
   [['done', 'open'], '1 open'],
   [['done', 'done'], 'met'],
   [undefined, 'unverified']
 ])('opens the task from its ledger button, given upstream states %p', async (states, text) => {
-  const given = controls(states);
-  render(<Ledger data={data} controls={given} filters={{query: '', filter: 'all'}} />);
+  render(<Selectable given={controls(states)} />);
+  const title = screen.getByRole('button', {name: /Publish/});
+  expect(title.getAttribute('aria-pressed')).toBe('false');
   const button = screen.getByRole('button', {name: `Tools 3.1 · ${text}`});
   expect(button.title).toBe('Inspect external prerequisites');
   await userEvent.setup().click(button);
-  expect(given.jump.mock.calls).toEqual([['2.1.9']]);
+  expect(title.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('heading', {name: /^Tools 3\.1 · /})).toBeTruthy();
 });
