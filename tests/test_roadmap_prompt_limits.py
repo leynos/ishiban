@@ -5,6 +5,7 @@ import os
 import typing as typ
 from unittest import mock
 
+import msgspec
 import pytest
 import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
@@ -158,6 +159,28 @@ async def test_invalid_preview_is_recorded_below_warning(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.INFO, "Roadmap prompt request rejected category=invalid")
     ], "Record one fixed category without the template."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("media_type", "status"),
+    [
+        ("Application/JSON; charset=utf-8", 200),
+        ("application/json ;charset=utf-8", 200),
+        ("text/plain", 415),
+        ("application/json-patch+json", 415),
+    ],
+)
+async def test_media_type_ignores_case_and_parameters(
+    client: testing.ASGIConductor, media_type: str, status: int
+) -> None:
+    """HTTP media types are case-insensitive, and only JSON is accepted."""
+    result = await client.post(
+        _URL,
+        body=msgspec.json.encode(_REQUEST),
+        headers={"Content-Type": media_type},
+    )
+    assert result.status_code == status, "Accept every spelling of JSON alone."
 
 
 @pytest.mark.asyncio

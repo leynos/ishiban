@@ -18,7 +18,7 @@ import msgspec
 import yaml
 from jinja2 import TemplateError
 
-from ishiban.request_body import read_bounded_body
+from ishiban.request_body import is_json_content_type, read_bounded_body
 from ishiban.roadmap_bank import (
     SaveProfile,
     SaveTemplate,
@@ -99,7 +99,7 @@ class RoadmapPrompts:
         falcon.HTTPUnsupportedMediaType
             The request body is not JSON.
         """
-        if (req.content_type or "").partition(";")[0] != "application/json":
+        if not is_json_content_type(req.content_type):
             raise falcon.HTTPUnsupportedMediaType
         body = await read_bounded_body(
             req, max_bytes=524288, error_message="Prompt request exceeds 512 KiB."

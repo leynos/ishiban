@@ -2585,7 +2585,7 @@ The Studio service owns its clients and cache for one API worker. See the
 
 ### Service and cache
 
-- `StudioServiceConfig` in `ishiban/studio_service.py` names the workspace,
+- `StudioServiceConfig`, in `ishiban/studio_config.py`, names the workspace,
   cache directory, client factory, Lody reader and clock. Tests replace the
   last three.
 - `CacheClock` stamps every cache row. Use `read()`, `now_iso()` and
@@ -2816,6 +2816,15 @@ of `observer_diagnostics.py` and `studio_github.py`, and the imports that
 `tests/studio_support.py` shares with its suites. `tests/studio_support.py`
 owns the shared Studio service, client and reader, so extend it rather than an
 allowance.
+
+The roadmap adds allowances for matching imports only. `studio_roadmap.py`
+shares import blocks with `pull_request_details.py` and with a family of
+collector and storage modules, where the logger line matches too.
+`tests/test_roadmap_cache_privacy.py` shares fixture imports and two literal
+constants with `tests/test_studio_selection.py`. The modules own separate
+contracts and share no executable logic, so a common import module would only
+couple them. `studio_config.py` and `tests/studio_roadmap_support.py` join
+existing `TYPE_CHECKING` families. `pyproject.toml` holds the exact members.
 
 The separate [PR #91](https://github.com/leynos/ishiban/pull/91) allowance
 pairs the two storage modules with
@@ -4452,7 +4461,9 @@ characters. Use `slugify` for any other name derived from a title.
 `roadmap_render.py` refuses a filter that is not in `_FILTERS`, even in a
 condition that does not run. Add a filter there and bound its output before
 building it, as `_shell_quote` does. Jinja's `~` operator is rewritten to the
-internal `_concat` filter for the same reason.
+internal `_concat` filter for the same reason. A `~` join is compiled as nested
+two-operand calls, so an oversized join stops before its later operands run.
+The calls are balanced because Python compiles at most 200 nested calls.
 
 ### Requirements
 
@@ -4487,7 +4498,9 @@ recognizes task-owned inline and hard-wrapped `Requires` clauses, including
 phase anchors, while excluding nested details, code, link destinations, HTML
 tags and section references. It keeps the original source lines in the prompt.
 The fallback is a conservative outline; Mapsplice validates full roadmap syntax
-when its export is available. `roadmap-requirements.ts` is scoped to this
+when its export is available. `roadmap-indentation.ts` follows the open list
+items, so an example in indented code is not offered as a task, while a task
+nested under a bullet still is. `roadmap-requirements.ts` is scoped to this
 outline and shares fence classification between task selection and its
 single-pass prerequisite scan. The browser sends these as data to the local
 worker. Fallback draft memory is keyed by workspace, presentation mode,

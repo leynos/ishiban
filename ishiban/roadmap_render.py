@@ -23,6 +23,8 @@ from ishiban.roadmap_profile import effective_settings, problem
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from jinja2 import Template
+
 _MAX_SOURCE = 65536
 _OXFORD_MIN = 3
 _LIMIT = 131072
@@ -138,7 +140,7 @@ class _BoundConcatenation(NodeTransformer):
     """Replace Jinja's ``~``, which joins every operand before any size check."""
 
     def visit(self, node: nodes.Node) -> nodes.Node:
-        """Rewrite ``a ~ b`` as a ``_concat`` filter call, innermost first.
+        """Rewrite ``a ~ b`` as ``_concat`` filter calls, innermost first.
 
         Returns
         -------
@@ -148,11 +150,27 @@ class _BoundConcatenation(NodeTransformer):
         self.generic_visit(node)
         if not isinstance(node, nodes.Concat):
             return node
-        first, *rest = node.nodes
+        return self._join(node, node.nodes)
+
+    def _join(self, node: nodes.Concat, operands: list[nodes.Expr]) -> nodes.Expr:
+        """Join halves in turn, so each check precedes the next evaluation.
+
+        A left-to-right chain would nest once per operand, and Python refuses
+        to compile more than 200 nested calls. Halving nests only
+        logarithmically, and an oversized half still stops the rest.
+
+        Returns
+        -------
+        jinja2.nodes.Expr
+            The only operand, or a call with two operands.
+        """
+        if len(operands) == 1:
+            return operands[0]
+        middle = len(operands) // 2
         return nodes.Filter(
-            first,
+            self._join(node, operands[:middle]),
             _CONCAT,
-            rest,
+            [self._join(node, operands[middle:])],
             [],
             None,
             None,
@@ -253,10 +271,25 @@ def _compile(
     return defaults, tree, env
 
 
+def _load(env: ImmutableSandboxedEnvironment, tree: nodes.Template) -> Template:
+    """Compile a checked tree, explaining one that Python itself refuses.
+
+    Returns
+    -------
+    jinja2.Template
+        The template, ready to generate text.
+    """
+    try:
+        return env.from_string(tree)
+    except SyntaxError:
+        # Python limits nested calls to 200, and each filter in a chain adds one.
+        problem("The template nests too deeply. Use fewer chained filters.")
+
+
 def validate_template(source: str) -> None:
     """Check a template before saving, including unknown filter names."""
     _, tree, env = _compile(source)
-    env.from_string(tree)
+    _load(env, tree)
 
 
 def render(repo: str, request: Preview) -> dict[str, object]:
@@ -284,7 +317,7 @@ def render(repo: str, request: Preview) -> dict[str, object]:
             values = config.get(loop.iter.name)
             if not isinstance(values, list) or len(values) > _MAX_FIELDS:
                 problem("Loops need a named list of at most 256 items.")
-    prompt = _bounded(env.from_string(tree).generate(config))
+    prompt = _bounded(_load(env, tree).generate(config))
     return {"prompt": prompt, "branch": config["branch"]}
 
 

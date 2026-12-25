@@ -8,6 +8,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
   the read-only Studio routes. `studio_flights.py` coalesces concurrent reads
   and `studio_recovery.py` repeats a read after replacing a damaged cache.
+  `studio_config.py` defines `StudioServiceConfig`, the service's injected
+  dependencies.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues. `ishiban/studio_lody_rows.py` defines typed catalogue rows and
   repository links. `ishiban/studio_lody_sync.py` records refresh outcomes and

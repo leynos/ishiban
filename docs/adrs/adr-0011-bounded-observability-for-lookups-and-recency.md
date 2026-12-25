@@ -546,9 +546,8 @@ The cache also reports rows that it deletes before they expire. These warnings
 carry a fixed reason and at most a row count, never a repository, an App ID or
 a host:
 
-- `Remote cache purged reason=identity rows=<n>`
-  (`ishiban.storage.remote_cache`), when the GitHub App or its host changes.
-  The count covers issue and roadmap text and can be 0;
+- `Remote cache purged reason=identity` (`ishiban.storage.remote_cache`), when
+  the GitHub App or its host changes;
 - `Remote cache purged reason=eviction rows=<n>`
   (`ishiban.storage.remote_cache`), when the cache exceeds its issue limit; and
 - `Remote cache purged reason=access_revoked rows=<n>`
@@ -625,6 +624,11 @@ An invalid template or setting is recorded at INFO with `category=invalid`,
 because the preview runs while the operator types. Successful reads and exports
 are recorded at DEBUG. A missing `mapsplice` logs nothing, because the Markdown
 outline is the intended result.
+
+The cache's existing identity warning becomes
+`Remote cache purged reason=identity rows=<n>`
+(`ishiban.storage.remote_cache`). The count covers issue and roadmap text and
+can be 0.
 
 Repository names, roadmap text, templates, settings, paths and tokens stay out
 of these records. Counters and spans remain deferred, as for the other reads in

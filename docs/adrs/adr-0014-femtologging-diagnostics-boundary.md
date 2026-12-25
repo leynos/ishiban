@@ -137,6 +137,16 @@ retries and rate limits, joins `ishiban.github_pr` and
 `ishiban.github_transport` on the standard library. `collect` and `serve` share
 it, and `serve` installs no Femtologging handler.
 
+### 2026-12-25: Studio and roadmap diagnostics
+
+The Studio and roadmap loggers stay on the standard library for the same reason.
+`serve` owns the Studio routes, the prompt bank, the remote cache and the
+roadmap exporter. Moving `ishiban.studio_*`, `ishiban.roadmap_*` or
+`ishiban.storage.remote_cache*` to `diagnostics.get_logger` before `serve`
+installs a handler would silently drop their warnings. This also applies to a
+module that `collect` shares. A module that only `collect` runs uses the
+boundary, whatever its name.
+
 ## Related records
 
 - [ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md), whose
