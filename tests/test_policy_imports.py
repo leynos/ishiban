@@ -44,10 +44,11 @@ _ALLOWED = {
     "roadmap_collection": _RECORDS,
     "roadmap_context": {"msgspec", "re", "unicodedata"},
     "roadmap_examples": frozenset(),
+    "roadmap_plans": {"collections.abc", "re", "typing"},
     "roadmap_profile": _RECORDS
     | {"enum", "hashlib", "json", "msgspec", "pathlib", "re"},
     "roadmap_resolution": _RECORDS | {"enum", "fnmatch", "ishiban.roadmap_collection"},
-    "roadmap_summary": {"collections.abc", "msgspec", "typing"},
+    "roadmap_summary": _RECORDS | {"itertools", "re"},
     "session_identity": {"re"},
     "session_read_ports": _DOMAIN | {"ishiban.session_registry"},
     "session_registry": _DOMAIN,

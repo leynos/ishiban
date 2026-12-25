@@ -593,6 +593,7 @@ allowed = [
   "codec",
   "github_facts",
   "ports",
+  "diagnostics",
 ]
 
 [[tool.hecate.groups]]

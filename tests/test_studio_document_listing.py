@@ -78,7 +78,7 @@ async def test_a_failed_listing_is_logged_and_retried(
 @pytest.mark.asyncio
 async def test_a_listing_reports_a_damaged_cache(store: RemoteCacheStore) -> None:
     """The caller must learn of damage, because only it can rebuild the cache."""
-    reader = Roadmaps("w", store, support.ScriptedExporter())
+    reader = support.roadmap_refresher(store)
     damaged = _failing_listing(storage_error(sqlite3.SQLITE_CORRUPT))
     with pytest.raises(sa_exc.DatabaseError, match="private detail"):
         await support.read_roadmap(reader, damaged)
