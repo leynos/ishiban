@@ -8,13 +8,13 @@ runtime observations reload without replaying or mutating the journal.
 
 import asyncio
 import contextlib
-import logging
 import time
 import typing as typ
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ishiban import diagnostics
 from ishiban.diagnostics import identity_tag, record_read_outcome
 from ishiban.protocol import SESSION_STATES
 from ishiban.source_health import SourceGeneration
@@ -35,7 +35,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.storage.source_journal import SourceJournal
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 MAX_ROWS_PER_WORKSPACE = 10_000
 
 _METADATA = sa.MetaData()
@@ -231,9 +231,8 @@ class ActivityCache(SidecarDatabase):
                 # as the durable journal position.
                 record_read_outcome("activity_cache.stale_revision")
                 LOGGER.debug(
-                    "operation=activity_cache.remember "
-                    "category=stale_revision session_tag=%s",
-                    identity_tag(str(projection["sessionId"])),
+                    "operation=activity_cache.remember category=stale_revision "
+                    f"session_tag={identity_tag(str(projection['sessionId']))}",
                 )
                 return False
             await self._prune_workspace(connection)
@@ -247,9 +246,8 @@ class ActivityCache(SidecarDatabase):
                 await connection.rollback()
                 record_read_outcome("activity_cache.stale_generation")
                 LOGGER.debug(
-                    "operation=activity_cache.remember "
-                    "category=stale_generation session_tag=%s",
-                    identity_tag(str(projection["sessionId"])),
+                    "operation=activity_cache.remember category=stale_generation "
+                    f"session_tag={identity_tag(str(projection['sessionId']))}",
                 )
                 return False
         record_read_outcome("activity_cache.accepted")

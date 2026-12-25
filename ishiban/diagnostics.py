@@ -18,7 +18,7 @@ Ownership and reuse policy
   inherit a parent level. :func:`configure_levels` is the single place that
   encodes it.
 - Handlers are installed only at an owning CLI boundary through
-  :func:`install_stderr_handler`, never on import. A library import must not
+  :func:`owned_stderr_handler`, never on import. A library import must not
   start a worker thread or write to a stream.
 
 Messages are final strings: Femtologging has no ``%``-style lazy formatting, so
@@ -26,12 +26,17 @@ call sites build the text first. Guard genuinely expensive context behind
 ``isEnabledFor``; today's messages are fixed labels, so none needs it.
 """
 
+import contextlib
 import hashlib
 import re
+import signal
 import threading
 import typing as typ
 
 import femtologging
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 def increment_outcome(counts: dict[str, int], outcome: str) -> None:
@@ -76,15 +81,13 @@ class LoggerSink(typ.Protocol):
 
 
 # The collector reconciliation and enrichment sweep summaries are cumulative
-# and identity-free, so they are useful at INFO; every other collector
-# diagnostic is a warning. Both preserve the levels the standard-library
-# loggers used before adoption.
+# and identity-free, so they are useful at INFO; every other logger reports
+# warnings. Both preserve the levels the standard-library loggers used before
+# adoption.
 #
-# Only loggers reached exclusively from ``ishiban collect`` are governed here.
-# ``ishiban.github_pr`` and ``ishiban.github_transport`` are shared with
-# ``ishiban serve`` and stay on the standard library until serve adoption is
-# justified; adding them here without configuring serve would silently drop
-# their serve-side diagnostics.
+# Name every Ishiban logger here, whichever command reaches it. ``collect`` and
+# ``serve`` both apply this policy. An unnamed logger keeps Femtologging's own
+# default level; ``tests/test_diagnostics_ownership.py`` rejects one.
 COLLECTOR = "ishiban.collector"
 COLLECTOR_LEVEL = "INFO"
 DEFAULT_LEVEL = "WARNING"
@@ -96,14 +99,37 @@ _INFO_LOGGERS = (
     "ishiban.stale_active_reconciler",
 )
 _WARNING_LOGGERS = (
-    "ishiban.background_tasks",
+    "ishiban.annotation_sse",
     "ishiban.background_schedule",
     "ishiban.background_state",
+    "ishiban.background_tasks",
+    "ishiban.board_api",
+    "ishiban.cached_lody_reads",
+    "ishiban.github_app_transport",
+    "ishiban.github_pr",
+    "ishiban.inspector_api",
     "ishiban.live_background_probe",
     "ishiban.observer_backoff",
     "ishiban.observer_diagnostics",
+    "ishiban.pull_request_details",
+    "ishiban.roadmap_exporter",
+    "ishiban.roadmap_prompt_api",
+    "ishiban.session_reads",
+    "ishiban.session_recency_api",
+    "ishiban.session_show",
     "ishiban.session_status",
     "ishiban.stale_active_scheduler",
+    "ishiban.storage.activity_cache",
+    "ishiban.storage.annotations",
+    "ishiban.storage.database",
+    "ishiban.storage.remote_cache",
+    "ishiban.storage.remote_cache_roadmaps",
+    "ishiban.studio_execplan",
+    "ishiban.studio_github",
+    "ishiban.studio_payloads",
+    "ishiban.studio_roadmap",
+    "ishiban.studio_service",
+    "ishiban.task_annotations_api",
 )
 # 1,024 records is Femtologging's own default handler capacity. The queue is
 # bounded on purpose: a saturated handler drops and counts rather than stalling
@@ -209,6 +235,44 @@ def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
     root.flush_handlers()
     root.remove_handler(handler)
     handler.close()
+
+
+@contextlib.contextmanager
+def owned_stderr_handler() -> cabc.Iterator[None]:
+    """Report diagnostics to standard error while one command runs.
+
+    Apply the level policy, then flush and close the handler on every exit.
+    For example, ``with owned_stderr_handler(): uvicorn.run(app)`` covers a
+    failed startup, a normal return and SIGTERM.
+
+    Uvicorn stops gracefully on SIGTERM and then sends the signal again. The
+    default action would end the process before ``finally`` runs, so close the
+    handler first and leave the signal to end the process with its own status.
+    Leave an ignored signal, or another owner's handler, alone.
+
+    Yields
+    ------
+    None
+        Control while the command's records reach standard error.
+    """
+    configure_levels()
+    handler = install_stderr_handler()
+    is_owner = signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
+
+    def _close_then_stop(number: int, _frame: object) -> None:
+        """Write the queued records before the default action ends the process."""
+        shut_down(handler)
+        signal.signal(number, signal.SIG_DFL)
+        signal.raise_signal(number)
+
+    if is_owner:
+        signal.signal(signal.SIGTERM, _close_then_stop)
+    try:
+        yield
+    finally:
+        if is_owner:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        shut_down(handler)
 
 
 def identity_tag(value: str) -> str:

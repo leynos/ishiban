@@ -11,7 +11,6 @@ from pytest_bdd import given, parsers, scenarios, then, when
 from simulated_github import simulated_app, simulated_transport
 
 from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
-from tests.diagnostic_assertions import drain
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -189,7 +188,6 @@ def _then_no_secrets_logged(
     scenario_ctx: _ScenarioContext, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Assert captured logs never contain tokens, PEM headers, or PR URLs."""
-    drain()
     secrets = [
         *scenario_ctx.tokens_issued,
         *scenario_ctx.urls,

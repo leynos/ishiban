@@ -8,11 +8,12 @@ envelopes remain outside this SSE transport boundary.
 
 import asyncio
 import contextlib
-import logging
+
+from ishiban import diagnostics
 
 MAX_SUBSCRIBER_QUEUE = 64
 MAX_DIAGNOSTIC_COUNT = 2_147_483_647
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = diagnostics.get_logger(__name__)
 
 
 class TaskAnnotationDiagnostics:
@@ -116,10 +117,8 @@ class AnnotationBroadcaster:
             self.diagnostics.record_broadcast_overflow_reset()
             _LOGGER.warning(
                 "task_annotation_broadcast_overflow "
-                "subscribers=%d overflowed=%d queue_max=%d",
-                len(self._subscribers),
-                overflow_count,
-                MAX_SUBSCRIBER_QUEUE,
+                f"subscribers={len(self._subscribers)} overflowed={overflow_count} "
+                f"queue_max={MAX_SUBSCRIBER_QUEUE}",
             )
 
     @staticmethod

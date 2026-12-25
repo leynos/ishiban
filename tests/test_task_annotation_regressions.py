@@ -332,13 +332,14 @@ async def test_legacy_annotation_sidecar_adds_revision_before_clock(
     )
 
 
-def test_legacy_annotation_sidecar_migration_warns_under_default_logging(
+def test_legacy_annotation_sidecar_migration_warns_on_stderr(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Default stdlib logging emits the redacted migration warning on stderr."""
+    """A command's own handler writes the redacted migration warning."""
     journal = _seed_legacy_annotation_sidecar(tmp_path)
     probe = (
         "import asyncio, pathlib\n"
+        "from ishiban import diagnostics\n"
         "from ishiban.storage import Store\n"
         f"journal = pathlib.Path({str(journal)!r})\n"
         "url = 'sqlite+aiosqlite:///' + journal.as_posix()\n"
@@ -346,7 +347,8 @@ def test_legacy_annotation_sidecar_migration_warns_under_default_logging(
         "    store = Store(url, 'ws-legacy')\n"
         "    await store.initialize()\n"
         "    await store.close()\n"
-        "asyncio.run(main())\n"
+        "with diagnostics.owned_stderr_handler():\n"
+        "    asyncio.run(main())\n"
     )
     completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - isolated interpreter and fixed probe, no shell.
         [sys.executable, "-c", probe],
@@ -358,7 +360,7 @@ def test_legacy_annotation_sidecar_migration_warns_under_default_logging(
     assert (
         "task_annotation_revision_column_added workspace_id=ws-legacy"
         in completed.stderr
-    ), "Store startup must emit the migration warning under default stdlib logging."
+    ), "Store startup must emit the migration warning through the owned handler."
     assert "root-1" not in completed.stderr, (
         "Default startup stderr output must omit task IDs."
     )

@@ -4,8 +4,8 @@ import asyncio
 import contextlib
 import json
 import logging
-import logging.handlers
 import typing as typ
+from unittest import mock
 
 import httpx2
 import pytest
@@ -14,6 +14,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from test_github_pr_support import make_mock_app_client
 
+from ishiban import github_app_diagnostics
 from ishiban.github_app_batch import decode_group_result
 from ishiban.github_app_config import GitHubAppError
 from ishiban.github_app_diagnostics import MAX_LOGGED_COUNT, log_rate_limit
@@ -185,15 +186,10 @@ def test_every_rate_limit_record_stays_in_the_allowlist(
     wait: int | None, remaining: int | None
 ) -> None:
     """No header value can produce a record outside the fixed shape."""
-    handler = logging.handlers.BufferingHandler(capacity=2)
-    logger = logging.getLogger(LOGGER_NAME)
-    logger.addHandler(handler)
-    try:
+    with mock.patch.object(github_app_diagnostics, "LOGGER") as logger:
         log_rate_limit(retry_after_seconds=wait, remaining=remaining)
-    finally:
-        logger.removeHandler(handler)
-    (record,) = handler.buffer
-    message = record.getMessage()
+    logger.warning.assert_called_once()
+    (message,) = logger.warning.call_args.args
     assert is_allowed_warning(LOGGER_NAME, message), "Bound every header value."
     if wait is not None and wait <= MAX_LOGGED_COUNT:
         assert f"retry_after_seconds={wait} " in message, "Keep an ordinary wait."

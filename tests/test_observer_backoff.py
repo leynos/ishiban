@@ -3,7 +3,6 @@
 import logging
 import typing as typ
 
-from diagnostic_assertions import drain
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -72,7 +71,6 @@ def test_lody_refusals_wait_minutes_and_warn(caplog: pytest.LogCaptureFixture) -
     assert waits == [60, 120, 240, 480, 900, 900], (
         "Refusals start at a minute and stop doubling at fifteen."
     )
-    drain()
     assert caplog.messages[0] == "Lody refused the observer; reconnecting in 60 s.", (
         "The operator must see when the collector will try again."
     )
@@ -188,7 +186,6 @@ def test_peer_refusal_uses_a_neutral_label(caplog: pytest.LogCaptureFixture) -> 
     """A configured peer need not be Lody."""
     backoff = ObserverBackoff(kind=ObserverKind.INJECTED, randbelow=lambda _limit: 0)
     _intentional_refusal(backoff)
-    drain()
     assert caplog.messages[0].startswith("Source refused the observer"), (
         "The default Lody label must not leak into peer diagnostics."
     )
@@ -201,7 +198,6 @@ def test_peer_refusal_preserves_provider_tag(caplog: pytest.LogCaptureFixture) -
         kind=ObserverKind.INJECTED, log_suffix=suffix, randbelow=lambda _: 0
     )
     _intentional_refusal(backoff)
-    drain()
     assert caplog.messages == [
         f"Source refused the observer; reconnecting in 60 s.{suffix}"
     ], "Retain the provider tag on the reconnect warning."

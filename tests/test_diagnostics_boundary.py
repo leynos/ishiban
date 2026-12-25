@@ -1,6 +1,7 @@
 """Prove the Femtologging boundary's ownership, levels and handler lifecycle."""
 
 import logging
+import signal
 import time
 import typing as typ
 
@@ -16,24 +17,11 @@ if typ.TYPE_CHECKING:
 COLLECTOR = "ishiban.collector"
 
 
-def test_governed_logger_set_is_collector_only() -> None:
-    """The boundary governs the collector-exclusive loggers and nothing shared."""
+def test_governed_loggers_cover_both_commands() -> None:
+    """The policy names collector, serve and shared loggers alike."""
     governed = set(diagnostics.known_logger_names())
-
-    adopted = {
-        COLLECTOR,
-        "ishiban.stale_active_reconciler",
-        "ishiban.stale_active_scheduler",
-        "ishiban.background_tasks",
-    }
-    assert adopted <= governed, "Collector-only loggers are all adopted."
-    assert "ishiban.github_pr" not in governed, (
-        "A logger shared with serve stays on the standard library until it is "
-        "configured consistently for both processes."
-    )
-    assert "ishiban.cached_lody_reads" not in governed, (
-        "Serve-only loggers are not part of the collector adoption."
-    )
+    expected = {COLLECTOR, "ishiban.studio_service", "ishiban.github_pr"}
+    assert expected <= governed, "Both commands apply one level policy."
 
 
 def test_configure_levels_preserves_collector_info_override() -> None:
@@ -159,14 +147,21 @@ async def test_collect_owns_handler_installation_and_shutdown(
     )
 
 
-def test_level_block_delivers_records_before_returning(
+@pytest.fixture
+def slow_capture(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A slow delivery worker cannot hide a record from the next assertion."""
+) -> pytest.LogCaptureFixture:
+    """Delay delivery long enough to lose a record that is not drained.
+
+    Returns
+    -------
+    pytest.LogCaptureFixture
+        Capture whose handler lags behind the caller.
+    """
     handle = caplog.handler.handle
 
     def slowly(record: logging.LogRecord) -> bool | logging.LogRecord:
-        """Delay delivery long enough to lose an undrained record.
+        """Wait before delegating to the capture handler.
 
         Returns
         -------
@@ -177,7 +172,57 @@ def test_level_block_delivers_records_before_returning(
         return handle(record)
 
     monkeypatch.setattr(caplog.handler, "handle", slowly)
+    return caplog
+
+
+def test_level_block_delivers_records_before_returning(
+    slow_capture: pytest.LogCaptureFixture,
+) -> None:
+    """A slow delivery worker cannot hide a record from the next assertion."""
     name = "ishiban.activity_enrichment"
-    with caplog.at_level(logging.INFO, logger=name):
+    with slow_capture.at_level(logging.INFO, logger=name):
         diagnostics.get_logger(name).info("probe")
-    assert caplog.messages == ["probe"], "Drain the worker when the block ends."
+        assert slow_capture.messages == ["probe"], "Drain inside the block too."
+    assert slow_capture.messages == ["probe"], "Deliver the record once."
+
+
+@pytest.mark.parametrize("attribute", ["records", "messages", "record_tuples", "text"])
+def test_every_capture_read_waits_for_queued_records(
+    slow_capture: pytest.LogCaptureFixture, attribute: str
+) -> None:
+    """No explicit drain is needed before any kind of capture read."""
+    diagnostics.get_logger("ishiban.studio_service").warning("probe")
+    assert "probe" in str(getattr(slow_capture, attribute)), "Drain on read."
+
+
+def test_set_level_governs_femtologging_loggers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A test-long level reaches a record below the owned policy's level."""
+    name = "ishiban.studio_roadmap"
+    caplog.set_level(logging.DEBUG, logger=name)
+    diagnostics.get_logger(name).debug("probe")
+    assert caplog.record_tuples == [(name, logging.DEBUG, "probe")], "Capture it."
+
+
+@pytest.mark.parametrize("action", [signal.SIG_IGN, signal.default_int_handler])
+def test_an_existing_termination_action_is_kept(action: signal.Handlers) -> None:
+    """Closing the log for an ignored signal would silence a running server."""
+    original = signal.signal(signal.SIGTERM, action)
+    try:
+        with diagnostics.owned_stderr_handler():
+            assert signal.getsignal(signal.SIGTERM) is action, "Leave it alone."
+        assert signal.getsignal(signal.SIGTERM) is action, "Restore nothing else."
+    finally:
+        signal.signal(signal.SIGTERM, original)
+
+
+def test_the_default_termination_action_returns() -> None:
+    """The owner replaces the default action only while it holds the handler."""
+    original = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        with diagnostics.owned_stderr_handler():
+            assert signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL, "Own it."
+        assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL, "Give it back."
+    finally:
+        signal.signal(signal.SIGTERM, original)

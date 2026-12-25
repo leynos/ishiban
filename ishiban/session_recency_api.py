@@ -4,11 +4,11 @@ Use SessionReads to request recency metadata from each owner. Return a scoped
 outcome per member without retrieving an interactive transcript.
 """
 
-import logging
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.bounded_batch import (
     completed_results,
     prepare_batch,
@@ -20,7 +20,7 @@ from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 MAX_SQLITE_EVENT_ID = 9_223_372_036_854_775_807
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

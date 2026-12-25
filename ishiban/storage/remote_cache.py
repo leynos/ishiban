@@ -8,7 +8,6 @@ LRU issue eviction while leaving ``$XDG_STATE_HOME/ishiban`` untouched.
 
 import contextlib
 import dataclasses as dc
-import logging
 import sqlite3
 import typing as typ
 
@@ -16,6 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import DatabaseError
 
+from ishiban import diagnostics
 from ishiban.storage.database import create_engine
 from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_privacy import RoadmapAccess, purge_all_text
@@ -27,7 +27,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 REMOTE_CACHE_FILENAME = "remote-cache.sqlite3"
 DEFAULT_GITHUB_HOST = "github.com"
@@ -301,7 +301,7 @@ class RemoteCacheStore:
             for key, value in identity.items():
                 await conn.execute(_WRITE_META, {"key": key, "val": value, "now": now})
         if is_changed:
-            LOGGER.warning("Remote cache purged reason=identity rows=%d", purged)
+            LOGGER.warning(f"Remote cache purged reason=identity rows={purged}")
         return is_changed
 
     async def read_watermark(
@@ -369,7 +369,7 @@ class RemoteCacheStore:
         )
 
         if evicted := await _prune(self):
-            LOGGER.warning("Remote cache purged reason=eviction rows=%d", evicted)
+            LOGGER.warning(f"Remote cache purged reason=eviction rows={evicted}")
         return evicted
 
     async def count_orphan_comments(self) -> int:

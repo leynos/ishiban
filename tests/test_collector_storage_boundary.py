@@ -6,7 +6,6 @@ import sqlite3
 from unittest import mock
 
 import pytest
-from diagnostic_assertions import drain
 from sqlalchemy.exc import OperationalError
 
 from ishiban import collector_retry
@@ -56,7 +55,6 @@ async def test_lifecycle_retry_warning_names_each_attempt(
     assert sleep.await_args_list == [mock.call(1.0), mock.call(2.0)], (
         "Each retry must follow the bounded doubling delay."
     )
-    drain()
     assert [record.getMessage() for record in caplog.records] == [
         "Collector generation storage unavailable; retrying in 1.0 seconds attempt=1.",
         "Collector generation storage unavailable; retrying in 2.0 seconds attempt=2.",

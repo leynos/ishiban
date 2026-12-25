@@ -5,7 +5,6 @@ allowlists. Errors contribute only their class or a fixed failure category.
 """
 
 import functools
-import logging
 import typing as typ
 
 from ishiban import diagnostics
@@ -17,7 +16,7 @@ if typ.TYPE_CHECKING:
     from ishiban.session_read_results import ReadSummary, SweepSkip
     from ishiban.session_registry import ExternalSessionRef
 
-LOGGER = logging.getLogger("ishiban.session_reads")
+LOGGER = diagnostics.get_logger("ishiban.session_reads")
 _MISSED_HISTORY_DEADLINE: typ.Final = (
     "session_history.unavailable",
     "session_history.deadline",
@@ -78,11 +77,10 @@ def _member_storage_failure(
         case "turn_evidence":
             record_read_outcome("turn_evidence.unavailable")
     LOGGER.warning(
-        "operation=%s category=storage error=%.64s workspace_tag=%s session_tag=%s",
-        operation,
-        _storage_fault_name(error),
-        identity_tag(workspace),
-        identity_tag(session_id),
+        f"operation={operation} category=storage "
+        f"error={_storage_fault_name(error):.64} "
+        f"workspace_tag={identity_tag(workspace)} "
+        f"session_tag={identity_tag(session_id)}",
     )
 
 
@@ -110,7 +108,7 @@ def _turn_evidence_limited(limit: EvidenceLimit) -> None:
             record_read_outcome("turn_evidence.incomplete")
         case "ambiguous":
             record_read_outcome("turn_evidence.ambiguous")
-    LOGGER.debug("operation=turn_evidence category=%s", limit)
+    LOGGER.debug(f"operation=turn_evidence category={limit}")
 
 
 def history_failure(workspace: str, session_id: str, error: Exception) -> None:
@@ -124,9 +122,9 @@ def history_failure(workspace: str, session_id: str, error: Exception) -> None:
     for label in _MISSED_HISTORY_DEADLINE:
         record_read_outcome(label)
     LOGGER.warning(
-        "operation=session_history category=deadline workspace_tag=%s session_tag=%s",
-        identity_tag(workspace),
-        identity_tag(session_id),
+        "operation=session_history category=deadline "
+        f"workspace_tag={identity_tag(workspace)} "
+        f"session_tag={identity_tag(session_id)}",
     )
 
 
@@ -134,9 +132,8 @@ def storage_failure(owner: ExternalSessionRef, error: Exception) -> None:
     """Report a failed generation or evidence check without SQL parameters."""
     record_read_outcome("session_read.unavailable")
     LOGGER.warning(
-        "operation=session_read category=storage error=%.64s %s",
-        _storage_fault_name(error),
-        _tags(owner),
+        "operation=session_read category=storage "
+        f"error={_storage_fault_name(error):.64} {_tags(owner)}",
     )
 
 
@@ -162,18 +159,17 @@ def _finished(
     _count_result(summary)
     reason, failure = summary.reason, summary.failure
     if failure is not None:
-        LOGGER.warning("operation=session_read category=%s %s", failure, _tags(owner))
+        LOGGER.warning(f"operation=session_read category={failure} {_tags(owner)}")
     elif reason == "deadline":
         LOGGER.warning(
-            "operation=session_read category=deadline timeout=%g %s",
-            timeout,
-            _tags(owner),
+            f"operation=session_read category=deadline timeout={timeout:g} "
+            f"{_tags(owner)}",
         )
     elif reason is not None:
         category = (
             f"stale reason={reason}" if reason in {"generation", "evidence"} else reason
         )
-        LOGGER.debug("operation=session_read category=%s %s", category, _tags(owner))
+        LOGGER.debug(f"operation=session_read category={category} {_tags(owner)}")
 
 
 def _sweep_skipped(provider: str, reason: SweepSkip) -> None:
