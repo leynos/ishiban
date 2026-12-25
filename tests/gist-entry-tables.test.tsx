@@ -120,3 +120,51 @@ it('searches nested notes and details', () => {
   const outer = {...inner, number: '1.1.1.1', title: 'Shallow', entries: [], details: [inner]};
   expect(detailText([outer])).toEqual(['1.1.1.1', 'Shallow', '', 'Deep', 'Outer', '', '', 'Buried note']);
 });
+
+/** Hold one cell in a table below an empty note. */
+function noteTable(cell: string) {
+  return {key: null, value: '', entries: [], table: {header: ['Note'], rows: [[cell]]}};
+}
+/** Reduce the fixture to a phase table and a step table, with no task to carry them. */
+function withoutTasks(): Data {
+  const [phase] = tableRoadmap().phases;
+  const [step] = phase?.steps ?? [];
+  if (!phase || !step) throw new Error('Expected a phase with a step');
+  const bare = {...phase, title: 'Phase with steps', entries: [], trailing: []};
+  const notes = {...step, tasks: [], entries: [], trailing: [noteTable('Step note')]};
+  const alone = {...bare, number: '2', title: 'Phase alone', steps: [], trailing: [noteTable('Phase note')]};
+  return {...tableRoadmap(), phases: [{...bare, steps: [notes]}, alone]};
+}
+
+it.each([
+  ['', 'all', ['Step note', 'Phase note']],
+  ['step note', 'all', ['Step note']],
+  ['PHASE NOTE', 'all', ['Phase note']],
+  ['phase alone', 'all', ['Phase note']],
+  ['phase with steps', 'all', ['Step note']],
+  ['absent', 'all', []],
+  ['', 'ready', []],
+  ['step note', 'done', []]
+] as const)('shows sections without tasks for the search "%s" and filter %s', (query, filter, expected) => {
+  const data = withoutTasks();
+  render(<Ledger data={data} controls={gistControls(data, '1')} filters={{query, filter}} />);
+  expect(screen.queryAllByRole('cell').map((cell) => cell.textContent)).toEqual([...expected]);
+});
+
+it('hides a phase with notes when a filter removes all its tasks', () => {
+  const data = withPhaseTrailing();
+  render(<Ledger data={data} controls={gistControls(data, '1.1.1')} filters={{query: 'absent', filter: 'all'}} />);
+  expect(screen.queryByRole('cell', {name: 'Translate exports'})).toBeNull();
+});
+
+it('gives column headers to a table nested below a trailing note', () => {
+  const table = {header: ['Nested'], rows: [['Inner cell']]};
+  const inner = {key: null, value: '', entries: [], table};
+  const data = tableRoadmap();
+  const trailing = [{key: 'Outer', value: '', entries: [inner]}];
+  const phases = data.phases.map((phase) => ({...phase, trailing}));
+  render(
+    <Ledger data={{...data, phases}} controls={gistControls(data, '1.1.1')} filters={{query: '', filter: 'all'}} />
+  );
+  expect(screen.getByRole('columnheader', {name: 'Nested'})).toBeTruthy();
+});
