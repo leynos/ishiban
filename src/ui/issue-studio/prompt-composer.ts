@@ -80,21 +80,24 @@ interface RecipeOptions {
   issues: readonly StudioIssueInput[];
   recipeId: string;
   selectedSkills: readonly string[];
-  branch?: string;
+  /** Null when a parent session supplies the branch, so the prompt must not name one. */
+  branch?: string | null;
   includeCoderabbitPrompt: boolean;
   includePostInstructions: boolean;
   includeRoadmapAnchors: boolean;
 }
 /**
- * Report whether a draft's generated `Branch:` line differs from the command branch.
+ * Report whether a draft's generated `Branch:` line differs from the session's branch.
  * @param prompt Editable operator text.
- * @param branch Command branch selected in the dispatch builder.
+ * @param branch Command branch selected in the dispatch builder, or null when a parent supplies it.
  * @returns True when the draft contains a `Branch:` instruction that does not match.
  */
-export function promptBranchMismatch(prompt: string, branch: string) {
+export function promptBranchMismatch(prompt: string, branch: string | null) {
   const match = /^Branch:[ \t]*(.*)$/m.exec(prompt);
+  if (!match) return false;
+  if (branch === null) return Boolean(match[1]?.trim());
   const expected = branch.trim();
-  if (!match || !expected) return false;
+  if (!expected) return false;
   return match[1]?.trim() !== expected;
 }
 /** Prefer server-side Markdown cleanup. Offline examples can supply a plan separately. */
@@ -112,6 +115,11 @@ function issueSections(issue: StudioIssueInput, options: RecipeOptions) {
     sections.push(`Roadmap: ${issue.roadmapAnchors.join(', ')}`);
   return sections;
 }
+/** Name the repository, and the branch unless a parent session supplies it. */
+function workContext(repository: string, branch: string | null | undefined, suggestion: string) {
+  if (branch === null) return `Repository: ${repository}`;
+  return `Repository: ${repository}\nBranch: ${branch?.trim() || suggestion}`;
+}
 /**
  * Compile a single task or a same-repository bundle with one closing reference per issue.
  * @param options Issue bundle and recipe switches.
@@ -122,11 +130,10 @@ export function buildStudioPrompt(options: RecipeOptions) {
   const first = issues[0];
   const recipe = STUDIO_RECIPES.find((item) => item.id === recipeId);
   if (!first || !recipe) return '';
-  const branch = options.branch?.trim() || issueBranch(first);
   const sections = [
     buildSkillInstructions(selectedSkills),
     recipe.task,
-    `Repository: ${first.repository}\nBranch: ${branch}`
+    workContext(first.repository, options.branch, issueBranch(first))
   ];
   for (const issue of issues) sections.push(...issueSections(issue, options));
   if (options.includePostInstructions && recipeId !== 'spike')

@@ -16,6 +16,8 @@ export interface CommandParent {
   readonly externalId: string;
   readonly title: string;
 }
+/** The operator's choice. Both identities are blank when no parent is chosen. */
+export type ParentChoice = Pick<CommandParent, 'sessionId' | 'externalId'>;
 type Scope = Pick<Snapshot, 'workspaceId' | 'workspaceSlug'>;
 
 /** Projections predating every provider field use the upstream ID as their public ID. */

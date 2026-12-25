@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
-import type {CommandParent} from './command-parents';
+import type {CommandParent, ParentChoice} from './command-parents';
 import {WorkContextSettings} from './work-context';
 
 /**
@@ -36,6 +36,8 @@ interface Props {
   workspace: string;
   catalogue: Catalogue | undefined;
   parents: readonly CommandParent[];
+  parent: ParentChoice;
+  setParent: (sessionId: string) => void;
   branch: string;
   setBranch: (value: string) => void;
 }
@@ -129,14 +131,6 @@ function McpServerSettings({
     </details>
   );
 }
-/** Resolve the choice on every render, forgetting a parent that left the catalogue. */
-function useParent(parents: readonly CommandParent[]) {
-  const [id, setParent] = useState('');
-  const parent = parents.find((item) => item.sessionId === id) ?? {sessionId: '', externalId: ''};
-  // Its return needs a fresh choice, because the identity may have changed.
-  if (id !== parent.sessionId) setParent('');
-  return {parent, setParent};
-}
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
  * @param issue Primary issue.
@@ -144,16 +138,27 @@ function useParent(parents: readonly CommandParent[]) {
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
  * @param parents Sessions whose upstream identity is proven for this workspace.
+ * @param parent Chosen parent, or blank identities for none.
+ * @param setParent Updates the choice shared with the prompt composer.
  * @param branch Selected git branch shared with the prompt composer.
  * @param setBranch Updates the shared git branch.
  * @returns Session controls and command text.
  */
-export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, branch, setBranch}: Props) {
+export function DispatchBuilder({
+  issue,
+  prompt,
+  workspace,
+  catalogue,
+  parents,
+  parent,
+  setParent,
+  branch,
+  setBranch
+}: Props) {
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
   const [model, setModel] = useState('');
-  const {parent, setParent} = useParent(parents);
   const hasParent = Boolean(parent.externalId);
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);

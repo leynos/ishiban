@@ -1,6 +1,7 @@
 /** @file Keep manual edits separate from the generated template. */
+import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
-import type {CommandParent} from './command-parents';
+import type {CommandParent, ParentChoice} from './command-parents';
 import {bundleKey, type ComposerMemory} from './composer-memory';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {
@@ -39,6 +40,20 @@ function IssueBriefs({issues}: Pick<Props, 'issues'>) {
     </>
   );
 }
+/** Resolve the choice on every render, forgetting a parent that left the catalogue. */
+function useParent(parents: readonly CommandParent[]) {
+  const [id, setParent] = useState('');
+  const parent: ParentChoice = parents.find((item) => item.sessionId === id) ?? {sessionId: '', externalId: ''};
+  // Its return needs a fresh choice, because the identity may have changed.
+  if (id !== parent.sessionId) setParent('');
+  return {parent, setParent};
+}
+/** Warn about a manual draft that names a branch the session will not use. */
+function BranchWarning({draft, branch}: {draft: string | null; branch: string | null}) {
+  if (draft === null || !promptBranchMismatch(draft, branch)) return null;
+  if (branch === null) return <p role="status">Draft names a branch, but a child session uses its parent's branch.</p>;
+  return <p role="status">Draft branch does not match command branch ({branch.trim()}).</p>;
+}
 /**
  * An untouched draft follows lazy detail reads. Reset explicitly applies a new template after edits.
  * @param issues Selected issues in bundle order.
@@ -51,6 +66,7 @@ function IssueBriefs({issues}: Pick<Props, 'issues'>) {
  */
 export function IssueComposer({issues, workspace, catalogue, parents, scope, memory}: Props) {
   const {recipeId, skills, context, drafts, branches} = memory.state;
+  const {parent, setParent} = useParent(parents);
   const bundle = bundleKey(scope, issues);
   const draft = drafts.get(bundle) ?? null;
   function setDraft(value: string | null) {
@@ -71,9 +87,9 @@ export function IssueComposer({issues, workspace, catalogue, parents, scope, mem
       </section>
     );
   const branch = branches.get(bundle) ?? issueBranch(issue);
-  const template = buildStudioPrompt({issues, recipeId, selectedSkills: skills, branch, ...context});
+  const sessionBranch = parent.externalId ? null : branch;
+  const template = buildStudioPrompt({issues, recipeId, selectedSkills: skills, branch: sessionBranch, ...context});
   const prompt = draft ?? template;
-  const hasBranchMismatch = draft !== null && promptBranchMismatch(draft, branch);
   const metrics = estimatePromptMetrics(prompt);
   function toggle(values: string[], enabled: boolean) {
     const next = enabled ? [...skills, ...values] : skills.filter((skill) => !values.includes(skill));
@@ -134,7 +150,7 @@ export function IssueComposer({issues, workspace, catalogue, parents, scope, mem
           {metrics.characters} characters · ≈ {metrics.estimatedTokens} tokens
         </p>
         {draft !== null && <p>Manual draft · Reset to apply recipe or context changes.</p>}
-        {hasBranchMismatch && <p role="status">Draft branch does not match command branch ({branch.trim()}).</p>}
+        <BranchWarning draft={draft} branch={sessionBranch} />
         <button className="btn btn-sm mr-2" type="button" onClick={() => setDraft(null)}>
           Reset template
         </button>
@@ -146,6 +162,8 @@ export function IssueComposer({issues, workspace, catalogue, parents, scope, mem
         prompt={prompt}
         catalogue={catalogue}
         parents={parents}
+        parent={parent}
+        setParent={setParent}
         branch={branch}
         setBranch={setBranch}
       />

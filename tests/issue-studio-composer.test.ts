@@ -117,4 +117,20 @@ describe('prompt branches', () => {
     expect(promptBranchMismatch(prompt, 'other-branch')).toBe(true);
     expect(promptBranchMismatch('Manual text without a branch header.', 'other-branch')).toBe(false);
   });
+
+  it('names no branch when a parent session supplies it', () => {
+    const prompt = buildStudioPrompt({
+      issues: [SAMPLE_ISSUE],
+      recipeId: 'execplan',
+      selectedSkills: [],
+      branch: null,
+      includeCoderabbitPrompt: false,
+      includePostInstructions: false,
+      includeRoadmapAnchors: false
+    });
+    expect(prompt).toContain('Repository: leynos/ishiban');
+    expect(prompt).not.toContain('Branch:');
+    expect(promptBranchMismatch(prompt, null)).toBe(false);
+    expect(promptBranchMismatch('Branch: own-branch', null)).toBe(true);
+  });
 });

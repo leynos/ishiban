@@ -273,7 +273,10 @@ workspace catalogues:
      (`kind: 'local' | 'github'`) allows the UI to enable `--worktree` only
      when a local project is selected. A session created with `--parent` reuses
      its parent's repository, project and branch, so the builder then omits
-     `--repo`, `--local-project`, `--worktree` and `--branch`.
+     `--repo`, `--local-project`, `--worktree` and `--branch`, and the prompt
+     omits its `Branch:` line. The builder offers only parents whose upstream
+     identity the board proves for the original Lody provider and this
+     workspace. The command copies that upstream ID, never the public ID.
   3. `lody machine list --json` returns `availability`, `protocolCapabilities`,
      and `quota` (`provider`, `agentConfigId`, `usedPercent`, `exhausted`,
      `resetsAt`), which directly informs machine selection in the dispatch rail.

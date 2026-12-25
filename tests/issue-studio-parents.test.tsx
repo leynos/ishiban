@@ -177,3 +177,29 @@ it('disables project, worktree and branch while a parent is chosen, then restore
   expect(restored).toContain("--local-project 'paper'");
   expect(restored).toContain("--branch 'feature-x'");
 });
+
+it('copies no branch for a child session, in the prompt or the command', async () => {
+  const parent: CommandParent = {sessionId: 'public', externalId: 'upstream', title: 'Original'};
+  const user = userEvent.setup();
+  render(composer([parent]));
+  const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
+  const branch = `Branch: ${branchField().value}`;
+  expect(prompt.value).toContain(branch);
+
+  await user.selectOptions(parentSelect(), 'public');
+  expect(prompt.value).not.toContain('Branch:');
+  expect(preview()).not.toContain('Branch:');
+
+  await user.selectOptions(parentSelect(), '');
+  expect(prompt.value).toContain(branch);
+});
+
+it('warns when a manual draft names a branch that a child session will not use', async () => {
+  const parent: CommandParent = {sessionId: 'public', externalId: 'upstream', title: 'Original'};
+  const user = userEvent.setup();
+  render(composer([parent]));
+  await user.type(screen.getByLabelText('Composed prompt'), ' More.');
+  expect(screen.queryByText(/uses its parent's branch/)).toBeNull();
+  await user.selectOptions(parentSelect(), 'public');
+  expect(screen.getByText(/uses its parent's branch/).getAttribute('role')).toBe('status');
+});

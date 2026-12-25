@@ -243,10 +243,12 @@ Lody. **Observatory** returns to the board.
    `--worktree` and `--branch`, because the new session reuses the parent's
    repository, project and branch. **Project**, **Local worktree** and
    **Branch** are disabled while a parent is chosen, and their earlier choices
-   return when the parent is cleared. Machine, agent and model settings are
-   still sent, so Lody rejects a machine that differs from the parent's. If a
-   chosen parent disappears, choose it again. Review the branch, parent session
-   and complete command before using **Copy CLI command**.
+   return when the parent is cleared. The generated prompt also drops its
+   `Branch:` line, and Studio warns when a manual draft still has one. Machine,
+   agent and model settings are still sent, so Lody rejects a machine that
+   differs from the parent's. If a chosen parent disappears, choose it again.
+   Review the branch, parent session and complete command before using **Copy
+   CLI command**.
 
 Studio never starts a session or changes an issue. Running a copied command
 creates a Lody session. Review all issue and comment text first.
