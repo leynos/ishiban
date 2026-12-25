@@ -44,6 +44,14 @@ may therefore import `roadmap_reads` and `roadmap_storage`, which
 The roadmap worker may import `roadmap_service`. It drives that service and
 logs the same failure labels, which `studio_roadmap_results.py` defines once.
 
+Since 2026-12-25, these groups may also import `ishiban/diagnostics.py`:
+`roadmap_storage`, `github`, `roadmap_export`, `studio_payloads`,
+`studio_providers`, `roadmap_service`, `studio` and `studio_http`. They use it
+only to acquire a logger, as
+[ADR 0014](adr-0014-femtologging-diagnostics-boundary.md) requires. They may
+not import `ishiban/command_diagnostics.py`, which changes process-wide signal
+and output state.
+
 Keep GitHub SQL in `ishiban/storage/remote_cache*`. Decoders return the types in
 `github_facts.py`, and the cache returns records from the same module. The
 service turns a record into a response through `studio_payloads.py`. The sync

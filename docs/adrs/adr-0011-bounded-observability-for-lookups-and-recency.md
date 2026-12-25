@@ -24,9 +24,9 @@ Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10). The
 registers fixed source and scan outcomes.
 
 Amended by [ADR 014](adr-0014-femtologging-diagnostics-boundary.md)
-(2026-12-14), which selects Femtologging as the library beneath this contract.
-Every Ishiban logger has used it since 2026-12-25. The allowlist, redaction
-rules and levels below are unchanged.
+(2026-12-14), which selects Femtologging as the library beneath this contract
+for the collector-exclusive loggers. The allowlist, redaction rules and levels
+below are unchanged.
 
 See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary)
 and the [owner read amendment](#2026-12-20-owner-read-outcomes).
@@ -748,6 +748,16 @@ out of the cache reader. `ishiban.studio_payloads` now logs
 `Roadmap summary unavailable category=malformed_export`. The amendment on
 roadmap read, export and prompt diagnostics names the logger before that move.
 The message and its meaning are unchanged.
+
+### 2026-12-25: One library beneath every record
+
+Every Ishiban logger now uses Femtologging, in `serve` as well as `collect`.
+The last amendment to [ADR 0014](adr-0014-femtologging-diagnostics-boundary.md)
+extends the collector-only selection that the status section records. The
+allowlist gains one warning, which `ishiban.command_diagnostics` writes
+directly to standard error:
+`Diagnostic records abandoned at shutdown reason=deadline elapsed_ms=<n>`.
+Logger names, messages, levels and redaction are otherwise unchanged.
 
 ### 2026-12-25: Event log reads
 

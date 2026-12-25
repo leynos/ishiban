@@ -1,4 +1,9 @@
-"""Register verified command doubles for tests that need ordinary CLI responses."""
+"""Register shared fixtures for commands, state directories and diagnostics.
+
+``cmd_mox`` supplies verified command doubles for ordinary CLI responses. The
+diagnostics bridge copies Femtologging records into ``caplog`` and drains the
+queue before each read, so no test needs a flush or a delay.
+"""
 
 import contextlib
 import logging

@@ -18,7 +18,7 @@ separation check does not depend on it.
 import sys
 import threading
 
-from ishiban import diagnostics
+from ishiban import command_diagnostics, diagnostics
 
 
 def _never_confirmed() -> bool:
@@ -86,7 +86,7 @@ def main() -> int:
     diagnostics.get_logger("root").flush_handlers()
     print("SHUTDOWN", flush=True)
     diagnostics.get_logger("root").remove_handler(blocking)
-    diagnostics.shut_down(boundary_handler)
+    command_diagnostics.shut_down(boundary_handler)
     return 0
 
 

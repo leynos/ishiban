@@ -3666,8 +3666,8 @@ its bounded transport and cleanup coverage.
 
 `ishiban/diagnostics.py` is the only module that imports Femtologging
 (`femtologging==0.2.0b1`), as decided in
-[ADR 014](adrs/adr-0014-femtologging-diagnostics-boundary.md). It owns three
-things:
+[ADR 014](adrs/adr-0014-femtologging-diagnostics-boundary.md). It owns the
+first two of these, and builds the handler for the third:
 
 - **Logger acquisition.** Call sites keep their module logger names, such as
   `"ishiban.collector"` or `"ishiban.cached_lody_reads"`, because those names
@@ -3682,17 +3682,27 @@ things:
   imports Femtologging outside the boundary, or acquires an unlisted name. It
   can read only a direct `diagnostics.get_logger(...)` call, so it also rejects
   an imported or renamed `get_logger`.
-- **Handler lifecycle.** `collect` and `serve` each run inside
-  `owned_stderr_handler()`, which attaches one bounded stderr handler to the
-  Femtologging root, never on import. On every exit path, including a failed
-  startup, it repeats Femtologging's two-second flush and then closes the
-  handler. It starts no flush after five seconds, so the whole shutdown takes
-  at most about eight. Uvicorn sends SIGTERM again after a graceful stop, which
-  would end the process before a `finally` block. The owner therefore closes
-  the handler on SIGTERM and then lets the default action end the process, so
-  the exit status does not change. A second SIGTERM ends the process at once.
-  It leaves an ignored signal, or another handler, in place.
-  `tests/test_serve_diagnostics.py` checks this with real processes.
+- **Handler lifecycle.** `ishiban/command_diagnostics.py` owns this part.
+  `collect` and `serve` each run inside its `owned_stderr_handler()`, which
+  attaches one bounded stderr handler to the Femtologging root, never on
+  import. On every exit path, including a failed startup, it repeats
+  Femtologging's two-second flush and then closes the handler. It starts no
+  flush after five seconds, so the flushes and the close take at most about
+  eight. `shut_down()` returns whether every record was confirmed, and takes a
+  clock and a sleep that a test can control. After a `False` result, the owner
+  writes one `Diagnostic records abandoned at shutdown` line directly to
+  standard error, and waits at most half a second for room. Uvicorn sends
+  SIGTERM again after a graceful stop, which would end the process before a
+  `finally` block. The owner therefore closes the handler on SIGTERM and then
+  lets the default action end the process, so the exit status does not change.
+  A second SIGTERM ends the process at once. It leaves an ignored signal, or
+  another handler, in place. `tests/test_serve_diagnostics.py` and
+  `tests/test_diagnostics_process.py` check this with real processes.
+
+  Those tests share `tests/serve_process_support.py`. `serve_command` and
+  `start_collect` start a real command, and `finish` collects its output within
+  a time limit. After a failure, it drains and reaps the child and keeps the
+  original error. Use it for any test that stops a real command.
 
 Design constraints that must hold:
 

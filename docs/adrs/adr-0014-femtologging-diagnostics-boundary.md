@@ -132,16 +132,12 @@ through `diagnostics.get_logger` as well. The governed set gains two loggers:
 
 ### 2026-12-23: GitHub App batch timing
 
-Replaced by the last amendment.
-
 `ishiban.github_app_transport`, the logger for GitHub App batch timing, token
 retries and rate limits, joins `ishiban.github_pr` and
 `ishiban.github_transport` on the standard library. `collect` and `serve` share
 it, and `serve` installs no Femtologging handler.
 
 ### 2026-12-25: Studio and roadmap diagnostics
-
-Replaced by the next amendment.
 
 The Studio and roadmap loggers stay on the standard library for the same reason.
 `serve` owns the Studio routes, the prompt bank, the remote cache and the
@@ -158,7 +154,10 @@ in the decision, both earlier amendments that keep loggers on the standard
 library, and the recorded gap in the server path.
 
 - `ishiban serve` now applies the level policy and installs the same bounded
-  handler as `ishiban collect`, through `diagnostics.owned_stderr_handler()`.
+  handler as `ishiban collect`, through
+  `command_diagnostics.owned_stderr_handler()`. That module owns the handler's
+  lifetime, the shutdown limit and the SIGTERM action. Those are process-wide
+  effects, so a module that only logs may not import it.
 - `ishiban collect` now owns the handler from before discovery until its GitHub
   client closes. It used to install the handler after opening the store, which
   would have lost the store's own warnings once their loggers moved.
@@ -174,6 +173,13 @@ library, and the recorded gap in the server path.
   the last two-second flush and a one-second close, it ends within about eight.
   A reader that stays stalled loses the remaining records, because it must not
   hang the command. A second SIGTERM ends the process at once.
+- `shut_down()` returns whether every record was confirmed. If not, the command
+  writes `Diagnostic records abandoned at shutdown` directly to standard error
+  and waits at most half a second for room. A pipe that stays full cannot carry
+  that line either. No exit status or file reports it, because the exit status
+  is part of the contract and a second log would need its own owner.
+- Ishiban exports no counter for overflow or abandonment. It has no metrics
+  backend, and the counts end with the process. The metrics RFC may add one.
 
 Three effects are visible to an operator. A `serve` record now starts with its
 logger name and level, for example `ishiban.studio_service [WARN]`; Python's

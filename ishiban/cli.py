@@ -21,7 +21,7 @@ if typ.TYPE_CHECKING:
     from ishiban.observation import CataloguePage
 
 from ishiban import (
-    diagnostics,
+    command_diagnostics,
     workspace_console,
     workspace_identity,
     workspace_state,
@@ -131,7 +131,7 @@ async def collect(
     dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "collect")
     # Discovery and store start-up can warn, so own the handler before both.
-    with diagnostics.owned_stderr_handler():
+    with command_diagnostics.owned_stderr_handler():
         gh_transport = None
         companions = ()
         if github:
@@ -364,7 +364,7 @@ def _serve_board(
 
     For example, keep extracted assets alive until the server stops.
     """
-    with diagnostics.owned_stderr_handler():
+    with command_diagnostics.owned_stderr_handler():
         store = Store(database_url(state_directory), config.workspace_id)
         uvicorn.run(
             create_app(

@@ -24,7 +24,7 @@ _STALE_SAVE = {"type": "template", "revision": "old", "name": "A", "source": "B"
 _CHILD = f"""
 import sys
 import uvicorn
-from ishiban import diagnostics
+from ishiban import command_diagnostics, diagnostics
 
 async def app(scope, receive, send):
     while True:
@@ -37,7 +37,7 @@ async def app(scope, receive, send):
         if phase == "lifespan.shutdown":
             return
 
-with diagnostics.owned_stderr_handler():
+with command_diagnostics.owned_stderr_handler():
     uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[1]), log_level="info")
 """
 
