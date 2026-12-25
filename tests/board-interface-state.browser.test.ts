@@ -58,7 +58,7 @@ async function browser(...args: string[]): Promise<string> {
   return command(['agent-browser', '--session', sessionName, ...args]);
 }
 
-/** Check literal Demo history in the narrow selected-session view. */
+/** Read literal Demo history in the narrow selected-session view. */
 async function narrowDemoHistory() {
   await openFreshBoard();
   await browser('set', 'viewport', '390', '844');
@@ -80,6 +80,15 @@ async function narrowDemoHistory() {
       hasReply: Schema.Boolean
     })
   );
+}
+
+/** Require both messages, without sideways scrolling, on a phone-sized screen. */
+async function assertNarrowDemoHistory() {
+  const view = await narrowDemoHistory();
+  expect(view.count).toBe(2);
+  expect(view.hasPrompt).toBe(true);
+  expect(view.hasReply).toBe(true);
+  expect(view.width).toBeLessThanOrEqual(view.viewport + 1);
 }
 
 /** Bound one server exit wait while allowing the caller to reap after SIGKILL. */
@@ -290,15 +299,5 @@ describe.skipIf(!isBrowserEnabled)('real browser saved preferences', () => {
     DEFAULT_CASE_TIMEOUT_MS
   );
 
-  it(
-    'shows selected Demo history within a 390px viewport',
-    async () => {
-      const view = await narrowDemoHistory();
-      expect(view.count).toBe(2);
-      expect(view.hasPrompt).toBe(true);
-      expect(view.hasReply).toBe(true);
-      expect(view.width).toBeLessThanOrEqual(view.viewport + 1);
-    },
-    DEFAULT_CASE_TIMEOUT_MS
-  );
+  it('shows selected Demo history within a 390px viewport', assertNarrowDemoHistory, DEFAULT_CASE_TIMEOUT_MS);
 });
