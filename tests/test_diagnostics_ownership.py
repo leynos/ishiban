@@ -145,6 +145,9 @@ def test_module_uses_only_governed_loggers(path: pathlib.Path) -> None:
         assert "femtologging" not in imported, "Only the boundary imports this."
         assert not _hidden_acquisitions(tree), "Call diagnostics.get_logger directly."
     acquired = _acquired_loggers(tree, _module_name(path))
+    if path.name == "command_diagnostics.py":
+        # The handler's owner flushes the root logger, and never logs to it.
+        acquired.discard("root")
     assert acquired <= set(diagnostics.known_logger_names()), (
         "Name every logger in the level policy."
     )
