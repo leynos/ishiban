@@ -610,8 +610,7 @@ operator tell the causes apart:
   (`ishiban.studio_roadmap`);
 - `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
   (`ishiban.roadmap_exporter`), where `<c>` is `deadline`, `os`, `oversized`,
-  `stream`, `signal`, `exit`, `format` or `table_width`, and `<o>` is `final` or
-  `transient`;
+  `stream`, `signal`, `exit` or `format`, and `<o>` is `final` or `transient`;
 - `Roadmap exporter unavailable category=unreadable`
   (`ishiban.roadmap_exporter`);
 - `Roadmap export not saved reason=access`
@@ -650,6 +649,15 @@ The session viewer adds three warnings under `ishiban.session_reads`:
 Each carries pseudonymous workspace and session tags. Fixed counters record
 cache decisions, stale selections and limited turn lookups. Message text, turn
 IDs and session IDs stay out of every record.
+
+### 2026-12-25: Uneven roadmap tables
+
+`Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
+(`ishiban.roadmap_exporter`) gains the category `table_width`. It means that a
+table row in the export has a different number of cells from its header. The
+outcome is always `final`, because the same binary writes the same table again.
+The browser refuses such an export and cannot report why, so the worker does.
+The record names no phase, step or table.
 
 ## References
 

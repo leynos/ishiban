@@ -49,6 +49,28 @@ async def _export_through_shim(tmp_path: Path) -> ExportOutcome:
     return await exporter.export("# Example", identity, directory=tmp_path / "tmp")
 
 
+class _ExportRun(typ.NamedTuple):
+    """Everything that one stubbed export needs."""
+
+    tmp_path: Path
+    cmd_mox: CmdMox
+    caplog: pytest.LogCaptureFixture
+
+
+@pytest.fixture
+def export_run(
+    tmp_path: Path, cmd_mox: CmdMox, caplog: pytest.LogCaptureFixture
+) -> _ExportRun:
+    """Group the fixtures of a parametrized export test.
+
+    Returns
+    -------
+    _ExportRun
+        The running test's own fixtures.
+    """
+    return _ExportRun(tmp_path, cmd_mox, caplog)
+
+
 def _assert_rejection(caplog: pytest.LogCaptureFixture, fields: str) -> None:
     """Require one bounded rejection record without the roadmap or its path."""
     assert_warning_contract(
@@ -255,19 +277,30 @@ async def test_non_integer_format_version_returns_no_export(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cells", [["1.1"], ["1.1", "Read", "extra"]])
+@pytest.mark.parametrize(
+    ("holder", "field"),
+    [
+        (("phases", 0), "entries"),
+        (("phases", 0, "steps", 0), "trailing"),
+        (("phases", 0, "steps", 0, "tasks", 0), "entries"),
+        (("phases", 0, "steps", 0, "tasks", 0, "details", 0), "entries"),
+    ],
+    ids=["phase", "step", "task", "detail"],
+)
 async def test_an_uneven_table_is_rejected_with_its_reason(
-    tmp_path: Path,
-    cmd_mox: CmdMox,
-    caplog: pytest.LogCaptureFixture,
-    cells: list[str],
+    export_run: _ExportRun, holder: tuple[str | int, ...], field: str
 ) -> None:
     """Log why the page falls back to Markdown, since the browser cannot."""
-    payload = V3_EXPORT.replace(
-        '["1.1", "Read `tables`"]', msgspec.json.encode(cells).decode()
-    )
-    assert payload != V3_EXPORT, "The fixture must contain the row to change."
-    cmd_mox.stub("mapsplice").returns(stdout=payload)
+    tmp_path, cmd_mox, caplog = export_run
+    document = msgspec.json.decode(V3_EXPORT)
+    (task, *_) = document["phases"][0]["steps"][0]["tasks"]
+    task["details"].append({"number": None, "title": "Detail", "entries": []})
+    node = document
+    for key in holder:
+        node = node[key]
+    table = {"header": ["A", "B"], "rows": [["1", "2"], ["1"]]}
+    node[field].append({"key": None, "value": "", "entries": [], "table": table})
+    cmd_mox.stub("mapsplice").returns(stdout=msgspec.json.encode(document).decode())
     outcome = await _export_through_shim(tmp_path)
     _assert_rejection(caplog, "category=table_width outcome=final exit_code=0")
     assert outcome == (None, True), "The same binary would write the same table."
