@@ -5,6 +5,7 @@ import logging
 import typing as typ
 
 import pytest
+from diagnostic_drain import drain
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -53,9 +54,11 @@ def _bridge_ishiban_diagnostics(
 
     - A ``StdlibHandlerAdapter`` wrapping ``caplog.handler`` delivers each
       record as a real ``LogRecord`` on the shared dispatch worker.
-    - Every read of ``caplog.records`` or ``caplog.text`` first drains that
-      worker, so an assertion cannot run before its record arrives.
-      ``messages`` and ``record_tuples`` read ``records``.
+    - Every read of ``caplog.records``, ``caplog.text`` or
+      ``caplog.get_records`` first drains that worker, so an assertion cannot
+      run before its record arrives. ``messages`` and ``record_tuples`` read
+      ``records``. A worker that never drains fails the test, because an
+      incomplete capture could satisfy an assertion that expects no record.
     - ``caplog.at_level`` and ``caplog.set_level`` set a standard-library
       logger level, which does not govern a Femtologging logger. The fixture
       wraps both so they also set the matching Femtologging loggers, so a test
@@ -76,9 +79,7 @@ def _bridge_ishiban_diagnostics(
     original_at_level = caplog.at_level
     original_set_level = caplog.set_level
     original_clear = caplog.clear
-    for name in ("records", "text"):
-        read = getattr(pytest.LogCaptureFixture, name).fget
-        monkeypatch.setattr(pytest.LogCaptureFixture, name, _drained(read))
+    _drain_before_reads(monkeypatch)
 
     @contextlib.contextmanager
     def at_level(level: int | str, logger: str | None = None) -> cabc.Iterator[None]:
@@ -95,7 +96,7 @@ def _bridge_ishiban_diagnostics(
                 yield
         finally:
             # Delivery is asynchronous, so drain before the test reads records.
-            root.flush_handlers()
+            drain(root.flush_handlers)
             for name, prior in previous.items():
                 diagnostics.get_logger(name).set_level(prior)
 
@@ -106,7 +107,7 @@ def _bridge_ishiban_diagnostics(
 
     def clear() -> None:
         """Drain in-flight records, then forget the captured ones."""
-        root.flush_handlers()
+        drain(root.flush_handlers)
         original_clear()
 
     # ``at_level`` and ``clear`` are bound methods; rebind them on the instance
@@ -119,24 +120,42 @@ def _bridge_ishiban_diagnostics(
     try:
         yield
     finally:
-        root.flush_handlers()
-        root.remove_handler(adapter)
-        diagnostics.configure_levels()
+        try:
+            drain(root.flush_handlers)
+        finally:
+            root.remove_handler(adapter)
+            diagnostics.configure_levels()
 
 
-def _drained[Captured](
-    read: cabc.Callable[[pytest.LogCaptureFixture], Captured],
-) -> property:
-    """Wrap one ``caplog`` property so that it waits for queued records.
+def _drain_before_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every ``caplog`` read wait for queued records, for one test."""
+    for name in ("records", "text"):
+        read = getattr(pytest.LogCaptureFixture, name).fget
+        monkeypatch.setattr(pytest.LogCaptureFixture, name, property(_drained(read)))
+    monkeypatch.setattr(
+        pytest.LogCaptureFixture,
+        "get_records",
+        _drained(pytest.LogCaptureFixture.get_records),
+    )
+
+
+def _drained[**Arguments, Captured](
+    read: cabc.Callable[typ.Concatenate[pytest.LogCaptureFixture, Arguments], Captured],
+) -> cabc.Callable[typ.Concatenate[pytest.LogCaptureFixture, Arguments], Captured]:
+    """Wrap one ``caplog`` read so that it waits for queued records.
 
     Returns
     -------
-    property
-        A read that flushes the dispatch worker first.
+    collections.abc.Callable
+        The same read, after the dispatch worker is drained.
     """
     from ishiban import diagnostics
 
-    def _read(capture: pytest.LogCaptureFixture) -> Captured:
+    def _read(
+        capture: pytest.LogCaptureFixture,
+        *args: Arguments.args,
+        **kwargs: Arguments.kwargs,
+    ) -> Captured:
         """Flush, then read the captured value.
 
         Returns
@@ -144,10 +163,10 @@ def _drained[Captured](
         Captured
             Whatever the original property returns.
         """
-        diagnostics.get_logger("root").flush_handlers()
-        return read(capture)
+        drain(diagnostics.get_logger("root").flush_handlers)
+        return read(capture, *args, **kwargs)
 
-    return property(_read)
+    return _read
 
 
 def _set_femto_levels(level: int | str, logger: str | None) -> dict[str, str]:

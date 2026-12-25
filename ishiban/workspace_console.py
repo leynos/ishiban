@@ -1,18 +1,16 @@
 """Present collector startup at the command line.
 
 A conflict becomes a Cyclopts error. Only a published workspace announces
-readiness and owns a diagnostics handler for the duration of collection.
+readiness.
 """
 
-import contextlib
 import typing as typ
 
 import cyclopts
 
-from ishiban import diagnostics, workspace_state
+from ishiban import workspace_state
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
 
     from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
@@ -76,20 +74,14 @@ def reject_conflict(
     )
 
 
-@contextlib.contextmanager
-def reporting(*, has_catalogue: bool) -> cabc.Iterator[None]:
-    """Announce startup and release the owned handler on every exit.
+def announce_ready(*, has_catalogue: bool) -> None:
+    """Tell the operator that collection has started.
 
-    Yields
-    ------
-    None
-        For example, a saved identity permits startup without reporting a
-        live connection to the primary catalogue.
+    For example, a saved identity permits startup without reporting a live
+    connection to the primary catalogue.
     """
     status = "Workspace catalogue connected" if has_catalogue else "Workspace ready"
     print(f"{status}. Start 'ishiban serve' in another terminal.")
-    with diagnostics.owned_stderr_handler():
-        yield
 
 
 def legacy_state_notice(
