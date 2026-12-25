@@ -108,6 +108,12 @@ name = "diagnostics"
 prefixes = ["ishiban.diagnostics"]
 allowed = ["diagnostics", "logging"]
 
+# Only the commands own a handler or a signal action. Modules that log may not.
+[[tool.hecate.groups]]
+name = "command_diagnostics"
+prefixes = ["ishiban.command_diagnostics"]
+allowed = ["command_diagnostics", "diagnostics"]
+
 [[tool.hecate.groups]]
 name = "tasks"
 prefixes = ["ishiban.task_ownership"]
@@ -356,6 +362,7 @@ allowed = [
   "storage",
   "tasks",
   "codec",
+  "command_diagnostics",
   "diagnostics",
   "database",
   "cli_tools",

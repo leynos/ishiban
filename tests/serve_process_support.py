@@ -1,6 +1,7 @@
 """Start and finish real Ishiban processes from source in a test."""
 
 import asyncio
+import contextlib
 import os
 import sys
 import typing as typ
@@ -100,7 +101,7 @@ async def start_collect(
         if not ready.startswith(b"Workspace catalogue connected"):
             pytest.fail(f"The collector did not start: {ready!r}")
     except BaseException:
-        await finish(process, 0)
+        await _end(process)
         raise
     return process
 
@@ -121,8 +122,22 @@ async def finish(
     try:
         async with asyncio.timeout(seconds):
             stdout, stderr = await process.communicate()
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
+    except BaseException:
+        await _end(process)
+        raise
     return stdout or b"", stderr or b""
+
+
+async def _end(process: asyncio.subprocess.Process) -> None:
+    """Kill and reap a child, whatever failure led here.
+
+    Read its pipes to the end first. Some asyncio versions report an exit only
+    after each pipe closes, which a paused and unread pipe never does. A
+    grandchild can hold a pipe open, so stop reading after five seconds rather
+    than replace the failure that the caller is about to raise.
+    """
+    if process.returncode is None:
+        process.kill()
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(5):
+            await process.communicate()

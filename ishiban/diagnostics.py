@@ -18,7 +18,7 @@ Ownership and reuse policy
   inherit a parent level. :func:`configure_levels` is the single place that
   encodes it.
 - Handlers are installed only at an owning CLI boundary through
-  :func:`owned_stderr_handler`, never on import. A library import must not
+  ``ishiban.command_diagnostics``, never on import. A library import must not
   start a worker thread or write to a stream.
 
 Messages are final strings: Femtologging has no ``%``-style lazy formatting, so
@@ -26,18 +26,15 @@ call sites build the text first. Guard genuinely expensive context behind
 ``isEnabledFor``; today's messages are fixed labels, so none needs it.
 """
 
-import contextlib
 import hashlib
 import re
-import signal
 import threading
-import time
 import typing as typ
 
 import femtologging
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
+# Name the handler here, so that its owner needs no Femtologging import.
+type StderrHandler = femtologging.FemtoStreamHandler
 
 
 def increment_outcome(counts: dict[str, int], outcome: str) -> None:
@@ -136,8 +133,6 @@ _WARNING_LOGGERS = (
 # bounded on purpose: a saturated handler drops and counts rather than stalling
 # the event loop.
 _STDERR_CAPACITY = 1_024
-_LAST_FLUSH_SECONDS = 5.0
-_FLUSH_RETRY_SECONDS = 0.05
 
 
 def known_logger_names() -> tuple[str, ...]:
@@ -206,7 +201,8 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
     Returns
     -------
     femtologging.FemtoStreamHandler
-        The installed handler, which the caller passes to :func:`shut_down`.
+        The installed handler, which the caller passes to
+        ``command_diagnostics.shut_down``.
 
     Notes
     -----
@@ -220,74 +216,6 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
     )
     get_logger("root").add_handler(handler)
     return handler
-
-
-def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
-    """Write the accepted diagnostics, then close ``handler``.
-
-    One Femtologging flush gives up after two seconds, so repeat it while a
-    slow reader catches up. Start no flush after five seconds. That flush and
-    the close can add two seconds and one second, so this returns within about
-    eight seconds. A stalled reader must not hang the process, and its remaining
-    records are lost. For example, a pager that pauses for three seconds still
-    receives every record.
-
-    Parameters
-    ----------
-    handler : femtologging.FemtoStreamHandler
-        The handler returned by :func:`install_stderr_handler`.
-    """
-    root = get_logger("root")
-    deadline = time.monotonic() + _LAST_FLUSH_SECONDS
-    try:
-        while not root.flush_handlers():
-            # A handler that fails at once must not turn this into a busy loop.
-            time.sleep(_FLUSH_RETRY_SECONDS)
-            # Check after the pause, so that no flush starts past the deadline.
-            if time.monotonic() >= deadline:
-                break
-    finally:
-        root.remove_handler(handler)
-        handler.close()
-
-
-@contextlib.contextmanager
-def owned_stderr_handler() -> cabc.Iterator[None]:
-    """Report diagnostics to standard error while one command runs.
-
-    Apply the level policy, then flush and close the handler on every exit.
-    For example, ``with owned_stderr_handler(): uvicorn.run(app)`` covers a
-    failed startup, a normal return and SIGTERM.
-
-    Uvicorn stops gracefully on SIGTERM and then sends the signal again. The
-    default action would end the process before ``finally`` runs, so close the
-    handler first and leave the signal to end the process with its own status.
-    Leave an ignored signal, or another owner's handler, alone.
-
-    Yields
-    ------
-    None
-        Control while the command's records reach standard error.
-    """
-    configure_levels()
-    handler = install_stderr_handler()
-    is_owner = signal.getsignal(signal.SIGTERM) is signal.SIG_DFL
-
-    def _close_then_stop(number: int, _frame: object) -> None:
-        """Write the queued records before the default action ends the process."""
-        # A second signal ends the process at once, even while this one waits.
-        signal.signal(number, signal.SIG_DFL)
-        shut_down(handler)
-        signal.raise_signal(number)
-
-    if is_owner:
-        signal.signal(signal.SIGTERM, _close_then_stop)
-    try:
-        yield
-    finally:
-        if is_owner:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        shut_down(handler)
 
 
 def identity_tag(value: str) -> str:
