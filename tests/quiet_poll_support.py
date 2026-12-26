@@ -12,6 +12,7 @@ import typing as typ
 
 from ishiban.quiet_queue import PollOutcome
 from ishiban.read_pacer import ReadPacer
+from ishiban.shared_admission import SharedAdmission
 
 if typ.TYPE_CHECKING:
     from ishiban.activity_enrichment import CollectorEnricher
@@ -44,6 +45,25 @@ class VirtualTime:
             Its first slot opens one interval from now.
         """
         return ReadPacer(lambda: self.now, self.sleep)
+
+
+def shared_permits(guarded: asyncio.Semaphore) -> asyncio.Semaphore:
+    """Look behind a poll reader's guard for the limit that it uses.
+
+    Returns
+    -------
+    asyncio.Semaphore
+        The semaphore that keeps the count.
+
+    Raises
+    ------
+    TypeError
+        If the reader would skip a poll's last check.
+    """
+    if not isinstance(guarded, SharedAdmission):
+        message = "Every poll reader needs the guard."
+        raise TypeError(message)
+    return guarded.shared
 
 
 async def probe_all(

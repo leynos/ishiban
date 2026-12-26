@@ -11,6 +11,7 @@ from unittest import mock
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from quiet_poll_support import shared_permits
 from storage_support import opened_store
 from test_observation_ports import MemorySource
 
@@ -127,9 +128,9 @@ async def test_reader_resources_belong_to_one_collector(tmp_path: Path) -> None:
         assert first.live_background.tracker is first.background_tasks, (
             "Use shared membership."
         )
-        assert first.live_background.semaphore is first.lody_semaphore, (
-            "Budget native reads."
-        )
+        assert first.lody_semaphore is shared_permits(
+            first.live_background.semaphore
+        ), "Budget native reads."
         assert first.activity_enrichment.semaphore is first.lody_semaphore, (
             "Budget enrichment."
         )

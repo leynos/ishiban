@@ -19,7 +19,6 @@ module only for one-at-a-time polling of sessions that also report updates.
 
 import dataclasses as dc
 import enum
-import json
 import typing as typ
 
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
@@ -53,24 +52,15 @@ class SessionActivity:
     """The facts whose change counts as an update.
 
     Event numbers are absent on purpose: a reconnect replays unchanged facts
-    under new numbers, and a replay must not look like activity.
+    under new numbers, and a replay must not look like activity. ``fence`` is
+    the exception. It moves only when evidence is cut off from what came
+    before, for example when a removed session is found again.
     """
 
     state: str | None
     turn: str | None
     last_message_at: float | None
-
-    @property
-    def key(self) -> str:
-        """Identify these facts in storage, so that any update stops matching.
-
-        Returns
-        -------
-        str
-            For example, ``["unknown",null,1.0]``.
-        """
-        facts = [self.state, self.turn, self.last_message_at]
-        return json.dumps(facts, separators=(",", ":"))
+    fence: int = 0
 
     @property
     def is_active(self) -> bool:
@@ -91,6 +81,9 @@ class QuietSession:
     ``is_recent`` is false for a session outside the activity window. Such a
     session is read only for the prompt check after a turn. ``is_settled`` says
     that storage already holds a final answer for this activity.
+    ``has_fresh_message`` is true unless the last message is known to be older
+    than the base wait. ``changed_at`` is the receipt time, in epoch
+    milliseconds, of the last journalled change.
     """
 
     session_id: str
@@ -99,6 +92,8 @@ class QuietSession:
     has_background_work: bool = False
     is_recent: bool = True
     is_settled: bool = False
+    has_fresh_message: bool = False
+    changed_at: float | None = None
 
 
 def is_turn_end(before: SessionActivity, after: SessionActivity) -> bool:
@@ -219,7 +214,7 @@ class QuietQueue:
     ) -> None:
         """Adopt one complete scan, dropping every session it omits.
 
-        ``quiet_for`` gives the age in seconds of a session's last message. It
+        ``quiet_for`` gives the seconds since a session last changed. It
         seeds only a session seen for the first time, so that a restart does
         not make an already quiet session wait again. A session that arrives
         with a freshly finished turn still earns its prompt check.
@@ -230,7 +225,7 @@ class QuietQueue:
             if entry is None:
                 age = max(0.0, quiet_for(session))
                 entry = _Entry(session, now - age, is_settled=session.is_settled)
-                if session.kind is PollKind.REPAIR or self._ended_unseen(session, age):
+                if session.kind is PollKind.REPAIR or self._ended_unseen(session):
                     entry.prompt_at = now + PROMPT_WAIT_SECONDS
             else:
                 entry.update(session, now)
@@ -238,7 +233,7 @@ class QuietQueue:
         self._entries = entries
         self._has_scanned = True
 
-    def _ended_unseen(self, session: QuietSession, age: float) -> bool:
+    def _ended_unseen(self, session: QuietSession) -> bool:
         """Recognize a turn that finished before the session's first scan.
 
         Returns
@@ -251,7 +246,7 @@ class QuietQueue:
         return (
             activity.state == "idle"
             and activity.turn is not None
-            and age < BASE_WAIT_SECONDS
+            and session.has_fresh_message
             and (self._has_scanned or activity.last_message_at is not None)
         )
 
