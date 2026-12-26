@@ -1,0 +1,232 @@
+"""Identify and run the local ``mapsplice`` binary for roadmap exports.
+
+The exporter's identity is the SHA-256 of the executable it resolves on the
+worker's path, so a cached export is reused only with the binary that made it.
+Reuse is limited to roadmap reads; other command adapters keep their own
+process boundaries.
+"""
+
+import asyncio
+import contextlib
+import dataclasses as dc
+import hashlib
+import logging
+import pathlib
+import shutil
+import tempfile
+import typing as typ
+
+import msgspec
+
+from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
+from ishiban.protocol import OutputBoundError, ProtocolError
+from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+LOGGER = logging.getLogger(__name__)
+
+FORMAT_VERSION = 2
+MAX_EXPORT_BYTES = 4 * 1024 * 1024
+_HASH_CHUNK = 1024 * 1024
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Fingerprint:
+    """File facts that change whenever the binary is replaced."""
+
+    path: str
+    inode: int
+    size: int
+    modified_ns: int
+
+
+class RoadmapExporter(typ.Protocol):
+    """Turn roadmap text into an export, for example with ``mapsplice``."""
+
+    async def identity(self) -> ExporterIdentity | None:
+        """Return the binary that would run, or None when there is none to use."""
+        ...
+
+    async def export(
+        self, markdown: str, identity: ExporterIdentity, *, directory: pathlib.Path
+    ) -> ExportOutcome:
+        """Export one document, keeping temporary files under ``directory``."""
+        ...
+
+
+class MapspliceExporter:
+    """Run ``mapsplice export`` and name the binary that ran it."""
+
+    def __init__(
+        self, command: str = "mapsplice", *, deadline_seconds: float = 10
+    ) -> None:
+        """Resolve ``command`` on the executable path at each identity check."""
+        self._command = command
+        self._deadline_seconds = deadline_seconds
+        self._known: tuple[_Fingerprint, str] | None = None
+
+    async def identity(self) -> ExporterIdentity | None:
+        """Return the binary that would run, or None when there is none to use.
+
+        Returns
+        -------
+        ExporterIdentity or None
+            SHA-256 hex digest and absolute path of the resolved binary.
+        """
+        found = shutil.which(self._command)
+        if found is None:
+            return None
+        try:
+            self._known = await asyncio.to_thread(_identify, found, self._known)
+        except OSError:
+            LOGGER.warning("Roadmap exporter unavailable category=unreadable")
+            return None
+        return ExporterIdentity(self._known[1], self._known[0].path)
+
+    async def export(
+        self, markdown: str, identity: ExporterIdentity, *, directory: pathlib.Path
+    ) -> ExportOutcome:
+        """Export one roadmap, for example docs/roadmap.md at a commit.
+
+        Returns
+        -------
+        ExportOutcome
+            Version 2 JSON, or None with whether the rejection is final.
+        """
+        try:
+            with _temporary_source(directory, markdown) as source:
+                arguments = ("export", "--format", "json", source)
+                raw, exit_code = await run_bytes(
+                    Command(MAPSPLICE, identity.path, arguments),
+                    read=ByteRead(
+                        MAX_EXPORT_BYTES,
+                        self._deadline_seconds,
+                        b"",
+                        "mapsplice export exceeds its bound.",
+                    ),
+                )
+        except (TimeoutError, OSError, ProtocolError) as error:
+            return _rejected(
+                _category(error), is_final=isinstance(error, OutputBoundError)
+            )
+        # A negative code names the signal that ended the child, for example -9
+        # when memory ran out. That says nothing about the document.
+        if exit_code < 0:
+            return _rejected("signal", is_final=False, exit_code=exit_code)
+        # The same binary rejects the same roadmap again, so a failed export is
+        # final even though it produced no usable document.
+        if exit_code != 0:
+            return _rejected("exit", is_final=True, exit_code=exit_code)
+        export = _version_two(raw)
+        if export is None:
+            return _rejected("format", is_final=True, exit_code=exit_code)
+        LOGGER.debug("Roadmap export outcome=success")
+        return ExportOutcome(export, is_final=True)
+
+
+def _category(error: Exception) -> str:
+    """Name why a run ended without an exit status, for example ``deadline``.
+
+    Returns
+    -------
+    str
+        ``oversized``, ``stream``, ``deadline`` or ``os``.
+    """
+    match error:
+        case OutputBoundError():
+            return "oversized"
+        case ProtocolError():
+            return "stream"
+        case TimeoutError():
+            return "deadline"
+        case _:
+            return "os"
+
+
+def _rejected(
+    category: str, *, is_final: bool, exit_code: int | None = None
+) -> ExportOutcome:
+    """Record why no structured export exists, without any roadmap text.
+
+    Returns
+    -------
+    ExportOutcome
+        An empty outcome with the given finality.
+    """
+    LOGGER.warning(
+        "Roadmap export rejected category=%s outcome=%s exit_code=%s",
+        category,
+        "final" if is_final else "transient",
+        exit_code,
+    )
+    return ExportOutcome(None, is_final=is_final)
+
+
+def _version_two(raw: bytes) -> dict[str, object] | None:
+    """Return a format version 2 export, or None for any other document.
+
+    Returns
+    -------
+    dict or None
+        Decoded export with a phase list.
+    """
+    try:
+        result = msgspec.json.decode(raw, type=dict[str, object])
+    except msgspec.DecodeError:
+        return None
+    is_current = result.get("format_version") == FORMAT_VERSION
+    return result if is_current and isinstance(result.get("phases"), list) else None
+
+
+def _identify(
+    found: str, known: tuple[_Fingerprint, str] | None
+) -> tuple[_Fingerprint, str]:
+    """Fingerprint the binary and hash it again only if it has changed.
+
+    The name found on the path is kept, so a symlinked install keeps its
+    ``argv[0]``; ``stat`` and the hash follow the link to the bytes that run.
+
+    Returns
+    -------
+    tuple
+        Current fingerprint and SHA-256 hex digest.
+    """
+    path = str(pathlib.Path(found).absolute())
+    stat = pathlib.Path(path).stat()
+    fingerprint = _Fingerprint(path, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    if known is not None and known[0] == fingerprint:
+        return known
+    return fingerprint, _sha256_file(path)
+
+
+@contextlib.contextmanager
+def _temporary_source(directory: pathlib.Path, markdown: str) -> cabc.Iterator[str]:
+    """Yield a private Markdown file that is removed on every exit path.
+
+    Yields
+    ------
+    str
+        Path of the temporary roadmap source.
+    """
+    directory.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=directory, suffix=".md") as source:
+        source.write(markdown.encode())
+        source.flush()
+        yield source.name
+
+
+def _sha256_file(path: str) -> str:
+    """Return the SHA-256 hex digest of one file, read in bounded chunks.
+
+    Returns
+    -------
+    str
+        Lowercase hexadecimal digest.
+    """
+    digest = hashlib.sha256()
+    with pathlib.Path(path).open("rb") as binary:
+        while chunk := binary.read(_HASH_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()

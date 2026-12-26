@@ -34,7 +34,8 @@ interface ApplicationProps {
  */
 export function Application({feeds, initialMode}: ApplicationProps) {
   const [path, setPath] = useState(globalThis.location.pathname);
-  const studio = path === '/studio/issues';
+  const roadmap = path === '/studio/roadmap';
+  const studio = roadmap || path === '/studio/issues';
   useEffect(() => {
     const sync = () => setPath(globalThis.location.pathname);
     globalThis.addEventListener('popstate', sync);
@@ -82,7 +83,8 @@ export function Application({feeds, initialMode}: ApplicationProps) {
       };
   /** Select the current page. A Studio page never depends on the board snapshot. */
   function page() {
-    if (studio) return <IssueStudio isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
+    if (studio)
+      return <IssueStudio key={path} roadmap={roadmap} isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
     if (snapshot)
       return (
         <Board
@@ -105,7 +107,8 @@ export function Application({feeds, initialMode}: ApplicationProps) {
     <>
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
         <div>
-          ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}
+          ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
+          {link('/studio/roadmap', 'Roadmap → Prompt')}
         </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setMode('live')}>

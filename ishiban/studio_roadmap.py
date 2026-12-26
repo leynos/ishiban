@@ -1,0 +1,171 @@
+"""Workspace-local roadmap reads for the copy-only Studio page.
+
+``Roadmaps.recent`` answers from worker memory without any effect.
+``Roadmaps.refresh`` asks GitHub for the default-branch commit, then lets
+``roadmap_resolution`` reuse or rebuild the stored export. Both return a
+:class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. This module owns
+only reuse, locking and logging. ``studio_roadmap_github`` reads GitHub and
+``studio_roadmap_results`` shapes the outcome.
+"""
+
+import asyncio
+import collections
+import functools
+import logging
+import time
+import typing as typ
+
+import msgspec
+from sqlalchemy import exc as sa_exc
+
+from ishiban.cache_entries import peek_cache_entry, remember_cache_entry
+from ishiban.github_app_config import GitHubAppError
+from ishiban.roadmap_resolution import ResolutionPorts
+from ishiban.storage.remote_cache import is_cache_damage
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
+from ishiban.studio_roadmap_github import GitHubRoadmaps
+from ishiban.studio_roadmap_results import (
+    RoadmapRead,
+    browser_document,
+    failure_category,
+)
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.roadmap_exporter import RoadmapExporter
+    from ishiban.storage.remote_cache import RemoteCacheStore
+
+LOGGER = logging.getLogger(__name__)
+
+_MAX_DOCUMENTS = 12
+_TTL = 900
+_READ_ERRORS = (
+    GitHubAppError,
+    TimeoutError,
+    ValueError,
+    msgspec.DecodeError,
+    sa_exc.SQLAlchemyError,
+    OSError,
+)
+
+
+async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
+    """Report failed storage around a whole read, such as its access check.
+
+    Returns
+    -------
+    RoadmapRead
+        The read's own result, or ``unavailable`` after a storage failure.
+    """
+    try:
+        return await read
+    except sa_exc.SQLAlchemyError, OSError:
+        LOGGER.warning("Studio roadmap read unavailable category=storage")
+        return RoadmapRead("unavailable")
+
+
+class _Document(msgspec.Struct):
+    """A worker-local document with a monotonic expiry."""
+
+    expires_at: float
+    payload: dict[str, object]
+
+
+class Roadmaps:
+    """Bound reuse to one API worker and its configured GitHub installation."""
+
+    def __init__(
+        self,
+        workspace: str,
+        store: RemoteCacheStore,
+        exporter: RoadmapExporter,
+        *,
+        clock: cabc.Callable[[], float] | None = None,
+    ) -> None:
+        """Keep at most twelve recent documents for this workspace."""
+        self._workspace = workspace
+        self._store = store
+        self._exporter = exporter
+        self._clock = time.monotonic if clock is None else clock
+        self._recent: collections.OrderedDict[str, _Document] = (
+            collections.OrderedDict()
+        )
+        self._lock = asyncio.Lock()
+
+    def recent(self, repository: str) -> RoadmapRead | None:
+        """Return a document read within the last fifteen minutes, without effects.
+
+        Returns
+        -------
+        RoadmapRead or None
+            The worker-local copy, or None when a refresh is due.
+        """
+        entry = peek_cache_entry(self._recent, repository, now=self._clock())
+        if entry is None:
+            return None
+        return RoadmapRead("found", {**entry.payload, "freshness": "cached"})
+
+    async def refresh(
+        self, transport: GitHubAppTransport, repository: str, *, is_forced: bool
+    ) -> RoadmapRead:
+        """Check GitHub for a new commit, for example after selecting a/b.
+
+        ``is_forced`` skips the worker-local copy, not the commit-keyed cache:
+        an unchanged commit and binary still reuse the stored export. An
+        unforced call reuses a copy that a concurrent refresh has just made.
+
+        Returns
+        -------
+        RoadmapRead
+            The document, a confirmed absence, or an unavailable source. A
+            damaged cache raises instead, so that the caller can rebuild it.
+        """
+        async with self._lock:
+            if not is_forced and (recent := self.recent(repository)) is not None:
+                return recent
+            try:
+                resolved = await self._ports(transport).refresh(repository)
+            except _READ_ERRORS as error:
+                if is_cache_damage(error):
+                    raise
+                LOGGER.warning(
+                    "Studio roadmap read unavailable category=%s",
+                    failure_category(error),
+                )
+                return RoadmapRead("unavailable")
+            # A superseded copy must not return on the next unforced read.
+            self._recent.pop(repository, None)
+            if resolved.source is None:
+                LOGGER.debug("Studio roadmap read outcome=absent")
+                return RoadmapRead("missing")
+            LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
+            payload = browser_document(self._workspace, repository, resolved.source)
+            if resolved.is_final:
+                remember_cache_entry(
+                    self._recent,
+                    repository,
+                    _Document(self._clock() + _TTL, payload),
+                    capacity=_MAX_DOCUMENTS,
+                )
+            return RoadmapRead("found", {**payload, "freshness": resolved.freshness})
+
+    def _ports(self, transport: GitHubAppTransport) -> ResolutionPorts:
+        """Bind the resolution policy to this worker's adapters.
+
+        Returns
+        -------
+        ResolutionPorts
+            GitHub, SQLite and exporter operations for one read.
+        """
+        github = GitHubRoadmaps(transport, self._store)
+        return ResolutionPorts(
+            head=github.head,
+            text=github.text,
+            identify=self._exporter.identity,
+            render=functools.partial(
+                self._exporter.export, directory=self._store.cache_directory / "tmp"
+            ),
+            publications=SharedPublications(self._store),
+        )

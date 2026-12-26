@@ -1,14 +1,18 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
 import {useState} from 'react';
 import type {Schema} from 'effect';
+import {useRead} from '../use-studio-read';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Repositories} from '../../studio-contracts';
-import {useRead} from '../use-studio-read';
+import {matchingSessions, repositoryParents} from './command-parents';
 import type {ComposerMemory} from './composer-memory';
 import {Ledger, type LedgerProps} from './issue-ledger';
 import {demoCatalogue, demoRepo} from './issue-studio-demo';
-
+import {samples} from '../gist/model';
+import type {PageState} from '../gist/workspace';
+import {Roadmap, type FallbackMemory} from './roadmap-page';
 interface Props {
+  roadmap?: boolean;
   isDemo: boolean;
   workspaceSlug: string;
   memory: ComposerMemory;
@@ -53,7 +57,7 @@ function quotaText(remaining: number | null | undefined) {
   return remaining == null ? '' : `${String(remaining)} GraphQL points left`;
 }
 /** Keep catalogue errors independent of GitHub issue results. */
-function catalogueNotice(configs: Projection<typeof Catalogues.Type>, catalogue: LedgerProps['catalogue']) {
+function catalogueNotice(configs: Projection<typeof Catalogues.Type>, catalogue: typeof Catalogues.Type | undefined) {
   if (configs.failed) return 'Lody catalogue unavailable';
   if (configs.data && !catalogue) return 'Lody catalogue unavailable';
   return catalogue?.errorCategory;
@@ -99,17 +103,47 @@ function repositoryOptions({
   const repository = current?.accessStatus === 'accessible' ? current.repository : '';
   return {options, current, repository};
 }
+/** Select accessible sources only. */
+function roadmapOptions(isDemo: boolean, repos: ReturnType<typeof useWorkspace>['repos'], choice: string) {
+  const options = isDemo
+    ? [...samples.keys()]
+    : (repos.data?.repositories.filter((r) => r.accessStatus === 'accessible').map((r) => r.repository) ?? []);
+  const repository = options.includes(choice) ? choice : (options[0] ?? '');
+  return {options, repository};
+}
 /** Load one workspace catalogue, for example on a direct visit to /studio/issues. */
 function Workspace({
+  roadmap,
   isDemo,
   workspaceSlug,
   refresh,
   choice,
   setChoice,
-  memory
-}: Props & Pick<LedgerProps, 'refresh'> & {choice: string; setChoice: (value: string) => void}) {
+  memory,
+  pages,
+  fallbackPages
+}: Props &
+  Pick<LedgerProps, 'refresh'> & {
+    choice: string;
+    setChoice: (value: string) => void;
+    pages: Map<string, PageState>;
+    fallbackPages: Map<string, FallbackMemory>;
+  }) {
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
+  if (roadmap) {
+    const {options, repository} = roadmapOptions(isDemo, repos, choice);
+    return (
+      <Roadmap
+        key={id ?? 'demo'}
+        {...{repository, isDemo, refresh, catalogue, options, setChoice, pages, fallbackPages}}
+        notice={workspaceNotice({isDemo, data, current: undefined})}
+        workspace={id ?? workspaceSlug}
+        parents={matchingSessions(snapshot, repository)}
+        commandParents={repositoryParents(snapshot, repository)}
+      />
+    );
+  }
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos.data, choice});
   const notice = workspaceNotice({isDemo, data, current});
   return (
@@ -133,6 +167,11 @@ function Workspace({
     </>
   );
 }
+/** Keep live drafts apart from synthetic ones across remounts of the data boundary. */
+function useModeMemory<T>(isDemo: boolean): Map<string, T> {
+  const [memory] = useState(() => ({live: new Map<string, T>(), demo: new Map<string, T>()}));
+  return isDemo ? memory.demo : memory.live;
+}
 /**
  * A mode switch or refresh remounts the data boundary and cancels its reads. Edits stay with their mode.
  * @param props Workspace selector, data mode and the edits that the application keeps between pages.
@@ -141,10 +180,29 @@ function Workspace({
 export function IssueStudio(props: Props) {
   const [choice, setChoice] = useState('');
   const [revision, setRevision] = useState(0);
+  const pages = useModeMemory<PageState>(props.isDemo);
+  const fallbackPages = useModeMemory<FallbackMemory>(props.isDemo);
   return (
-    <main className="issue-studio">
-      <header className="flex flex-wrap justify-between items-center">
-        <h1>Issue → Prompt Studio</h1>
+    <main className={props.roadmap ? 'gist' : 'issue-studio'}>
+      <header className={props.roadmap ? 'obs-heading' : 'flex flex-wrap justify-between items-center'}>
+        {props.roadmap ? (
+          <div>
+            <span className="eyebrow eyebrow--oxide">Capability 02 / GIST roadmap intelligence</span>
+            <h1>GIST Roadmap Viewer.</h1>
+            <p>
+              Explore phases, steps and tasks. Trace prerequisites, check Lody sessions and draft a prompt from any
+              task.
+            </p>
+          </div>
+        ) : (
+          <h1>Issue → Prompt Studio</h1>
+        )}
+        {props.roadmap && (
+          <div className="obs-edition">
+            PARSER · <strong>mapsplice export --format json</strong>
+            <br />◆ Checkboxes reflect roadmap progress · read-only
+          </div>
+        )}
         <button
           className="btn btn-sm"
           type="button"
@@ -157,6 +215,8 @@ export function IssueStudio(props: Props) {
       <Workspace
         choice={choice}
         setChoice={setChoice}
+        pages={pages}
+        fallbackPages={fallbackPages}
         key={String(props.isDemo) + revision}
         {...props}
         refresh={revision > 0}

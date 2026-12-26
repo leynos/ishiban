@@ -11,7 +11,11 @@ from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_lody_sync import PARTIAL_ACCESS
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.storage.remote_cache import SyncWatermark
+
+type StudioResult = typ.Literal["found", "absent", "unavailable"]
 
 _FRESH_STATUSES = frozenset({"ok", "not_modified"})
 
@@ -51,7 +55,7 @@ class StudioResponse:
     """
 
     payload: dict[str, object]
-    result: typ.Literal["found", "absent", "unavailable"] = "found"
+    result: StudioResult = "found"
 
 
 def pick_freshness(
@@ -136,6 +140,32 @@ class LinkedRepositories:
     links: SyncOutcome | None
     access: SyncOutcome | None
 
+    @classmethod
+    def from_rows(
+        cls,
+        rows: cabc.Iterable[dict[str, object]],
+        links: SyncOutcome | None,
+        access: SyncOutcome | None,
+    ) -> LinkedRepositories:
+        """Keep the cached repositories without a known refusal.
+
+        Returns
+        -------
+        LinkedRepositories
+            Names eligible for direct reads, with the refresh outcomes.
+        """
+        names = frozenset(
+            str(row["repository"])
+            for row in rows
+            if row["accessStatus"] in {"accessible", "unknown"}
+        )
+        return cls(names, links, access)
+
+    @property
+    def is_known(self) -> bool:
+        """Whether Lody answered, so that a missing name proves absence."""
+        return self.links is None or self.links.error_category is None
+
     def listable(self, rows: list[dict[str, object]]) -> list[dict[str, object]]:
         """Keep the cached rows that this workspace may list.
 
@@ -166,6 +196,6 @@ class LinkedRepositories:
         StudioResponse
             Absent, or unavailable when Lody could not list the links.
         """
-        if self.links is None or self.links.error_category is None:
+        if self.is_known:
             return StudioResponse(payload, "absent")
         return studio_response(payload, (self.links,), is_empty=True)

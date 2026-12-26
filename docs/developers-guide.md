@@ -982,6 +982,14 @@ its own refusals for one sweep. A refused online downgrade reports
 exception and diagnostic. Both failures omit raw session, workspace and
 provider identifiers.
 
+The roadmap dependency graph builds prerequisite indexes and longest-path
+layers within the view module. Unknown anchors do not constrain a task; cyclic
+members stay in the first column. Coordinates preserve source order within each
+layer. These helpers serve only the graph layout. Roadmap browser unit tests
+share `tests/gist-roadmap-fixtures.ts` to decode small task sets through the
+production Effect schema; the fixture is intended for graph and branch-link
+tests with a single phase and step.
+
 ## Observation runtime
 
 The [repository layout](repository-layout.md) locates the Python runtime,
@@ -2536,6 +2544,12 @@ catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
 Browser tests call `expectReadOnly` after their interactions, because a
 component can catch a rejected request without failing the test.
 
+Roadmap tests share `tests/studio_roadmap_support.py` for GitHub frames and a
+scripted exporter, and `tests/roadmap_prompt_support.py` to serve the prompt
+bank. `tests/test_roadmap_bank.py` is a state machine over saves, stale tabs
+and outside edits. `tests/gist-graph.property.test.tsx` generates cyclic and
+unknown requirements for the graph layout.
+
 Studio reads share the bounded Lody process adapter with the board. They also
 share `AppConfig.github_transport`, the GitHub App client factory. The Studio
 calls it for its first GitHub read, and closes that client at shutdown. Without
@@ -2545,8 +2559,10 @@ The Studio service owns its clients and cache for one API worker. See the
 
 ### Service and cache
 
-- `StudioServiceConfig` names the workspace, cache directory, client factory,
-  Lody reader and clock. Tests replace the last three.
+- `StudioServiceConfig`, in `ishiban/studio_config.py`, names the workspace,
+  cache directory, client factory, Lody reader, clock and roadmap exporter.
+  Tests replace the last four. `build_transport()` calls the client factory, or
+  `unconfigured_transport` when there is none. The caller closes the client.
 - `CacheClock` stamps every cache row. Use `read()`, `now_iso()` and
   `after_iso(seconds)` instead of the system time, so tests can fix the time.
 - `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
@@ -2561,6 +2577,15 @@ The Studio service owns its clients and cache for one API worker. See the
   `StudioService` passes `log_failed_sync` there, with its own logger.
 - `LinkedRepositories.listable` selects the cached rows that a workspace may
   list. Judge availability by those rows, not by everything in the cache.
+- `LinkedRepositories.from_rows` builds that selection from the cached
+  repositories and the two refresh outcomes. It leaves out a repository with a
+  known refusal; one that has not been checked yet stays readable. `is_known`
+  says whether Lody answered. A roadmap read for a missing name reports
+  `unlinked` only then. Otherwise it reports `unavailable`, which the API
+  returns as HTTP 503, because a failed listing proves nothing. A storage
+  failure while reading access is also `unavailable`.
+  `tests/test_studio_linked.py` and `tests/test_studio_roadmap_access.py` cover
+  these rules.
 - Apply `recovers_cache` to each public read. When SQLite reports a damaged
   file, it rebuilds the cache once and reads again. It also repeats a read
   whose cache another request replaced. A lock never discards the cache.
@@ -2624,7 +2649,8 @@ The Studio service owns its clients and cache for one API worker. See the
   uses the browser's HTTP cache, rejects a response that is not OK, and decodes
   the body with the caller's Effect schema.
 - `useRead` in `src/ui/use-studio-read.ts` wraps `readStudio` for a component.
-  It aborts on a change of URL and never returns an older URL's frame.
+  It aborts on a change of URL and never returns an older URL's frame. Use it
+  for any read that belongs to the current selection.
 - `src/ui/issue-studio/issue-studio.tsx` reads the workspace projections and
   chooses the repository. `issue-ledger.tsx` reads that repository's issues and
   owns their filters and selection.
@@ -2635,7 +2661,8 @@ The Studio service owns its clients and cache for one API worker. See the
 - `buildLodyCreateCommand` in `src/ui/issue-studio/cli-builder.ts` quotes every
   value for the shell. With a parent, it omits the work-context flags that Lody
   rejects.
-- `IssueComposer` owns the parent choice, because the prompt and the command
+- Each composer owns its parent choice through `useParent` in
+  `src/ui/issue-studio/composer-memory.ts`, because the prompt and the command
   must agree. Pass `branch: null` to `buildStudioPrompt` and
   `promptBranchMismatch` when a parent supplies the branch.
 - `useComposerMemory` in `src/ui/issue-studio/composer-memory.ts` holds drafts
@@ -2696,6 +2723,15 @@ of `observer_diagnostics.py` and `studio_github.py`, and the imports that
 `tests/studio_support.py` shares with its suites. `tests/studio_support.py`
 owns the shared Studio service, client and reader, so extend it rather than an
 allowance.
+
+The roadmap adds allowances for matching imports only. `studio_roadmap.py`
+shares import blocks with `pull_request_details.py` and with a family of
+collector and storage modules, where the logger line matches too.
+`tests/test_roadmap_cache_privacy.py` shares fixture imports and two literal
+constants with `tests/test_studio_selection.py`. The modules own separate
+contracts and share no executable logic, so a common import module would only
+couple them. `studio_config.py` and `tests/studio_roadmap_support.py` join
+existing `TYPE_CHECKING` families. `pyproject.toml` holds the exact members.
 
 The separate [PR #91](https://github.com/leynos/ishiban/pull/91) allowance
 pairs the two storage modules with
@@ -3452,74 +3488,79 @@ therefore emit one transport timing warning and one PR lookup warning. A failed
 native probe and its unavailable retained source can also emit one tracker
 transition warning.
 
-| Owning logger                     | Condition                                                                         | Exact message                                                                                                                                                                                         |
-| --------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ishiban.cached_lody_reads`       | Admission rejects a new key; first capacity warning in the interval               | `Lody metadata unavailable category=capacity`                                                                                                                                                         |
-| `ishiban.cached_lody_reads`       | A later capacity warning reports the rejections suppressed since the previous     | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                                                                          |
-| `ishiban.cached_lody_reads`       | A load raises `TimeoutError`                                                      | `Lody metadata unavailable category=deadline`                                                                                                                                                         |
-| `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                       | `Lody metadata unavailable category=protocol`                                                                                                                                                         |
-| `ishiban.cached_lody_reads`       | A load raises `OSError`                                                           | `Lody metadata unavailable category=cli`                                                                                                                                                              |
-| `ishiban.session_show`            | `session show` returns an `ok` value other than true                              | `Lody metadata unavailable category=negative`                                                                                                                                                         |
-| `ishiban.board_api`               | A board owner batch cannot be read                                                | `operation=session_binding.owners category=storage_unavailable surface=<surface> batch_size=<n> workspace_tag=<tag>`                                                                                  |
-| `ishiban.session_reads`           | An agent GET fails to read its initial projection                                 | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
-| `ishiban.session_reads`           | A single-session activity GET fails in storage                                    | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
-| `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                       | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                            |
-| `ishiban.session_reads`           | The session registry cannot resolve ownership due to a storage failure            | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                |
-| `ishiban.session_reads`           | A generation or projection check fails                                            | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                      |
-| `ishiban.session_reads`           | The owner read exceeds its deadline                                               | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                 |
-| `ishiban.session_reads`           | An owner reader raises an operating system error                                  | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                        |
-| `ishiban.session_reads`           | An owner reader reports a protocol or decoding failure                            | `operation=session_read category=protocol provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                   |
-| `ishiban.session_recency_api`     | A projection read raises `StorageUnavailableError`                                | `Session recency unavailable category=storage`                                                                                                                                                        |
-| `ishiban.pull_request_details`    | A GitHub lookup raises `TimeoutError`                                             | `PR titles unavailable category=deadline`                                                                                                                                                             |
-| `ishiban.pull_request_details`    | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`                   | `PR titles unavailable category=protocol`                                                                                                                                                             |
-| `ishiban.pull_request_details`    | A GitHub lookup raises `OSError`                                                  | `PR titles unavailable category=cli`                                                                                                                                                                  |
-| `ishiban.pull_request_details`    | GitHub App configuration, PEM mode, or token authentication fails                 | `PR titles unavailable category=auth`                                                                                                                                                                 |
-| `ishiban.pull_request_details`    | No active GitHub App installation covers the requested owner                      | `PR titles unavailable category=not_installed`                                                                                                                                                        |
-| `ishiban.pull_request_details`    | GitHub installation rate limit is exceeded                                        | `PR titles unavailable category=rate_limited`                                                                                                                                                         |
-| `ishiban.pull_request_details`    | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `PR titles unavailable category=http`                                                                                                                                                                 |
-| `ishiban.pull_request_details`    | The adapter reports a partial result                                              | `PR titles incomplete category=partial`                                                                                                                                                               |
-| `ishiban.github_pr`               | A GitHub PR batch raises `TimeoutError`                                           | `GitHub PR lookup unavailable category=deadline`                                                                                                                                                      |
-| `ishiban.github_pr`               | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`                 | `GitHub PR lookup unavailable category=protocol`                                                                                                                                                      |
-| `ishiban.github_pr`               | A GitHub PR batch raises `OSError`                                                | `GitHub PR lookup unavailable category=cli`                                                                                                                                                           |
-| `ishiban.github_pr`               | GitHub App configuration, PEM mode, or token authentication fails                 | `GitHub PR lookup unavailable category=auth`                                                                                                                                                          |
-| `ishiban.github_pr`               | No active GitHub App installation covers the requested owner                      | `GitHub PR lookup unavailable category=not_installed`                                                                                                                                                 |
-| `ishiban.github_pr`               | GitHub installation rate limit is exceeded                                        | `GitHub PR lookup unavailable category=rate_limited`                                                                                                                                                  |
-| `ishiban.github_pr`               | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `GitHub PR lookup unavailable category=http`                                                                                                                                                          |
-| `ishiban.github_pr`               | The lookup reports a partial result                                               | `GitHub PR lookup incomplete category=partial`                                                                                                                                                        |
-| `ishiban.github_app_transport`    | A GitHub App GraphQL batch completes, is cancelled, is partial, or fails          | `operation=github_transport command_class=graphql deadline_class=45s outcome=<ok\|partial\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|cli\|error> elapsed_ms=<0..60000>` |
-| `ishiban.github_app_transport`    | GitHub refuses a request because of a rate limit                                  | `operation=github_transport event=rate_limited retry_after_seconds=<unknown\|0..999999> remaining=<unknown\|0..999999>`                                                                               |
-| `ishiban.github_app_transport`    | The one attempt after a rejected token ends (`ok` at DEBUG, `cancelled` at INFO)  | `operation=github_transport event=token_retry attempt=2 outcome=<ok\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|error>`                                                  |
-| `ishiban.collector`               | A primary base ref is classified without a repository default branch              | `PR target default branch unavailable category=fallback`                                                                                                                                              |
-| `ishiban.collector`               | A shared default-branch read raises `OperationalError`                            | `Shared default branches unavailable category=storage`                                                                                                                                                |
-| `ishiban.collector`               | A shared default-branch write raises `OperationalError`                           | `Shared default branches not saved category=storage`                                                                                                                                                  |
-| `ishiban.inspector_api`           | A shared default-branch read raises `OperationalError`                            | `PR target defaults unavailable category=storage`                                                                                                                                                     |
-| `ishiban.background_tasks`        | An automation read fails or its daemon is unavailable                             | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                                                                                      |
-| `ishiban.background_schedule`     | A schedule read fails                                                             | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                                                                                     |
-| `ishiban.background_schedule`     | A checkpoint or verification is invalidated                                       | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                                                                         |
-| `ishiban.background_schedule`     | A standalone scan exceeds retained match bounds                                   | `Background schedule scan discarded category=capacity`                                                                                                                                                |
-| `ishiban.background_state`        | A previously available source becomes unavailable                                 | `Background source unavailable category=<automation\|schedule>`                                                                                                                                       |
-| `ishiban.live_background_probe`   | A bounded sweep has failed or unusable status reads                               | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                                                                            |
-| `ishiban.observer_diagnostics`    | A Lody diagnostic record was absorbed                                             | `Lody observer error: <bounded headline>; still following the observer.`                                                                                                                              |
-| `ishiban.observer_diagnostics`    | A diagnostic health write raises `OperationalError`                               | `Observer diagnostic health unavailable; continuing.`                                                                                                                                                 |
-| `ishiban.observer_backoff`        | Lody refused the observer and a reconnect delay was chosen                        | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
-| `ishiban.stale_active_scheduler`  | A stale-active sweep could not reach storage                                      | `Stale-active reconciliation storage unavailable; retrying.`                                                                                                                                          |
-| `ishiban.stale_active_reconciler` | A stale-active sweep completed (INFO, one per sweep)                              | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
-| `ishiban.activity_enrichment`     | A collector enrichment sweep completed (INFO, one per non-empty sweep)            | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
-| `ishiban.session_status`          | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
-| `ishiban.collector`               | An auxiliary collector task ended with an unexpected exception                    | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                                                                                    |
-| `ishiban.storage.remote_cache`    | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                                                                                                                 |
-| `ishiban.storage.remote_cache`    | The GitHub App or its host changed, so the cache forgot its GitHub rows           | `Remote cache purged reason=identity`                                                                                                                                                                 |
-| `ishiban.storage.remote_cache`    | The cache evicted its least recently used issues                                  | `Remote cache purged reason=eviction rows=<n>`                                                                                                                                                        |
-| `ishiban.studio_github`           | The App lost a private repository, so its cached text was deleted                 | `Remote cache purged reason=access_revoked rows=<n>`                                                                                                                                                  |
-| `ishiban.studio_service`          | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
-| `ishiban.studio_service`          | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
+| Owning logger                           | Condition                                                                         | Exact message                                                                                                                                                                                         |
+| --------------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ishiban.cached_lody_reads`             | Admission rejects a new key; first capacity warning in the interval               | `Lody metadata unavailable category=capacity`                                                                                                                                                         |
+| `ishiban.cached_lody_reads`             | A later capacity warning reports the rejections suppressed since the previous     | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                                                                          |
+| `ishiban.cached_lody_reads`             | A load raises `TimeoutError`                                                      | `Lody metadata unavailable category=deadline`                                                                                                                                                         |
+| `ishiban.cached_lody_reads`             | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                       | `Lody metadata unavailable category=protocol`                                                                                                                                                         |
+| `ishiban.cached_lody_reads`             | A load raises `OSError`                                                           | `Lody metadata unavailable category=cli`                                                                                                                                                              |
+| `ishiban.session_show`                  | `session show` returns an `ok` value other than true                              | `Lody metadata unavailable category=negative`                                                                                                                                                         |
+| `ishiban.board_api`                     | A board owner batch cannot be read                                                | `operation=session_binding.owners category=storage_unavailable surface=<surface> batch_size=<n> workspace_tag=<tag>`                                                                                  |
+| `ishiban.session_reads`                 | An agent GET fails to read its initial projection                                 | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
+| `ishiban.session_reads`                 | A single-session activity GET fails in storage                                    | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
+| `ishiban.session_reads`                 | A batch member's preparation or resolution fails in storage                       | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                            |
+| `ishiban.session_reads`                 | The session registry cannot resolve ownership due to a storage failure            | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                |
+| `ishiban.session_reads`                 | A generation or projection check fails                                            | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                      |
+| `ishiban.session_reads`                 | The owner read exceeds its deadline                                               | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                 |
+| `ishiban.session_reads`                 | An owner reader raises an operating system error                                  | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                        |
+| `ishiban.session_reads`                 | An owner reader reports a protocol or decoding failure                            | `operation=session_read category=protocol provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                   |
+| `ishiban.session_recency_api`           | A projection read raises `StorageUnavailableError`                                | `Session recency unavailable category=storage`                                                                                                                                                        |
+| `ishiban.pull_request_details`          | A GitHub lookup raises `TimeoutError`                                             | `PR titles unavailable category=deadline`                                                                                                                                                             |
+| `ishiban.pull_request_details`          | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`                   | `PR titles unavailable category=protocol`                                                                                                                                                             |
+| `ishiban.pull_request_details`          | A GitHub lookup raises `OSError`                                                  | `PR titles unavailable category=cli`                                                                                                                                                                  |
+| `ishiban.pull_request_details`          | GitHub App configuration, PEM mode, or token authentication fails                 | `PR titles unavailable category=auth`                                                                                                                                                                 |
+| `ishiban.pull_request_details`          | No active GitHub App installation covers the requested owner                      | `PR titles unavailable category=not_installed`                                                                                                                                                        |
+| `ishiban.pull_request_details`          | GitHub installation rate limit is exceeded                                        | `PR titles unavailable category=rate_limited`                                                                                                                                                         |
+| `ishiban.pull_request_details`          | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `PR titles unavailable category=http`                                                                                                                                                                 |
+| `ishiban.pull_request_details`          | The adapter reports a partial result                                              | `PR titles incomplete category=partial`                                                                                                                                                               |
+| `ishiban.github_pr`                     | A GitHub PR batch raises `TimeoutError`                                           | `GitHub PR lookup unavailable category=deadline`                                                                                                                                                      |
+| `ishiban.github_pr`                     | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`                 | `GitHub PR lookup unavailable category=protocol`                                                                                                                                                      |
+| `ishiban.github_pr`                     | A GitHub PR batch raises `OSError`                                                | `GitHub PR lookup unavailable category=cli`                                                                                                                                                           |
+| `ishiban.github_pr`                     | GitHub App configuration, PEM mode, or token authentication fails                 | `GitHub PR lookup unavailable category=auth`                                                                                                                                                          |
+| `ishiban.github_pr`                     | No active GitHub App installation covers the requested owner                      | `GitHub PR lookup unavailable category=not_installed`                                                                                                                                                 |
+| `ishiban.github_pr`                     | GitHub installation rate limit is exceeded                                        | `GitHub PR lookup unavailable category=rate_limited`                                                                                                                                                  |
+| `ishiban.github_pr`                     | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `GitHub PR lookup unavailable category=http`                                                                                                                                                          |
+| `ishiban.github_pr`                     | The lookup reports a partial result                                               | `GitHub PR lookup incomplete category=partial`                                                                                                                                                        |
+| `ishiban.github_app_transport`          | A GitHub App GraphQL batch completes, is cancelled, is partial, or fails          | `operation=github_transport command_class=graphql deadline_class=45s outcome=<ok\|partial\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|cli\|error> elapsed_ms=<0..60000>` |
+| `ishiban.github_app_transport`          | GitHub refuses a request because of a rate limit                                  | `operation=github_transport event=rate_limited retry_after_seconds=<unknown\|0..999999> remaining=<unknown\|0..999999>`                                                                               |
+| `ishiban.github_app_transport`          | The one attempt after a rejected token ends (`ok` at DEBUG, `cancelled` at INFO)  | `operation=github_transport event=token_retry attempt=2 outcome=<ok\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|error>`                                                  |
+| `ishiban.collector`                     | A primary base ref is classified without a repository default branch              | `PR target default branch unavailable category=fallback`                                                                                                                                              |
+| `ishiban.collector`                     | A shared default-branch read raises `OperationalError`                            | `Shared default branches unavailable category=storage`                                                                                                                                                |
+| `ishiban.collector`                     | A shared default-branch write raises `OperationalError`                           | `Shared default branches not saved category=storage`                                                                                                                                                  |
+| `ishiban.inspector_api`                 | A shared default-branch read raises `OperationalError`                            | `PR target defaults unavailable category=storage`                                                                                                                                                     |
+| `ishiban.background_tasks`              | An automation read fails or its daemon is unavailable                             | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                                                                                      |
+| `ishiban.background_schedule`           | A schedule read fails                                                             | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                                                                                     |
+| `ishiban.background_schedule`           | A checkpoint or verification is invalidated                                       | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                                                                         |
+| `ishiban.background_schedule`           | A standalone scan exceeds retained match bounds                                   | `Background schedule scan discarded category=capacity`                                                                                                                                                |
+| `ishiban.background_state`              | A previously available source becomes unavailable                                 | `Background source unavailable category=<automation\|schedule>`                                                                                                                                       |
+| `ishiban.live_background_probe`         | A bounded sweep has failed or unusable status reads                               | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                                                                            |
+| `ishiban.observer_diagnostics`          | A Lody diagnostic record was absorbed                                             | `Lody observer error: <bounded headline>; still following the observer.`                                                                                                                              |
+| `ishiban.observer_diagnostics`          | A diagnostic health write raises `OperationalError`                               | `Observer diagnostic health unavailable; continuing.`                                                                                                                                                 |
+| `ishiban.observer_backoff`              | Lody refused the observer and a reconnect delay was chosen                        | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
+| `ishiban.stale_active_scheduler`        | A stale-active sweep could not reach storage                                      | `Stale-active reconciliation storage unavailable; retrying.`                                                                                                                                          |
+| `ishiban.stale_active_reconciler`       | A stale-active sweep completed (INFO, one per sweep)                              | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
+| `ishiban.activity_enrichment`           | A collector enrichment sweep completed (INFO, one per non-empty sweep)            | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
+| `ishiban.session_status`                | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
+| `ishiban.collector`                     | An auxiliary collector task ended with an unexpected exception                    | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                                                                                    |
+| `ishiban.storage.remote_cache`          | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                                                                                                                 |
+| `ishiban.storage.remote_cache`          | The GitHub App or its host changed, so the cache forgot its GitHub rows           | `Remote cache purged reason=identity rows=<n>`                                                                                                                                                        |
+| `ishiban.storage.remote_cache`          | The cache evicted its least recently used issues                                  | `Remote cache purged reason=eviction rows=<n>`                                                                                                                                                        |
+| `ishiban.studio_github`                 | The App lost a private repository, so its cached text was deleted                 | `Remote cache purged reason=access_revoked rows=<n>`                                                                                                                                                  |
+| `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
+| `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
+| `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os`                                                                                   |
+| `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable version 2 export                                 | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format outcome=final\|transient exit_code=<code\|None>`                                                              |
+| `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
+| `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
+| `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only the suppressed count, bounded native sweep count, and capped GitHub GraphQL
-`elapsed_ms` vary. GitHub App batch timing is DEBUG for `ok`, INFO for
-`cancelled`, and WARNING for incomplete or failed batches, as checked by
-`tests/diagnostic_assertions.py`. It is emitted once at the shared
+Only the suppressed count, bounded native sweep count, `mapsplice` exit code,
+and capped GitHub GraphQL `elapsed_ms` vary. GitHub App batch timing is DEBUG
+for `ok`, INFO for `cancelled`, and WARNING for incomplete or failed batches,
+as checked by `tests/diagnostic_assertions.py`. It is emitted once at the shared
 `GitHubAppTransport.read_pr_batch` boundary, which both `collect` and `serve`
 use. One absolute 45-second deadline covers installation discovery, token
 exchange, group reads, retries, and semaphore waits. A later group that
@@ -3612,7 +3653,8 @@ could embed source data, an identity or a payload must be mapped to a fixed
 message before the health write; exception text from other error types never
 becomes `lastError`.
 
-`tests/diagnostic_assertions.py` encodes Table 1 and the redaction rules. A new
+`tests/diagnostic_assertions.py` encodes Table 1 and the redaction rules. Its
+`tests/diagnostic_patterns.py` holds the messages with variable fields. A new
 warning requires the warning site, this table and the helper to change in the
 same commit.
 
@@ -3994,11 +4036,14 @@ The batch decoder and preference endpoint share
 `request_body.read_bounded_body`, which accumulates HTTP bodies only. Each
 caller supplies its own byte limit and diagnostic and owns JSON decoding. This
 helper is restricted to bounded JSON API requests; CLI transport ownership
-remains separate. Semantic cue comparison stays separate from animation
-mutation, with a single unchanged-object fast path before comparison.
-Queue-bound tests share their fake-service setup; browser batch tests share
-controlled board setup. Batch API tests reuse session seeding and cache setup
-from `tests/batch_activity_support.py` and retain independent assertions.
+remains separate. `request_body.is_json_content_type` accepts
+`application/json` in any letter case, with or without parameters such as
+`charset`, and refuses other JSON media types. Semantic cue comparison stays
+separate from animation mutation, with a single unchanged-object fast path
+before comparison. Queue-bound tests share their fake-service setup; browser
+batch tests share controlled board setup. Batch API tests reuse session seeding
+and cache setup from `tests/batch_activity_support.py` and retain independent
+assertions.
 
 Command-response fixtures use the dev-only `cmd-mox` 0.2.0 dependency and the
 plugin registered in `tests/conftest.py`. The exact `pytest_plugins` runtime
@@ -4227,3 +4272,206 @@ diagnostics omit preference values, cookies, response bodies and error text.
 The footer shows preference save progress and failure. A failed preference
 request has no automatic retries. A subsequent edit submits the latest complete
 preference pair.
+
+## Parent identity in command previews
+
+Both Studio composers pass the command builder a list of `CommandParent` values
+from `src/ui/issue-studio/command-parents.ts`. Never pass it board sessions.
+The generated command runs against the original Lody provider and the board's
+workspace, so `commandParents` publishes an upstream ID only when the session's
+owner and navigation route prove that scope. Projections that predate every
+provider field keep their public ID. Permission to open a session does not
+establish a parent.
+
+`matchingSessions` returns every active session in the repository, comparing
+names without case because GitHub does. It supplies roadmap activity.
+`repositoryParents` narrows that list for commands. Reuse these for any new
+composer. Shell quoting stays in `cli-builder.ts`.
+
+## Roadmap backend
+
+Two flows serve the Roadmap page. `architecture.toml` keeps the rules of each
+free of adapters.
+
+### Reading a roadmap
+
+`StudioService.get_roadmap` checks workspace access, then asks one `Roadmaps`
+reader:
+
+- `Roadmaps.recent` is a query over worker memory. It has no effects.
+- `Roadmaps.refresh` is the command. It holds the reader's lock, builds
+  `ResolutionPorts` and calls `ResolutionPorts.refresh`.
+- `roadmap_resolution.py` decides whether the stored export for this commit and
+  binary can be reused. Test new policy there with in-memory ports, as
+  `tests/test_roadmap_resolution.py` does.
+- `SharedPublications` stores one export for each repository. Its `save` checks
+  access in the same statement and returns `False`, without a write, when the
+  App lost the repository during the read. The document is then served once and
+  no copy is kept.
+- `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
+  Each run has 10 seconds by default and may write up to 4 MiB; exceeding
+  either limit fails the export, and the page shows the Markdown outline. An
+  output overrun (`OutputBoundError`) is final, but a broken output stream or a
+  child ended by a signal is transient. `StudioServiceConfig.exporter` accepts
+  any `RoadmapExporter` and names `MapspliceExporter` by default. `Roadmaps`
+  itself has no default.
+
+Return a `RoadmapRead` for each expected outcome. Only `studio_api.py` chooses
+an HTTP status. Mark an outcome `is_final=False` when the same commit and
+binary could succeed on a later attempt. Such an outcome is served but never
+stored. `or_unavailable` turns a storage failure around the whole read into
+`unavailable`; damage to the cache file still reaches `recovers_cache` first.
+
+`studio_roadmap_results.py` describes an outcome without performing a read:
+`RoadmapRead`, the `browser_document` wire format and the fixed
+`failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
+
+`studio_roadmap_github.py` holds the two GraphQL documents and their decoders.
+`GitHubRoadmaps` sends them for one refresh and records the quota each used.
+`HEAD_QUERY` with `decode_head` finds the default-branch commit without
+downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
+that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB). Both
+decoders reject a partial response or one for another repository.
+
+### Removing repository text
+
+`storage/remote_cache_privacy.py` removes cached text when the App loses its
+proof of access. `purge_all_text` runs when the App or the GitHub host changes,
+and `purge_repository_text` when one private repository is refused. Each runs
+inside its caller's transaction. A new table that holds repository text must
+appear in both of that module's statement lists.
+
+### Saving templates and profiles
+
+`RoadmapPrompts` takes one `BankStore` and runs each request in a worker thread.
+`api.py` passes it the `BankFiles` for `AppConfig.config_directory`, or None
+when that field is None. `serve` sets the field to the configuration root that
+it resolved. `read_bank` never writes. `save_bank` compares the revision,
+writes one document and returns the saved bank. Keep the comparison and the
+write inside one `BankStore.exclusive` block. That lock covers this process
+only, so an edit that another program makes during a save can be replaced.
+`roadmap_profile.py` holds the rules and takes parsed values only,
+`roadmap_documents.py` is the only YAML boundary and `roadmap_files.py` is the
+only module that touches the configuration directory.
+
+`roadmap_examples.py` ships the starting content. `BUILTINS` maps each starter
+template's name to its source. To add one, add an entry there; the name is then
+reserved, and every open editor must reload because the revision changes.
+`PROFILES` maps a repository to the profile it has before its first save. It
+holds the Statelet example only. Both stay plain data without code.
+
+### Describing the selected task
+
+`roadmap_context.py` turns a selected `Task` and its `Section` headings into
+the variables that a template sees. The browser supplies the task from the
+source that it was served, and the operator reviews the result, so the worker
+does not read the roadmap again. `facts` requires a dotted anchor of at least
+three numbers and at most 64 characters. It cuts the generated branch to 120
+characters. Use `slugify` for any other name derived from a title.
+
+`roadmap_render.py` refuses a filter that is not in `_FILTERS`, even in a
+condition that does not run. Add a filter there and bound its output before
+building it, as `_shell_quote` does. Jinja's `~` operator is rewritten to the
+internal `_concat` filter for the same reason. A `~` join is compiled as nested
+two-operand calls, so an oversized join stops before its later operands run.
+The calls are balanced because Python compiles at most 200 nested calls.
+
+### Requirements
+
+`ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
+needs `mapsplice` with `export --format json` and `format_version` 2.
+`commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
+exporter, so no gate needs an installed binary. The exports table requires
+remote-cache schema version 2.
+
+### Roadmap browser modules
+
+- `gist/sources.tsx` owns the repository picker. It checks the other linked
+  repositories one at a time, so that a page load does not queue many exports.
+  One failure leaves the other rows usable.
+- `gist/workspace.tsx` owns the selection, filters and view. After a jump it
+  moves focus to the ledger only when the control that was used has gone.
+- `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
+  count the whole source, whatever the filters hide.
+- `issue-studio/roadmap-page.tsx` loads one repository's roadmap. It shows the
+  structured view, or the Markdown outline when there is no export, and keeps
+  the drafts. `tests/roadmap-fallback.test.tsx` covers the fallback.
+- `issue-studio/roadmap.ts` builds the Markdown outline. `tests/roadmap.test.ts`
+  covers it.
+- `issue-studio/roadmap-indentation.ts` exports `textColumn`, which measures
+  indentation with tabs expanded. Use it for every indentation comparison in
+  the outline and the prerequisite scan, and not a count of characters.
+
+## Roadmap template compatibility
+
+The [prompt bank decision](adrs/adr-0019-roadmap-prompt-bank.md) covers local
+storage. Use the same Markdown outline for source excerpts in the structured
+ledger and fallback. The Mapsplice export supplies the selected anchor. The
+outline retains numbered ancestor introductions and the selected block only.
+The structured draft uses the export's own task prerequisites even when the
+source excerpt contains a nested detail's requirements. The Markdown fallback
+recognizes task-owned inline and hard-wrapped `Requires` clauses, including
+phase anchors, while excluding nested details, code, link destinations, HTML
+tags and section references. It keeps the original source lines in the prompt.
+The fallback is a conservative outline; Mapsplice validates full roadmap syntax
+when its export is available. `roadmap-indentation.ts` follows the open list
+items, so an example in indented code is not offered as a task, while a task
+nested under a bullet still is. `roadmap-requirements.ts` is scoped to this
+outline and shares fence classification between task selection and its
+single-pass prerequisite scan. The browser sends these as data to the local
+worker. Fallback draft memory is keyed by workspace, presentation mode,
+repository, roadmap path and source blob, and structured memory uses the same
+fields under its own format name. Within a fallback blob, the task's source
+position is the draft key, so duplicate numbered anchors do not share edits. An
+outline with no numbered tasks has no draft. This memory is local to the
+mounted Roadmap page and is separate from the structured ledger's anchor-keyed
+drafts.
+
+`roadmap-draft.tsx` owns the branch for both the preview and the command. An
+empty `branch` in a preview request accepts the worker's generated name, and
+any other value replaces it in the template facts and the response. The
+`SavedDraft` memory records a typed branch separately from the suggestion, so a
+late preview never overwrites it. It also records the branch an edited prompt
+was written for, which drives the mismatch notice. Pass both `branch` and
+`setBranch` to `DispatchBuilder` from any composer that names the branch in its
+prompt.
+
+`src/ui/gist/model.ts` indexes numbered structural details alongside phase,
+step and task anchors. A detail's checkbox is its own completion evidence;
+phase and step completion still rolls up counted tasks only. `views.tsx` lays
+out all tasks and structural anchors that participate in a dependency with a
+bounded topological pass. Unknown prerequisites have no edge. Cyclic members
+remain in the first column, with source order preserved within each layer. A
+self-reference loops through the 24-pixel right margin with two endpoints on
+its box edge, so the box does not conceal the dependency. The layout is
+presentation-only and does not change the Mapsplice export or task status
+policy. Edge styling reads `index.complete` for each prerequisite, and
+selected-node emphasis comes from the same `Controls.selected` value as the
+ledger. The layout helpers serve only this graph view. Roadmap browser unit
+tests share `tests/gist-roadmap-fixtures.ts` to decode small task sets through
+the production Effect schema. This fixture serves graph and branch-link tests
+with a single phase and step.
+
+The same model indexes current Mapsplice task numbers for session
+cross-linking. Structural anchors are excluded from branch and title matches.
+Its branch-prefix matcher checks at most the 120-character generated branch and
+chooses the longest exact indexed anchor. It does not search arbitrary branch
+substrings. The existing dotted-token matcher still handles session and PR
+titles. `IssueStudio` supplies repository-scoped sessions before `Roadmap` calls
+`links`. Keep this helper local to the ledger. Prompt generation uses the
+worker's own deterministic branch rule unless the operator types a name.
+
+The worker merges YAML header fields and an optional `defaults` mapping, then
+applies project settings. A missing document override inherits `references`. An
+explicit empty list clears it. The renderer supplies `project`, `project_name`,
+`task`, `branch`, `sections`, `phase`, `step`, `roadmap` and `roadmap_excerpt`.
+The original vault filters are `code`, `prefix`, `suffix`, `sentence_join`,
+`shq` and `slugify`. Jinja also supplies `default`. Keep templates free of
+includes, calls and nested loops. Jinja's constant folding stays off, because
+it makes a long filter chain take seconds to compile. A template too deep for
+Jinja or Python is refused with a message, not a server error. Use
+`tests/test_roadmap_prompts.py`, `tests/test_roadmap_prompt_limits.py` and
+`tests/roadmap-bank.test.tsx` when changing the contract. The sandbox's loop
+and test checks stay local to `roadmap_render.py`; the browser's wrapped-title
+parser stays local to the Markdown fallback. Their helpers preserve these two
+validation boundaries and are not shared parsers.

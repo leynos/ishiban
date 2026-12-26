@@ -6,7 +6,7 @@ metadata tables from ``docs/studio-remote-cache-design.md`` section 4.2).
 Deleting the cache loses no observation journal history or user annotations.
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 REMOTE_CACHE_DDL: tuple[str, ...] = (
     """
@@ -264,6 +264,25 @@ REMOTE_CACHE_DDL: tuple[str, ...] = (
         metadata_json TEXT NOT NULL,
         fetched_at TEXT NOT NULL,
         PRIMARY KEY (workspace_id, server_id)
+    ) STRICT
+    """,
+    # One reusable roadmap per repository, valid only for the commit and
+    # mapsplice binary named here. A NULL file_path records that neither
+    # roadmap path exists at that commit.
+    """
+    CREATE TABLE IF NOT EXISTS roadmap_exports (
+        github_host TEXT NOT NULL DEFAULT 'github.com',
+        repository TEXT NOT NULL,
+        commit_oid TEXT NOT NULL,
+        exporter_sha256 TEXT NOT NULL,
+        file_path TEXT CHECK (file_path IN ('docs/roadmap.md', 'roadmap.md')),
+        blob_oid TEXT,
+        raw_markdown TEXT,
+        export_json TEXT,
+        cached_at TEXT NOT NULL,
+        PRIMARY KEY (github_host, repository),
+        CHECK ((file_path IS NULL) = (raw_markdown IS NULL)),
+        CHECK ((file_path IS NULL) = (blob_oid IS NULL))
     ) STRICT
     """,
 )

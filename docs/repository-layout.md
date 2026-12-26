@@ -6,8 +6,10 @@ This page locates the proof of concept's runtime components and verification.
   Hecate. The [policy checks](developers-guide.md#policy-dependencies) run
   through `make architecture`.
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
-  the four read-only Studio routes. `studio_flights.py` coalesces concurrent
-  reads and `studio_recovery.py` repeats a read after replacing a damaged cache.
+  the read-only Studio routes. `studio_flights.py` coalesces concurrent reads
+  and `studio_recovery.py` repeats a read after replacing a damaged cache.
+  `studio_config.py` defines `StudioServiceConfig`, the service's injected
+  dependencies.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues. `studio_github.py`, `studio_github_readers.py`,
   `studio_github_responses.py` and `issue_prompt.py` reconcile GitHub access,
@@ -17,10 +19,27 @@ This page locates the proof of concept's runtime components and verification.
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time; `remote_cache_watermarks.py` writes a sync
-  watermark in the transaction of the rows that it describes.
+  watermark in the transaction of the rows that it describes, and
+  `remote_cache_privacy.py` removes private text when access ends.
+- `ishiban/roadmap_prompt_api.py` handles local prompt configuration.
+  `roadmap_bank.py` reads and conditionally saves the bank through a port that
+  `roadmap_files.py` implements on disk. `roadmap_profile.py` holds the pure
+  template, settings and revision rules, `roadmap_documents.py` the YAML codec
+  and `roadmap_examples.py` the starter data. `roadmap_context.py` and
+  `roadmap_render.py` build and render task prompts for
+  `src/ui/issue-studio/prompt-bank.tsx`.
+- `ishiban/studio_roadmap.py` serves linked roadmap documents.
+  `studio_roadmap_github.py` reads them from GitHub and
+  `studio_roadmap_results.py` describes the outcome for the browser and the log.
+  `roadmap_resolution.py` decides when a stored export can be reused,
+  `roadmap_exporter.py` defines the exporter port and runs `mapsplice`, and
+  `storage/remote_cache_roadmaps.py` stores the result. `src/ui/gist/` owns the
+  version 2 schema, progress calculations, phase catalogue, structured ledger,
+  graph and anchor inspector.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.
+  `command-parents.ts` decides which sessions a command may name as a parent.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans
   and holds typed recency evidence passed to storage.
@@ -31,10 +50,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/workflow.py` classifies explicit PR stages.
 - `ishiban/primary_pr.py` selects the primary PR and classifies its
   non-default target branch, including retained terminal facts.
-- `ishiban/commands.py` declares the allowlisted `lody` and `gh` programs in one
-  Cuprum project catalogue, binds `lody` to the caller's executable, and owns
-  the live-byte and bounded-capture boundary; it starts children and streams
-  bytes but does not frame their contents.
+- `ishiban/commands.py` declares the allowlisted `lody`, `gh` and `mapsplice`
+  programs in one Cuprum project catalogue, binds each to the caller's
+  executable, and owns the live-byte and bounded-capture boundary; it starts
+  children and streams bytes but does not frame their contents.
 - `ishiban/lody.py` owns the typed Lody JSON reads and their framing on
   `ishiban/commands.py`; `ishiban/lody_observer.py` owns the long-lived
   observer line stream and its bounded hand-off queue. GitHub lookup symbols

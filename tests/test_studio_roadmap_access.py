@@ -1,0 +1,96 @@
+"""Check which repositories a roadmap read may serve, and its storage failures."""
+
+import logging
+import sqlite3
+import typing as typ
+from unittest import mock
+
+import pytest
+from diagnostic_assertions import assert_warning_contract
+from sqlalchemy import exc as sa_exc
+from studio_support import linked_reader, studio_service
+
+from ishiban.studio_lody import SyncOutcome
+from ishiban.studio_responses import LinkedRepositories
+from ishiban.studio_roadmap import Roadmaps
+from tests import studio_roadmap_support as support
+
+if typ.TYPE_CHECKING:
+    import pathlib
+
+_FAILED = SyncOutcome(freshness="stale", error_category="cli")
+
+
+def test_refused_repositories_are_not_readable() -> None:
+    """An unchecked repository stays readable until GitHub refuses it."""
+    rows: list[dict[str, object]] = [
+        {"repository": f"a/{status}", "accessStatus": status}
+        for status in ("accessible", "unknown", "not_installed", "suspended")
+    ]
+    linked = LinkedRepositories.from_rows(rows, None, None)
+    assert linked.names == {"a/accessible", "a/unknown"}, "Drop only refusals."
+
+
+@pytest.mark.parametrize(
+    ("links", "is_known"),
+    [
+        (None, True),
+        (SyncOutcome(freshness="refreshed"), True),
+        (_FAILED, False),
+    ],
+)
+def test_absence_is_known_only_after_lody_answers(
+    links: SyncOutcome | None, *, is_known: bool
+) -> None:
+    """A failed link read cannot prove that a repository is unlinked."""
+    linked = LinkedRepositories(frozenset(), links, _FAILED)
+    assert linked.is_known is is_known, "Judge absence by the link read alone."
+
+
+@pytest.mark.asyncio
+async def test_failed_access_check_makes_the_roadmap_unavailable(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Storage can fail before the roadmap reader has started."""
+    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
+    failure = sa_exc.OperationalError("SELECT 1", {}, Exception("disk I/O"))
+    try:
+        with (
+            caplog.at_level(logging.WARNING),
+            mock.patch(
+                "ishiban.studio_service.read_cached_repositories", side_effect=failure
+            ),
+        ):
+            result = await service.get_roadmap("leynos/ishiban", refresh=False)
+    finally:
+        await service.close()
+    assert result.status == "unavailable", "Report a retryable failure."
+    message = "Studio roadmap read unavailable category=storage"
+    assert_warning_contract(
+        caplog,
+        [("ishiban.studio_roadmap", message)],
+        secrets=["leynos/ishiban", "disk I/O"],
+    )
+
+
+@pytest.mark.asyncio
+async def test_damaged_cache_reaches_the_rebuild(tmp_path: pathlib.Path) -> None:
+    """The reader reports damage to its caller, which replaces the cache."""
+    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
+    original = sqlite3.DatabaseError("scripted")
+    original.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+    damage = sa_exc.DatabaseError("SELECT 1", {}, original)
+    reader = Roadmaps("w", service.cache, support.ScriptedExporter())
+    try:
+        await service.initialize()
+        with (
+            mock.patch(
+                "ishiban.studio_roadmap.SharedPublications.lookup", side_effect=damage
+            ),
+            pytest.raises(sa_exc.DatabaseError),
+        ):
+            await support.read_roadmap(
+                reader, support.scripted_github(support.head_frame())
+            )
+    finally:
+        await service.close()

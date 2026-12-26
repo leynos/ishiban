@@ -39,7 +39,7 @@ uncommitted prototype expires when that upstream changes.
 | GitHub App registration      | `ishiban-observatory` (App ID `6169224`)             | Registered 2026-12-11 (Device Flow disabled) | Dedicated private GitHub App providing isolated installation rate limits                                                          |
 | GitHub CLI                   | `/usr/sbin/gh`                                       | Local authenticated host                     | Empirical probe tool only for GraphQL issue/blob shapes and REST Entity Tag (ETag) headers (runtime switches to GitHub App HTTPS) |
 | `mapsplice` source tree      | `leynos/mapsplice` (`docs/roadmap-export-format.md`) | `39b5baf` (`FORMAT_VERSION = 1`)             | Authoritative canonical JSON roadmap export contract                                                                              |
-| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                  | `0.1.0` (predates `export`)                  | Observed host toolchain gap (`GAP-001`)                                                                                           |
+| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                  | `0.1.0` at `bc8f2b1`                         | JSON v2 export verified (`GAP-001`)                                                                                               |
 | Issue-to-prompt userscript   | `ishiban-reference/issue-to-prompt.js`               | `1.9.4` (uncommitted reference)              | Existing issue-prompt transformation and CodeRabbit extraction logic                                                              |
 | Roadmap-to-prompt plugin     | `ishiban-reference/roadmap-prompt/`                  | Uncommitted reference                        | Existing `.proj.md`, Nunjucks template, and branch-naming logic                                                                   |
 | Statelet template example    | `ishiban-reference/Statelet/`                        | Uncommitted reference                        | Representative `.proj.md` front matter and `ExecPlan Prompt.md`                                                                   |
@@ -200,8 +200,9 @@ Device Flow disabled) authenticating strictly as an **app installation**
   purge also drops the issue watermarks and ETags, so issues are fetched again
   when access returns. Each check covers every cached repository, including
   those no longer linked to a workspace, so a later link cannot restore purged
-  access. Until a private repository's access is proven, an issue sync reports
-  `not_installed` and stores neither issues nor an ETag.
+  access. A roadmap read that was in progress when access ended cannot store
+  its text afterwards. Until a private repository's access is proven, an issue
+  sync reports `not_installed` and stores neither issues nor an ETag.
 
   An issue list and its ETag commit in one transaction. After a
   `304 Not Modified`, the sync extends the watermark only if the ETag that it
@@ -321,9 +322,8 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
   it into a bounded, read-only `mapsplice export --format json <temp_file>`
   subprocess (or checks a committed export with `mapsplice export --check`).
 - **Observed `mapsplice` contract nuances:**
-  1. `leynos/mapsplice` (`39b5baf`, `docs/roadmap-export-format.md`) emits
-     **`format_version: 1`** – not `format_version: 2` as sketched in the
-     scratch HTML mockup. Its root and item fields are:
+  1. `leynos/mapsplice` (`bc8f2b1`, `docs/roadmap-export-format.md`) emits
+     **`format_version: 2`**. Its root and item fields are:
      - Root: `format_version`, `phases`
      - Phase: `number`, `title`, `entries`, `requires`, `steps`, `trailing`
      - Step: `number`, `title`, `question`, `entries`, `requires`, `tasks`,
@@ -331,15 +331,19 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
      - Task and Detail: `number` (`null` for unnumbered checkbox details),
        `title`, `state` (`"open"` | `"done"`), `requires`, `entries`, `details`
      - Entry: `key` (`null` for unlabelled prose), `value`, `entries`
-  2. The binary currently installed on the host
-     (`/home/leynos/.cargo/bin/mapsplice`,
-     `0.1.0`) predates the `export` subcommand (`GAP-001`). The cache schema
-     therefore records `parse_status = 'tool_unavailable'` cleanly alongside
-     `raw_markdown` rather than failing the repository view.
+  2. Earlier binaries with the same package version lack export. The
+     worker falls back to Markdown when the command is unavailable or fails.
+     The browser checks the schema before presenting canonical evidence.
 - **Live session cross-linking:** Active Lody sessions and PRs come directly
   from `observatory.sqlite3` at query time (never duplicated into
   `remote-cache.sqlite3`) and match `roadmap_items.anchor` via normalized
-  branch-prefix, PR-title `(<anchor>)`, or session-title anchor tokens.
+  branch-prefix, PR-title `(<anchor>)`, or session-title anchor tokens. The
+  branch matcher considers only the selected repository's sessions and current
+  exported task anchors. A generated branch starts with hyphenated numeric
+  components, such as `2-2-1-topic`. The longest exact existing anchor wins
+  when a later numeric slug word could also be an anchor component. Work is
+  bounded by the 120-character generated branch limit. Dotted title and PR
+  tokens retain their exact-component matching.
 - **Roadmap-to-Prompt configuration (`*.proj.md` and templates):** The
   `roadmap-prompt` reference plugin and `Statelet` example (`statelet.proj.md` +
   `ExecPlan Prompt.md`) demonstrate that prompt rendering needs two
@@ -414,7 +418,7 @@ history:
 | 01 Issue-to-Prompt   | Dispatch roles, machines, configs, projects, MCP | `lody {agent-role,machine,agent-config,project,mcp} list`                    | `lody_agent_roles`, `lody_machines`, `lody_agent_configs`, `lody_projects`, `lody_mcp_servers` | None                                                               |
 | 01 Issue-to-Prompt   | Skill presets and recipes                        | `$XDG_CONFIG_HOME/ishiban/`                                                  | None (plain config files)                                                                      | None                                                               |
 | 02 GIST Roadmap      | Roadmap discovery, blob OID, Markdown text       | GitHub App GraphQL (`Blob.oid`, `Blob.text`)                                 | `roadmap_documents`, `sync_watermarks`                                                         | `repository_default_branches`                                      |
-| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 1`)                 | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
+| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 2`)                 | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
 | 02 GIST Roadmap      | Active session overlay on roadmap anchors        | Existing collector projection                                                | None (joined at read time)                                                                     | `observatory.sqlite3` (`sessions`), `.annotations.sqlite3`         |
 | 02 Roadmap-to-Prompt | `.proj.md` front matter and templates            | `$XDG_CONFIG_HOME/ishiban/` (or configured vault)                            | None (plain config files)                                                                      | None                                                               |
 | 02 Roadmap-to-Prompt | Short branch slug suggestions                    | Optional OpenAI-compatible API / local heuristic                             | `branch_name_cache`                                                                            | None                                                               |
@@ -1214,7 +1218,7 @@ sequenceDiagram
             GH-->>API: New blob_oid and/or committed_export_oid (plus changed bytes)
             opt blob_oid changed or uncached
                 API->>MS: mapsplice export --format json (bounded)
-                MS-->>API: Canonical JSON (format_version 1)
+                MS-->>API: Canonical JSON (format_version 2)
             end
             opt committed_export_oid present
                 API->>GH: Fetch committed roadmap.export.json bytes (bounded)
@@ -1358,15 +1362,15 @@ _Table 6: Baseline versus target architecture classification._
 
 ### 6.2 Actionable gap register
 
-| Gap ID    | Linked requirement   | Baseline evidence                                                                                                                                                      | Missing capability or mismatch                                                                                                | Disposition               | Unblock condition                                                                                                           |
-| --------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `GAP-001` | `REQ-002`, `REQ-003` | Installed `/home/leynos/.cargo/bin/mapsplice` is `0.1.0` without `export`; source tree `39b5baf` emits `format_version: 1` (mockup assumed `2`).                       | Host `mapsplice` binary must be rebuilt/released with `export`, and browser Effect schemas must validate `format_version: 1`. | Proposed work             | Install `mapsplice` >= `39b5baf` and probe `mapsplice export --help` on startup; fall back to `tool_unavailable` otherwise. |
-| `GAP-002` | `REQ-002`            | `lody 0.118.1` `lody session history --json` returns `{index, id, role, author, timestamp, text}` only.                                                                | Tool-call traces, command exit codes, and stdout drawers shown in `lody-session-viewer.html` have no public Lody CLI source.  | Accepted / deferred scope | Upstream Lody CLI adds structured tool-call events to `session history` or a new public read command.                       |
-| `GAP-003` | `REQ-002`, `REQ-003` | Lody resource lists can include transport messages.                                                                                                                    | Studio reuses the bounded JSON reader with transport logging enabled.                                                         | Implemented               | Keep the six workspace decoders and child framing tests.                                                                    |
-| `GAP-004` | `REQ-002`            | Lody 0.118.1 defines role and local project precedence.                                                                                                                | The command preview omits conflicting options.                                                                                | Implemented               | Retain shell quoting and flag property tests.                                                                               |
-| `GAP-005` | `REQ-005`            | `AGENTS.md` and ADR 009 prohibit task dispatch and session mutation.                                                                                                   | Clicking Dispatch / Send / Cancel in Capabilities 01 and 03 requires an approved opt-in write boundary.                       | Blocked (governance)      | Author and accept a dedicated write-boundary ADR amending ADR 009 before implementing any `POST` dispatch routes.           |
-| `GAP-006` | `REQ-001`, `REQ-006` | GitHub App credentials stay in memory.                                                                                                                                 | The cache binds the App ID before reads and removes private issues on identity change or access revocation.                   | Implemented               | Recheck binding and cascading comment deletion when changing the schema.                                                    |
-| `GAP-007` | `REQ-003`, `REQ-006` | `ishiban/github_transport.py` now executes board PR title, default-branch, and CodeRabbit review batches through `GitHubAppTransport` with zero `gh` subprocess calls. | None; board PR lookups now use the isolated `ishiban-observatory` installation rate-limit pool.                               | Implemented               | Completed on `github-app-transport` (see `docs/execplans/github-app-transport.md`).                                         |
+| Gap ID    | Linked requirement   | Baseline evidence                                                                                                                                                      | Missing capability or mismatch                                                                                               | Disposition               | Unblock condition                                                                                                 |
+| --------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `GAP-001` | `REQ-002`, `REQ-003` | Earlier binaries lacked export.                                                                                                                                        | Install the user-level CLI at `bc8f2b1` and validate version 2.                                                              | Resolved locally          | Verify export and comparison against a real source document.                                                      |
+| `GAP-002` | `REQ-002`            | `lody 0.118.1` `lody session history --json` returns `{index, id, role, author, timestamp, text}` only.                                                                | Tool-call traces, command exit codes, and stdout drawers shown in `lody-session-viewer.html` have no public Lody CLI source. | Accepted / deferred scope | Upstream Lody CLI adds structured tool-call events to `session history` or a new public read command.             |
+| `GAP-003` | `REQ-002`, `REQ-003` | Lody resource lists can include transport messages.                                                                                                                    | Studio reuses the bounded JSON reader with transport logging enabled.                                                        | Implemented               | Keep the six workspace decoders and child framing tests.                                                          |
+| `GAP-004` | `REQ-002`            | Lody 0.118.1 defines role and local project precedence.                                                                                                                | The command preview omits conflicting options.                                                                               | Implemented               | Retain shell quoting and flag property tests.                                                                     |
+| `GAP-005` | `REQ-005`            | `AGENTS.md` and ADR 009 prohibit task dispatch and session mutation.                                                                                                   | Clicking Dispatch / Send / Cancel in Capabilities 01 and 03 requires an approved opt-in write boundary.                      | Blocked (governance)      | Author and accept a dedicated write-boundary ADR amending ADR 009 before implementing any `POST` dispatch routes. |
+| `GAP-006` | `REQ-001`, `REQ-006` | GitHub App credentials stay in memory.                                                                                                                                 | The cache binds the App ID before reads and removes private issues on identity change or access revocation.                  | Implemented               | Recheck binding and cascading comment deletion when changing the schema.                                          |
+| `GAP-007` | `REQ-003`, `REQ-006` | `ishiban/github_transport.py` now executes board PR title, default-branch, and CodeRabbit review batches through `GitHubAppTransport` with zero `gh` subprocess calls. | None; board PR lookups now use the isolated `ishiban-observatory` installation rate-limit pool.                              | Implemented               | Completed on `github-app-transport` (see `docs/execplans/github-app-transport.md`).                               |
 
 _Table 7: Actionable gap register with empirical evidence and unblock
 conditions._
@@ -1397,7 +1401,7 @@ defaults.
 | `VER-001`     | `REQ-001`, `REQ-005` | Deleting `XDG_CACHE_HOME/ishiban` and reopening Ishiban leaves `observatory.sqlite3` cursor, sessions, and `.annotations.sqlite3` byte-unchanged and recreates `remote-cache.sqlite3` at `schema_version = 1`.                                                                                                                        | Integration check against real temp XDG roots with `PRAGMA foreign_keys = ON`.                                                        | Negative control: corrupt `remote-cache.sqlite3` header and confirm automatic reset emits `Remote cache reset category=storage` without failing `/api/v1/snapshot`.                                                                | Single-host POSIX filesystem semantics only.                                                             |
 | `VER-002`     | `REQ-001`, `REQ-003` | Every table's `STRICT` types, `CHECK` constraints, `UNIQUE` keys, and `ON DELETE CASCADE` rules reject malformed states (for example `parse_status = 'ok'` with `canonical_json IS NULL`, `item_kind = 'phase'` with non-null `state`, or `cached_entries > total_entries`).                                                          | Parameterized SQLite constraint contract suite executed against the real DDL on SQLite 3.50+.                                         | Each constraint has one valid witness row and one rejected `sqlite3.IntegrityError` negative control.                                                                                                                              | Does not validate JSON payload internals inside `*_json` columns (enforced by `msgspec`/Effect schemas). |
 | `VER-003`     | `REQ-003`            | For arbitrary sequences of issue, roadmap, and transcript writes and reads, per-table row counts never exceed Table 5 bounds, LRU eviction removes oldest `last_accessed_at` rows first, and cascade deletes leave zero orphan comments, roadmap items, dependency edges, or transcript entries.                                      | Hypothesis stateful property test over real in-memory SQLite store with reduced bounds (for example cap = 10).                        | Seeded fault without pruning fails the cap invariant; generator reaches hits, misses, updates, and evictions.                                                                                                                      | Bounded to tested sequence lengths (e.g. 50 steps).                                                      |
-| `VER-004`     | `REQ-002`            | Pure Markdown CodeRabbit extractor and `mapsplice` JSON v1 flattener preserve exact task order, dependency edge deduplication, and anchor round-trip equivalence against `issue-to-prompt.js` fixtures and `mapsplice/docs/roadmap-export-format.md` samples.                                                                         | Property tests (Hypothesis) + golden fixture comparison against real `mapsplice export --format json` output when available.          | Negative control: malformed `format_version != 1` or missing `All AI agent prompts combined` summary is rejected/ignored deterministically.                                                                                        | Relies on upstream `mapsplice` binary contract (`GAP-001`).                                              |
+| `VER-004`     | `REQ-002`            | Pure Markdown CodeRabbit extractor and `mapsplice` JSON v2 index preserve exact task order, dependency edge deduplication, and anchor round-trip equivalence against `issue-to-prompt.js` fixtures and `mapsplice/docs/roadmap-export-format.md` samples.                                                                             | Property tests (Hypothesis) + golden fixture comparison against real `mapsplice export --format json` output when available.          | Negative control: malformed `format_version != 2` or missing `All AI agent prompts combined` summary is rejected/ignored deterministically.                                                                                        | Relies on upstream `mapsplice` binary contract (`GAP-001`).                                              |
 | `VER-005`     | `REQ-002`, `GAP-003` | Lody framing adapter skips leading/trailing `[<workspaceId>] Remote Streams transport ...` lines, enforces byte/time ceilings, and rejects foreign `workspaceId` responses before any cache write.                                                                                                                                    | Dedicated child-process fixtures (chunking, delayed EOF, cancellation) plus `cmd-mox` command fixtures.                               | Negative control: foreign `workspaceId` or oversized stdout triggers `ProtocolError` and leaves `remote-cache.sqlite3` untouched.                                                                                                  | External Lody CLI output format may evolve past `0.118.1`.                                               |
 | `VER-006`     | `REQ-006`, `GAP-006` | GitHub App client mints RS256 JWTs with <= 10 min lifetime, exchanges and refreshes installation tokens in memory only, partitions GraphQL batches strictly by `installation_id`, rejects PEM files looser than `0o600`, purges private rows on `app_id` change or uninstall, and writes zero key/JWT/`ghs_` bytes to SQLite or logs. | Unit and integration suite using ephemeral RSA test keys and an in-process mock HTTPS transport plus SQLite/log byte-scan assertions. | Negative controls: world-readable PEM (`0o644`), cross-installation batch attempt, expired/revoked `401` token, and uninstalled repo (`not_installed`) each fail closed without leaking secrets or corrupting other installations. | Requires real GitHub App registration and installation permissions for live smoke verification.          |
 
@@ -1462,7 +1466,87 @@ _Table 9: Rejected architectural alternatives and rationale._
 - [GitHub GraphQL API](https://docs.github.com/en/graphql) and
   [Conditional requests in GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
   (accessed 2026-12-11).
-- `leynos/mapsplice` commit `39b5baf`, `docs/roadmap-export-format.md`
+- `leynos/mapsplice` commit `bc8f2b1`, `docs/roadmap-export-format.md`
   (inspected 2026-12-11).
 - Local Lody CLI `0.118.1` help and read-only JSON probes (executed
   2026-12-11).
+
+## Roadmap page implementation boundary
+
+[The roadmap plan](execplans/roadmap-to-prompt.md) implements a subset of
+section 2.3. The worker handles `GET /api/v1/studio/roadmap?repo=owner/name`
+through the existing installation transport. It checks linked access before
+consulting a worker-local copy of twelve documents for fifteen minutes.
+`refresh=1` bypasses that copy only. Failure returns 503, absence returns 404.
+Complete UTF-8 blobs are limited to one mebibyte.
+
+Past the worker-local copy, a read asks GitHub only for the default-branch
+commit (`object(expression: "HEAD") { oid }`), which downloads no text. The
+`roadmap_exports` table in `remote-cache.sqlite3` keeps one row per repository,
+keyed for reuse by that commit and the SHA-256 of the `mapsplice` executable
+found on the worker's path. When both match, the stored Markdown and export are
+served as `revalidated`, also after a restart. Otherwise the worker fetches
+`<commit>:docs/roadmap.md`, then `<commit>:roadmap.md`, so the text always
+belongs to the commit in the key, exports it, and replaces the row. A row with
+no path records that neither file exists at that commit. A rejected export is
+stored like a successful one, because the same binary would reject the same
+text again; a timeout or spawn failure is served but not stored. The exporter
+rehashes the binary only when its path, inode, size or modification time
+changes. Adding the table raised the cache `schema_version` to 2, which resets
+existing caches as section 4 describes.
+
+`roadmap_resolution.py` holds this policy and calls GitHub, SQLite and the
+exporter through ports. `Roadmaps.recent` answers from the worker-local copy
+without effects, and `Roadmaps.refresh` performs the check. Both return a
+`RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. A refresh always
+drops the previous worker-local copy, so a superseded document cannot return
+after a transient export failure. A missing `mapsplice` is not an outage: the
+read succeeds with Markdown and no export.
+
+Rows for private repositories follow the same access rules as cached issues. A
+change of App ID deletes every private row, and an installation sync that no
+longer proves access deletes that repository's row. Both paths call
+`remote_cache_privacy.py`, which lists each table that holds repository text.
+Add any new text table there.
+
+Mapsplice runs once per new cache key under the worker's roadmap lock. It is
+the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
+captures up to four mebibytes within ten seconds. A non-zero exit is a final
+rejection, like an incompatible export. A private temporary Markdown file is
+closed and removed on every exit path. The browser validates the version 2
+hierarchy with Effect. It calculates progress from numbered tasks in the source
+document. Selection cannot change completion. The Markdown outline remains
+available on parser failure.
+
+The progress picker reads every other linked repository when the page mounts,
+serially, sharing the existing GET route. Only one read is in flight, so the
+scan cannot flood the GitHub installation and holds at most one turn at the
+worker's Mapsplice lock. Unmounting or a workspace change aborts it. Only
+summaries remain for other projects. Drafts and selected anchors are scoped to
+repository and blob within a mounted workspace. Reloading the page clears that
+memory. Persistent indexing and external vault discovery remain proposed. Both
+prompt pages share the cancellable read hook and command builder.
+
+### Local prompt configuration
+
+[ADR 0019](adrs/adr-0019-roadmap-prompt-bank.md) implements the local template
+and profile boundary. The browser uses
+`/api/v1/roadmap-prompts?repo=owner/name` outside the read-only Studio routes.
+GET returns project YAML, document overrides, template sources and a revision.
+PUT replaces one named template or project profile after checking that
+revision. A conflict returns HTTP 409. POST renders the supplied text and task
+facts without writing a file. The browser checks workspace and repository
+identity and cancels obsolete previews.
+
+The worker accepts JSON bodies up to 512 KiB. The bank holds up to 64 templates
+and one mebibyte in total, including the starters. Files are limited to 64 KiB,
+YAML to 32 KiB and rendered prompts to 131,072 UTF-8 bytes (measured before
+blank lines are collapsed and the result is stripped). Template loops iterate
+over at most 256 list members. Reference names are never dereferenced. The
+journal, disposable cache, presentation cookie and Lody stay independent of
+configuration writes. The Markdown fallback retains unsaved prompts in page
+memory across task and repository selection while its source blob is unchanged.
+It keys fallback drafts by source position because two checkboxes can share a
+number. Workspace, mode, repository, path and blob distinguish independent
+sources, and a new blob starts a new draft without borrowing text from a
+previous revision.

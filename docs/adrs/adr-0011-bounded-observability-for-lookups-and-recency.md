@@ -600,6 +600,42 @@ exporter to receive them. [Issue #113][issue-113] covers counters and timings
 for GitHub reads. Spans have no issue yet; raise one when a rollout chooses a
 tracing backend.
 
+### 2026-12-23: Roadmap read, export and prompt diagnostics
+
+The roadmap page reports an unavailable source, a rejected export and a refused
+save to the browser only as a status or a fallback. These fixed messages let an
+operator tell the causes apart:
+
+- `Studio roadmap read unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|storage|os`
+  (`ishiban.studio_roadmap`);
+- `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
+  (`ishiban.roadmap_exporter`), where `<c>` is `deadline`, `os`, `oversized`,
+  `stream`, `signal`, `exit` or `format`, and `<o>` is `final` or `transient`;
+- `Roadmap exporter unavailable category=unreadable`
+  (`ishiban.roadmap_exporter`);
+- `Roadmap export not saved reason=access`
+  (`ishiban.storage.remote_cache_roadmaps`), when the App cannot read the
+  repository by the time the result is stored, usually because access ended
+  while the read ran; and
+- `Roadmap prompt request rejected category=conflict|storage`
+  (`ishiban.roadmap_prompt_api`).
+
+An invalid template or setting is recorded at INFO with `category=invalid`,
+because the preview runs while the operator types. Successful reads and exports
+are recorded at DEBUG. A missing `mapsplice` logs nothing, because the Markdown
+outline is the intended result.
+
+The cache's existing identity warning becomes
+`Remote cache purged reason=identity rows=<n>`
+(`ishiban.storage.remote_cache`). The count covers issue and roadmap text and
+can be 0.
+
+Repository names, roadmap text, templates, settings, paths and tokens stay out
+of these records. Counters and spans remain deferred, as for the other reads in
+this record. [PR #180](https://github.com/leynos/ishiban/pull/180) proposes the
+metrics, including cache results. The developer guide Table 1 and
+`tests/diagnostic_assertions.py` carry the same allowlist.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

@@ -12,18 +12,20 @@ from http import HTTPStatus
 import falcon
 
 from ishiban.protocol import ProtocolError
-from ishiban.studio_service import IssueQueryFilters
+from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.studio_service import StudioResponse, StudioService
+    from ishiban.studio_responses import StudioResult
+    from ishiban.studio_service import StudioService
 
 __all__ = [
     "StudioIssueDetailResource",
     "StudioIssuesResource",
     "StudioLodyCataloguesResource",
     "StudioRepositoriesResource",
+    "StudioRoadmapResource",
     "mount_studio",
 ]
 
@@ -33,6 +35,13 @@ _STATUS = {
     "unavailable": HTTPStatus.SERVICE_UNAVAILABLE,
 }
 _REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
+# An unlinked repository looks absent, so the page cannot probe for its existence.
+_ROADMAP_RESULTS: dict[str, StudioResult] = {
+    "found": "found",
+    "missing": "absent",
+    "unlinked": "absent",
+    "unavailable": "unavailable",
+}
 
 
 def _wants_refresh(req: asgi.Request) -> bool:
@@ -135,6 +144,29 @@ class StudioLodyCataloguesResource(_StudioResource):
         _apply_response(resp, result)
 
 
+class StudioRoadmapResource(_StudioResource):
+    """Serve the default branch roadmap for one linked repository."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Read a roadmap, for example with ?repo=leynos/mapsplice.
+
+        Raises
+        ------
+        falcon.HTTPBadRequest
+            For a missing or invalid repository.
+        """
+        try:
+            result = await self._service.get_roadmap(
+                req.get_param("repo") or "", refresh=_wants_refresh(req)
+            )
+        except ProtocolError as error:
+            raise falcon.HTTPBadRequest(description=str(error)) from error
+        resp.set_header("Cache-Control", "no-store")
+        _apply_response(
+            resp, StudioResponse(result.document, _ROADMAP_RESULTS[result.status])
+        )
+
+
 def mount_studio(app: asgi.App, service: StudioService) -> None:
     """Register every Studio route against one service owned by the caller.
 
@@ -147,3 +179,4 @@ def mount_studio(app: asgi.App, service: StudioService) -> None:
     app.add_route(
         "/api/v1/studio/lody-catalogues", StudioLodyCataloguesResource(service)
     )
+    app.add_route("/api/v1/studio/roadmap", StudioRoadmapResource(service))

@@ -29,6 +29,7 @@ __all__ = [
     "SESSION_STATES",
     "TURN_STATES",
     "Catalogue",
+    "OutputBoundError",
     "ProtocolError",
     "StreamPosition",
     "decode_catalogue",
@@ -45,6 +46,10 @@ EVENT_TYPES = frozenset({
 })
 MAX_LINE_BYTES = 1_048_576
 MAX_OBSERVED_AT_MS = 8_640_000_000_000_000
+
+
+class OutputBoundError(ProtocolError):
+    """A child wrote more than its reader accepts, so a retry would fail too."""
 
 
 @dc.dataclass(slots=True)

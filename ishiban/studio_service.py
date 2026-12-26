@@ -6,7 +6,6 @@ without mutating ``observatory.sqlite3`` or spawning write operations.
 """
 
 import asyncio
-import dataclasses as dc
 import functools
 import logging
 import typing as typ
@@ -14,11 +13,10 @@ import typing as typ
 import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
-from ishiban.github_pr import unconfigured_transport
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
-from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
+from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_flights import SyncFlights, log_failed_sync
 from ishiban.studio_github import (
     StudioGitHubSync,
@@ -40,10 +38,10 @@ from ishiban.studio_responses import (
     missing_issue_response,
     studio_response,
 )
+from ishiban.studio_roadmap import RoadmapRead, Roadmaps, or_unavailable
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -59,22 +57,6 @@ __all__ = [
 LOGGER = logging.getLogger(__name__)
 
 
-@dc.dataclass(frozen=True, slots=True)
-class StudioServiceConfig:
-    """Configuration dependencies for one :class:`StudioService` instance.
-
-    ``transport_factory`` builds the GitHub App client for the first GitHub
-    read. Without it, those reads report ``auth``.
-    """
-
-    workspace_id: str
-    workspace_slug: str
-    cache_directory: pathlib.Path
-    transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None
-    lody_reader: StudioLodyReader | None = None
-    clock: CacheClock = dc.field(default_factory=CacheClock)
-
-
 class StudioService:
     """Read-through coordinator for GitHub issues and Lody dispatch catalogues."""
 
@@ -82,6 +64,7 @@ class StudioService:
         """Bind workspace identity, disposable cache root, and lazy clients."""
         self._config = config
         self.cache = RemoteCacheStore(config.cache_directory, clock=config.clock)
+        self._roadmaps = Roadmaps(config.workspace_id, self.cache, config.exporter)
         self._lody = config.lody_reader or StudioLodyReader()
         self._transport: GitHubAppTransport | None = None
         self._github: StudioGitHubSync | None = None
@@ -121,38 +104,28 @@ class StudioService:
         await self.cache.ensure_github_app_id(transport.app_id, transport.api_base_url)
 
     async def _get_github_sync(self) -> tuple[StudioGitHubSync | None, str | None]:
-        """Serialize the first App binding before concurrent cache lookups.
-
-        Returns
-        -------
-        tuple
-            Shared sync adapter or a redacted configuration error.
-        """
-        async with self._init_lock:
-            return await self._bind_github()
-
-    async def _bind_github(self) -> tuple[StudioGitHubSync | None, str | None]:
-        """Lazily construct the shared GitHub App transport for Studio reads.
+        """Build and bind the shared GitHub App client once, on first use.
 
         Returns
         -------
         tuple[StudioGitHubSync or None, str or None]
             Active sync adapter, or ``(None, category)`` when auth config fails.
         """
-        if self._github is not None:
+        async with self._init_lock:
+            if self._github is not None:
+                return self._github, None
+            try:
+                transport = self._config.build_transport()
+            except GitHubAppError as error:
+                return None, error.category
+            try:
+                await self._bind_identity(transport)
+            except BaseException:
+                await transport.close()
+                raise
+            self._transport = transport
+            self._github = StudioGitHubSync(self.cache, transport)
             return self._github, None
-        try:
-            transport = (self._config.transport_factory or unconfigured_transport)()
-        except GitHubAppError as error:
-            return None, error.category
-        try:
-            await self._bind_identity(transport)
-        except BaseException:
-            await transport.close()
-            raise
-        self._transport = transport
-        self._github = StudioGitHubSync(self.cache, transport)
-        return self._github, None
 
     async def _reuse(self, key: tuple[str, str], *, force: bool) -> SyncOutcome | None:
         """Respect provider backoff even during an explicit refresh.
@@ -199,11 +172,8 @@ class StudioService:
             Names eligible for direct reads, with the refresh outcomes.
         """
         links, access = await self._ensure_repositories(force=False)
-        statuses = await repository_statuses(self.cache, self._config.workspace_id)
-        names = frozenset(
-            name for name, s in statuses.items() if s in {"accessible", "unknown"}
-        )
-        return LinkedRepositories(names, links, access)
+        rows = await read_cached_repositories(self.cache, self._config.workspace_id)
+        return LinkedRepositories.from_rows(rows, links, access)
 
     async def _run_logged(
         self,
@@ -295,10 +265,38 @@ class StudioService:
         ws_id = self._config.workspace_id
         lody_out, gh_out = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
-        return studio_response(
-            {"workspaceId": ws_id, "repositories": repos},
-            (lody_out, gh_out),
-            is_empty=not repos,
+        payload = {"workspaceId": ws_id, "repositories": repos}
+        return studio_response(payload, (lody_out, gh_out), is_empty=not repos)
+
+    async def get_roadmap(self, repo: str, *, refresh: bool) -> RoadmapRead:
+        """Return a linked roadmap such as leynos/mapsplice after checking access.
+
+        Returns
+        -------
+        RoadmapRead
+            The document or why there is none.
+        """
+        repository = "/".join(parse_repo_slug(repo))
+        return await or_unavailable(self._read_roadmap(repository, refresh=refresh))
+
+    @recovers_cache
+    async def _read_roadmap(self, repository: str, *, refresh: bool) -> RoadmapRead:
+        """Check access before any roadmap read, for example of leynos/mapsplice.
+
+        Returns
+        -------
+        RoadmapRead
+            The document or why there is none.
+        """
+        linked = await self._linked()
+        if repository not in linked.names:
+            return RoadmapRead("unlinked" if linked.is_known else "unavailable")
+        if self._transport is None:
+            return RoadmapRead("unavailable")
+        if not refresh and (recent := self._roadmaps.recent(repository)) is not None:
+            return recent
+        return await self._roadmaps.refresh(
+            self._transport, repository, is_forced=refresh
         )
 
     @recovers_cache
@@ -393,7 +391,7 @@ class StudioService:
             force=force_refresh,
         )
         catalogues = await read_cached_lody_catalogues(self.cache, ws_id)
-        is_empty = not any(bool(rows) for rows in catalogues.values())
+        payload = {"workspaceId": ws_id, **catalogues}
         return studio_response(
-            {"workspaceId": ws_id, **catalogues}, (outcome,), is_empty=is_empty
+            payload, (outcome,), is_empty=not any(catalogues.values())
         )

@@ -1,0 +1,165 @@
+"""Decide which roadmap document serves a repository, through injected ports.
+
+The policy prefers ``docs/roadmap.md`` at the default-branch commit, reuses a
+stored export while that commit and the exporter binary are unchanged, and
+never stores an export that a retry could improve. GitHub, SQLite and the
+``mapsplice`` process stay in the adapters that supply the ports.
+"""
+
+import dataclasses as dc
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+ROADMAP_PATHS = ("docs/roadmap.md", "roadmap.md")
+
+
+class RoadmapKey(typ.NamedTuple):
+    """Name one reusable export, for example ``("a/b", commit, digest)``.
+
+    ``exporter_sha256`` is None when no usable exporter was found, so a later
+    installation builds the structured export.
+    """
+
+    repository: str
+    commit_oid: str
+    exporter_sha256: str | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapSource:
+    """Roadmap text at a commit, for example docs/roadmap.md."""
+
+    path: str
+    blob_oid: str
+    markdown: str
+    export: dict[str, object] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CachedRoadmap:
+    """A stored result; ``source`` is None when the commit has no roadmap."""
+
+    source: RoadmapSource | None
+
+
+class ExporterIdentity(typ.NamedTuple):
+    """The binary that would run, for example ``(digest, "/usr/bin/mapsplice")``."""
+
+    sha256: str
+    path: str
+
+
+class ExportOutcome(typ.NamedTuple):
+    """One export attempt, for example ``ExportOutcome(None, is_final=False)``.
+
+    ``is_final`` is false after a timeout, a signal or a spawn failure, which a
+    later attempt with the same binary might not repeat.
+    """
+
+    export: dict[str, object] | None
+    is_final: bool
+
+
+class Resolution(typ.NamedTuple):
+    """A source and how it was obtained, for example ``"revalidated"``.
+
+    ``is_final`` is false when a later read must not reuse this result.
+    """
+
+    source: RoadmapSource | None
+    freshness: str
+    is_final: bool = True
+
+
+class Publications(typ.Protocol):
+    """Store one export per repository."""
+
+    async def lookup(self, key: RoadmapKey) -> CachedRoadmap | None:
+        """Return the result stored for exactly this commit and exporter."""
+        ...
+
+    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
+        """Replace the repository's result, including a confirmed absence.
+
+        Returns
+        -------
+        bool
+            False, without a write, if access ended during the read.
+        """
+        ...
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ResolutionPorts:
+    """Bind one read's revision, text, storage and exporter operations.
+
+    For example, a test supplies in-memory functions and resolves ``"a/b"``
+    without GitHub, SQLite or a child process.
+    """
+
+    head: cabc.Callable[[str], cabc.Awaitable[str | None]]
+    text: cabc.Callable[[RoadmapKey, str], cabc.Awaitable[RoadmapSource | None]]
+    identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]]
+    render: cabc.Callable[[str, ExporterIdentity], cabc.Awaitable[ExportOutcome]]
+    publications: Publications
+
+    async def refresh(self, repository: str) -> Resolution:
+        """Reuse the export for the current commit and binary, or replace it.
+
+        This is a command: it reads GitHub and may run the exporter and save.
+
+        Returns
+        -------
+        Resolution
+            The roadmap, or None when the commit has none.
+        """
+        commit = await self.head(repository)
+        if commit is None:
+            return Resolution(None, "refreshed")
+        exporter = await self.identify()
+        key = RoadmapKey(repository, commit, exporter.sha256 if exporter else None)
+        hit = await self.publications.lookup(key)
+        if hit is not None:
+            return Resolution(hit.source, "revalidated")
+        key, result = await self._build(key)
+        if result.is_final and not await self.publications.save(key, result.source):
+            return result._replace(is_final=False)
+        return result
+
+    async def _build(self, key: RoadmapKey) -> tuple[RoadmapKey, Resolution]:
+        """Fetch the text at the keyed commit and export it.
+
+        Returns
+        -------
+        tuple
+            The key naming the binary that actually ran, and the result.
+        """
+        source = await self._first_source(key)
+        if source is None:
+            return key, Resolution(None, "refreshed")
+        # The download can outlast a mapsplice upgrade, so identify it again.
+        exporter = await self.identify()
+        if exporter is None:
+            return key._replace(exporter_sha256=None), Resolution(source, "refreshed")
+        outcome = await self.render(source.markdown, exporter)
+        return key._replace(exporter_sha256=exporter.sha256), Resolution(
+            dc.replace(source, export=outcome.export),
+            "refreshed",
+            is_final=outcome.is_final,
+        )
+
+    async def _first_source(self, key: RoadmapKey) -> RoadmapSource | None:
+        """Prefer the documentation directory over the repository root.
+
+        Returns
+        -------
+        RoadmapSource or None
+            The first document that exists at the commit.
+        """
+        for path in ROADMAP_PATHS:
+            source = await self.text(key, path)
+            if source is not None:
+                return source
+        return None

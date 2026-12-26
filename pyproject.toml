@@ -20,6 +20,8 @@ dependencies = [
     "falcon>=4,<5",
     "httpx2>=2.18,<3",
     "itsdangerous>=2.2,<3",
+    "jinja2>=3.1.6,<4",
+    "pyyaml==6.0.3",
     "joserfc>=1.8,<2",
     "msgspec>=0.22.0",
     "sqlalchemy[asyncio]>=2,<3",
@@ -36,7 +38,6 @@ dev = [
     "pip-audit",
     "ruff==0.16.8",
     "cyclopts==4.25.2",
-    "pyyaml==6.0.3",
     "types-pyyaml",
     "pyright",
     "ty==0.0.56",
@@ -339,6 +340,21 @@ exclude = [".venv", ".uv-cache", ".uv-tools", ".tools", ".git"]
 
 [tool.skylos.gate]
 strict = true
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.roadmap_prompt_api.RoadmapPrompts._respond", "ishiban.roadmap_prompt_api.RoadmapPrompts._save", "ishiban.roadmap_prompt_api.RoadmapPrompts._submit"]
+reason = "Falcon dispatches the local prompt GET, POST and PUT handlers dynamically. They share bounded decoding and response handling."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.roadmap_prompt_api._preview"]
+reason = "RoadmapPrompts.on_post passes this renderer to the shared submission handler. Skylos does not follow that Falcon handler."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
+reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and Roadmaps._ports supplies this adapter. Skylos does not follow the structural implementation."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -1064,6 +1080,7 @@ members = [
   "tests/test_enrichment_boundary.py",
   "ishiban/activity_enrichment.py",
   "tests/test_background_tasks.py",
+  "ishiban/studio_roadmap.py",
 ]
 reason = "Only TYPE_CHECKING guards and their independent type imports match. A common import module would couple source fencing to PR details and test fixtures. Recheck these exact members when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1073,6 +1090,7 @@ members = [
   "ishiban/storage/source_fence.py",
   "tests/test_stale_active_reconciler_reconnect.py",
   "ishiban/api_routes.py",
+  "ishiban/studio_config.py",
   "ishiban/github_app_lookup.py",
   "ishiban/pull_request_details.py",
   "tests/test_collector_diagnostic_phase.py",
@@ -1084,6 +1102,7 @@ members = [
   "ishiban/source_supervision.py",
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
+  "tests/studio_roadmap_support.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1096,8 +1115,20 @@ members = ["tests/test_studio_limits.py", "tests/test_studio_selection.py"]
 reason = "Only runtime and typing imports match. Limits and installation selection are separate contracts with their own scripted answers. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_selection.py"]
+reason = "The match holds fixture imports and two literal constants. Each module tests a different access rule, and the scripted GitHub client is already shared in tests/studio_support.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/studio_roadmap.py", "ishiban/storage/source_journal.py", "tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "ishiban/enrichment_sweep.py"]
+reason = "Only the logger line and the import block before it match. The modules share no executable logic. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/pull_request_details.py", "ishiban/studio_roadmap.py"]
+reason = "Only the standard-library import block matches. PR titles and roadmap reads share no executable logic beyond the cache_entries helpers that both already use. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/github_app_transport.py", "ishiban/github_app_auth.py"]
@@ -1176,8 +1207,8 @@ unit = "ishiban/studio_github_readers.py"
 reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
-reason = "Keep this observed four-member TYPE_CHECKING import fragment at its independent store, route, enrichment-writer and cache-regression test boundaries. It contains no executable shared policy. Recheck the exact family if imports change; see https://github.com/leynos/ishiban/pull/108 and docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "ishiban/stale_active_reconciler.py", "tests/test_collector_enrichment_cache_fences.py"]
+reason = "Keep this observed five-member TYPE_CHECKING import fragment at its independent store, route, enrichment-writer, stale-active reconciler and cache-regression test boundaries. It contains no executable shared policy. Recheck the exact family if imports change; see https://github.com/leynos/ishiban/pull/108 and docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]

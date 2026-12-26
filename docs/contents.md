@@ -19,6 +19,9 @@ reference material.
   the decision to replace the in-house process adapter with Cuprum, the
   preserved invariants, and the deliberately changed teardown behaviour.
 
+- [Local roadmap prompt bank](adrs/adr-0019-roadmap-prompt-bank.md) defines
+  portable profiles, reusable templates and source-owned prompt facts.
+
 - [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   records the fixed redacted warning allowlist, the operational questions the
   proof of concept answers or defers, and the trace ownership binding on future
@@ -66,6 +69,8 @@ reference material.
   plans the bounded HTTPS `ishiban-observatory` GitHub App installation client,
   XDG configuration and `0o600` key loading, ADR 0011 diagnostic categories,
   and migration of board PR lookups off `gh` user auth.
+- [Roadmap prompt plan](execplans/roadmap-to-prompt.md) covers task selection
+  and copy-only command generation.
 - [GitHub Issue-to-Prompt Studio plan](execplans/issue-to-prompt-studio.md)
   plans the disposable XDG SQLite remote cache, bounded Lody workspace
   catalogue readers, GitHub App issue and CodeRabbit prompt sync, read-only

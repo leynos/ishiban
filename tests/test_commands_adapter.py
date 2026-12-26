@@ -17,7 +17,7 @@ from lody_process_support import create_fake_lody
 from ishiban import commands, lody, lody_observer
 from ishiban.commands import GH, ByteRead, Command, _anchored_executable, run_bytes
 from ishiban.lody_observer import observer_lines
-from ishiban.protocol import ProtocolError
+from ishiban.protocol import OutputBoundError, ProtocolError
 
 
 def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
@@ -162,7 +162,7 @@ async def test_run_bytes_accepts_exactly_the_bound_and_rejects_one_over(
         assert output == b"z" * size, "A payload at the bound is returned whole."
         assert code == 0, "A payload at the bound completes with a zero exit."
     else:
-        with pytest.raises(ProtocolError, match="exceeds its bound"):
+        with pytest.raises(OutputBoundError, match="exceeds its bound"):
             await run_bytes(command, read=read)
 
 

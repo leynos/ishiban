@@ -1,6 +1,6 @@
 /** @file Configure and copy a Lody command without executing it. */
 import {useState} from 'react';
-import type {Catalogue, Issue} from '../../studio-contracts';
+import type {Catalogue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
 import type {CommandParent, ParentChoice} from './command-parents';
 import {WorkContextSettings} from './work-context';
@@ -31,15 +31,19 @@ export function CopyButton({text, label}: {text: string; label: string}) {
   );
 }
 interface Props {
-  issue: Issue;
+  repository: string;
+  initialTitle: string;
   prompt: string;
   workspace: string;
   catalogue: Catalogue | undefined;
   parents: readonly CommandParent[];
   parent: ParentChoice;
   setParent: (sessionId: string) => void;
-  branch: string;
-  setBranch: (value: string) => void;
+}
+interface BranchControl {
+  initialBranch?: string;
+  branch?: string;
+  setBranch?: (value: string) => void;
 }
 /** An empty selection leaves the agent's MCP defaults intact. */
 function serverCount(servers: string[]) {
@@ -131,30 +135,35 @@ function McpServerSettings({
     </details>
   );
 }
+/** Follow a late suggestion until the operator types a branch, unless the caller owns the value. */
+function useBranch({initialBranch = '', branch, setBranch}: BranchControl) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return {branch: branch ?? typed ?? initialBranch, setBranch: setBranch ?? setTyped};
+}
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
- * @param issue Primary issue.
+ * @param repository Linked GitHub repository.
+ * @param initialTitle Suggested session title.
  * @param prompt Editable operator text.
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
  * @param parents Sessions whose upstream identity is proven for this workspace.
  * @param parent Chosen parent, or blank identities for none.
  * @param setParent Updates the choice shared with the prompt composer.
- * @param branch Selected git branch shared with the prompt composer.
- * @param setBranch Updates the shared git branch.
+ * @param control Suggested branch, or the value and setter shared with the prompt composer.
  * @returns Session controls and command text.
  */
 export function DispatchBuilder({
-  issue,
+  repository,
+  initialTitle,
   prompt,
   workspace,
   catalogue,
   parents,
   parent,
   setParent,
-  branch,
-  setBranch
-}: Props) {
+  ...control
+}: Props & BranchControl) {
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
@@ -162,18 +171,19 @@ export function DispatchBuilder({
   const hasParent = Boolean(parent.externalId);
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
-  const [title, setTitle] = useState(`#${issue.issueNumber} ${issue.title}`);
+  const {branch, setBranch} = useBranch(control);
+  const [title, setTitle] = useState(initialTitle);
   const [servers, setServers] = useState<string[]>([]);
   const resources = catalogue ?? {agentRoles: [], agentConfigs: [], machines: [], projects: [], mcpServers: []};
   const projects = matchingProjects(
     resources.projects,
-    issue.repository,
+    repository,
     role ? resources.agentRoles.find((item) => item.roleId === role)?.machineId : machine
   );
   const project = projects.find((item) => item.projectId === projectId) ?? null;
   const command = buildLodyCreateCommand({
     workspaceSlug: workspace,
-    repository: issue.repository,
+    repository,
     prompt,
     agentRole: role,
     machine,
@@ -215,7 +225,7 @@ export function DispatchBuilder({
       />
       <WorkContextSettings
         hasParent={hasParent}
-        repository={issue.repository}
+        repository={repository}
         projects={projects}
         project={project}
         setProject={setProject}
