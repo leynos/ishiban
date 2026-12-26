@@ -23,12 +23,13 @@ if typ.TYPE_CHECKING:
 
     from ishiban.activity_enrichment import CollectorEnricher
     from ishiban.domain import IdleStatusOutcome, IdleStatusReader
-    from ishiban.enrichment_readers import EnrichmentReaderPorts
+    from ishiban.enrichment_readers import EnrichmentReaderPorts, SweepReaderSource
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_probe import NativePublisher
     from ishiban.poll_admission import PollGate
     from ishiban.read_pacer import ReadPacer
     from ishiban.session_reads import GenerationReads, ProviderReaders, SessionReads
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.stale_active_reconciler import StaleActiveReconciler
     from ishiban.storage.poll_facts import PollFacts
 
@@ -106,6 +107,45 @@ def guarded_reads(reads: SessionReads, gate: PollGate) -> SessionReads:
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
+class GenerationPolls:
+    """Send each session of one generation to the service that can help it."""
+
+    live_background: LiveBackgroundSweeper
+    stale_active: StaleActiveReconciler
+    enrichment: CollectorEnricher
+    generation: PollGeneration
+    activity_reader: SweepReaderSource
+    repair_reader: TargetedReader
+
+    async def read(self, session: QuietSession) -> PollOutcome:
+        """Run the one service that applies to this session.
+
+        Returns
+        -------
+        PollOutcome
+            What the read contributed.
+        """
+        key, number = session.session_id, self.generation.number
+        scope = self.generation.scope
+        match session.kind:
+            case PollKind.ACTIVITY:
+                return await self.enrichment.enrich_session(
+                    key, number, readers=self.activity_reader, scope=scope
+                )
+            case PollKind.REPAIR:
+                has_changed = await self.stale_active.reconcile_session(
+                    key, number, reader=self.repair_reader
+                )
+            case _:
+                has_changed = await self.live_background.probe(
+                    key,
+                    self.generation.persist_native,
+                    owner_reads=None if scope is None else scope.reads,
+                )
+        return PollOutcome.CHANGED if has_changed else PollOutcome.UNCHANGED
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
 class CollectorPolls:
     """Route polls to the services that one collector already owns."""
 
@@ -144,11 +184,9 @@ class CollectorPolls:
         generation must confirm them against its own first catalogue.
         """
         await self.live_background.wait_for_catalogue()
-        gate = self.poller.gate
-        scope, reads = generation.scope, None
+        gate, scope = self.poller.gate, generation.scope
         if scope is not None:
-            reads = guarded_reads(scope.reads, gate)
-            scope = dc.replace(scope, reads=reads)
+            scope = dc.replace(scope, reads=guarded_reads(scope.reads, gate))
         try:
             async with (
                 self.enrichment.opened_readers(
@@ -158,35 +196,18 @@ class CollectorPolls:
                 ) as source,
                 self.stale_active.owned_reader() as repair,
             ):
-
-                async def read(session: QuietSession) -> PollOutcome:
-                    """Run the one service that applies to this session.
-
-                    Returns
-                    -------
-                    PollOutcome
-                        What the read contributed.
-                    """
-                    key = session.session_id
-                    match session.kind:
-                        case PollKind.ACTIVITY:
-                            return await self.enrichment.enrich_session(
-                                key, generation.number, readers=source, scope=scope
-                            )
-                        case PollKind.REPAIR:
-                            has_changed = await self.stale_active.reconcile_session(
-                                key, generation.number, reader=repair
-                            )
-                        case _:
-                            has_changed = await self.live_background.probe(
-                                key, generation.persist_native, owner_reads=reads
-                            )
-                    return PollOutcome.CHANGED if has_changed else PollOutcome.UNCHANGED
-
+                polls = GenerationPolls(
+                    live_background=self.live_background,
+                    stale_active=self.stale_active,
+                    enrichment=self.enrichment,
+                    generation=dc.replace(generation, scope=scope),
+                    activity_reader=source,
+                    repair_reader=repair,
+                )
                 await self.poller.run(
                     PollPorts(
                         scan=lambda: self.scan(generation.number),
-                        read=read,
+                        read=polls.read,
                         observe=self.facts.observe,
                         record=self.facts.record,
                     )

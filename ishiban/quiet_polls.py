@@ -27,7 +27,7 @@ from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.quiet_queue import SessionActivity
+    from ishiban.quiet_queue import PollKind, SessionActivity
 
 LOGGER = diagnostics.get_logger("ishiban.quiet_polls")
 RATE_LIMIT_PAUSE_SECONDS = 300.0
@@ -62,18 +62,60 @@ class PollPorts:
     record: Record
 
 
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class PollReport:
+    """Describe one started poll without naming its session."""
+
+    kind: PollKind | None
+    outcome: PollOutcome | None
+    sessions: int
+    elapsed_seconds: float
+    wait_seconds: float
+
+    def log(self) -> None:
+        """Write one line, in which a poll without an outcome was declined."""
+        LOGGER.info(
+            f"operation=quiet_poll kind={self.kind} "
+            f"outcome={self.outcome or 'declined'} "
+            f"sessions={self.sessions} "
+            f"elapsed_ms={max(0, int(self.elapsed_seconds * 1000))} "
+            f"wait_seconds={int(self.wait_seconds)}"
+        )
+
+
+class UnsavedOutcome:
+    """Hold a poll's outcome until storage has accepted it.
+
+    For example, a locked database delays the record. The same object then
+    offers it again, also after a reconnect, so nothing is read twice.
+    """
+
+    def __init__(self) -> None:
+        """Start with nothing to save."""
+        self._held: tuple[QuietSession, PollOutcome] | None = None
+
+    def hold(self, session: QuietSession, outcome: PollOutcome) -> None:
+        """Keep one outcome. Save the previous one first."""
+        self._held = (session, outcome)
+
+    async def save(self, record: Record) -> None:
+        """Store the outcome that is held, and keep it if ``record`` raises."""
+        if self._held is not None:
+            await record(*self._held)
+            self._held = None
+
+
 @dc.dataclass(frozen=True, slots=True)
 class QuietPoller:
     """Own one collector's queue and pace across observer generations.
 
-    ``unsaved`` holds at most the last outcome, until storage has accepted it.
-    The next poll waits for that, also after a reconnect.
+    The next poll waits until storage has accepted the ``unsaved`` outcome.
     """
 
     pacer: ReadPacer = dc.field(default_factory=ReadPacer)
     queue: QuietQueue = dc.field(default_factory=QuietQueue)
     gate: PollGate = dc.field(default_factory=PollGate)
-    unsaved: list[tuple[QuietSession, PollOutcome]] = dc.field(default_factory=list)
+    unsaved: UnsavedOutcome = dc.field(default_factory=UnsavedOutcome)
 
     def note_rate_limit(self) -> None:
         """Pause all polls after Lody reports a rate limit.
@@ -95,23 +137,27 @@ class QuietPoller:
         """
         while True:
             await self.pacer.wait_ready()
+            has_polled = False
             try:
-                has_polled = await self._poll_next(ports)
+                await self.unsaved.save(ports.record)
+                report = await self._poll_next(ports)
+                if report is not None:
+                    report.log()
+                    await self.unsaved.save(ports.record)
+                    has_polled = True
             except StorageUnavailableError:
                 LOGGER.warning("Quiet session poll storage unavailable; retrying.")
-                has_polled = False
             if not has_polled:
                 await self.pacer.sleep(READ_INTERVAL_SECONDS)
 
-    async def _poll_next(self, ports: PollPorts) -> bool:
+    async def _poll_next(self, ports: PollPorts) -> PollReport | None:
         """Scan, then read the first due session if the slot is still free.
 
         Returns
         -------
-        bool
-            False when nothing is due, or a pause began during the scan.
+        PollReport or None
+            None when nothing is due, or a pause began during the scan.
         """
-        await self._save_outcome(ports)
         found = await ports.scan()
         clock = self.pacer.clock
         self.queue.replace(
@@ -121,28 +167,20 @@ class QuietPoller:
         )
         session = self.queue.next_due(clock())
         if session is None or not self.pacer.try_start():
-            return False
+            return None
         started_at = clock()
         outcome = await self._read(session, ports)
         if outcome is not None:
             # The queue learns first, so a storage outage cannot repeat a read.
             self.queue.finish(session.session_id, outcome, now=clock())
-            self.unsaved.append((session, outcome))
-        LOGGER.info(
-            f"operation=quiet_poll kind={session.kind} "
-            f"outcome={outcome or 'declined'} "
-            f"sessions={len(self.queue)} "
-            f"elapsed_ms={max(0, int((clock() - started_at) * 1000))} "
-            f"wait_seconds={int(self.queue.wait_seconds(session.session_id))}"
+            self.unsaved.hold(session, outcome)
+        return PollReport(
+            kind=session.kind,
+            outcome=outcome,
+            sessions=len(self.queue),
+            elapsed_seconds=clock() - started_at,
+            wait_seconds=self.queue.wait_seconds(session.session_id),
         )
-        await self._save_outcome(ports)
-        return True
-
-    async def _save_outcome(self, ports: PollPorts) -> None:
-        """Store the last outcome, and keep it here if storage is unavailable."""
-        while self.unsaved:
-            await ports.record(*self.unsaved[0])
-            self.unsaved.pop(0)
 
     async def _read(
         self, session: QuietSession, ports: PollPorts
