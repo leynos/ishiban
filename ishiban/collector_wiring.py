@@ -18,7 +18,12 @@ import typing as typ
 
 from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_state import BackgroundTaskTracker
-from ishiban.collector_polls import CollectorPolls, paced_idle_reader, poll_routes
+from ishiban.collector_polls import (
+    CollectorPolls,
+    guarded_reads,
+    paced_idle_reader,
+    poll_routes,
+)
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
 from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting, epoch_ms
 from ishiban.lody_source import LodySource
@@ -255,8 +260,8 @@ def _native_routing(
 
 def _confirm_idle(
     workspace: str,
-    selected: CollectorOptions,
-    resources: CollectorResources,
+    executable: str,
+    semaphore: asyncio.Semaphore,
     pacer: ReadPacer,
 ) -> IdleStatusReader:
     """Bind the idle confirmation to the collector's permits and poll pace.
@@ -269,8 +274,8 @@ def _confirm_idle(
     read = functools.partial(
         read_confirmed_idle_status,
         workspace,
-        executable=selected.executable,
-        semaphore=resources.lody_semaphore,
+        executable=executable,
+        semaphore=semaphore,
     )
     return paced_idle_reader(read, pacer)
 
@@ -333,18 +338,22 @@ class CollectorReaders:
 
         self.read_scope = functools.partial(scoped_provider_reads, owner_reads)
 
+        pacer = selected.poll_pacer or ReadPacer()
+        poller = QuietPoller(pacer)
+        permits = poller.gate.guard(resources.lody_semaphore)
         has_lody = resources.read_background is not None
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
             workspace=workspace,
             executable=selected.executable,
             tracker=resources.background_tasks,
-            routing=_native_routing(store, owner_reads, has_lody=has_lody),
+            routing=_native_routing(
+                store, guarded_reads(owner_reads, poller.gate), has_lody=has_lody
+            ),
         )
-        pacer = selected.poll_pacer or ReadPacer()
-        confirm_idle = _confirm_idle(workspace, selected, resources, pacer)
+        confirm_idle = _confirm_idle(workspace, selected.executable, permits, pacer)
         stale_options = _stale_active_options(
-            selected, self.live_background, resources.lody_semaphore, confirm_idle
+            selected, self.live_background, permits, confirm_idle
         )
         self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
         self.activity_enrichment = CollectorEnricher(
@@ -358,7 +367,7 @@ class CollectorReaders:
         self.polls = CollectorPolls(
             store=store,
             routes=poll_routes(selected.sweep_readers, has_lody=has_lody),
-            poller=QuietPoller(pacer),
+            poller=poller,
             live_background=self.live_background,
             stale_active=self.stale_active,
             enrichment=self.activity_enrichment,

@@ -18,7 +18,7 @@ from ishiban.quiet_queue import PollKind, PollOutcome, QuietSession
 from ishiban.quiet_selection import PollRoutes, QuietScope, quiet_session
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.quiet_rows import is_session_live, load_quiet_rows
+from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
 from ishiban.storage.settled_sessions import save_settled
 
 if typ.TYPE_CHECKING:
@@ -29,8 +29,10 @@ if typ.TYPE_CHECKING:
     from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_probe import NativePublisher
+    from ishiban.poll_admission import PollGate
+    from ishiban.quiet_queue import SessionActivity
     from ishiban.read_pacer import ReadPacer
-    from ishiban.session_reads import GenerationReads, ProviderReaders
+    from ishiban.session_reads import GenerationReads, ProviderReaders, SessionReads
     from ishiban.stale_active_reconciler import StaleActiveReconciler
     from ishiban.storage import Store
 
@@ -90,6 +92,20 @@ class PollGeneration:
     scope: GenerationReads | None = None
 
 
+def guarded_reads(reads: SessionReads, gate: PollGate) -> SessionReads:
+    """Put every provider's permits behind the queue's last check.
+
+    Returns
+    -------
+    SessionReads
+        The same readers and limits, for the use of polls only.
+    """
+    budgets = {key: gate.guard(value) for key, value in reads.source_budgets.items()}
+    return dc.replace(
+        reads, semaphore=gate.guard(reads.semaphore), source_budgets=budgets
+    )
+
+
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class CollectorPolls:
     """Route polls to the services that one collector already owns."""
@@ -124,23 +140,28 @@ class CollectorPolls:
         )
         return QuietScan([quiet_session(row, scope) for row in rows], now_ms)
 
-    async def is_live(self, session_id: str) -> bool:
-        """Check that a chosen session has not been archived or removed since.
+    async def observe(self, session_id: str) -> SessionActivity | None:
+        """Read a chosen session's stored activity again before its process starts.
+
+        Returns
+        -------
+        SessionActivity or None
+            None when the session has been archived or removed since.
+        """
+        registry = self.store.registry
+        return await storage_call(
+            load_live_activity(registry.engine, registry.workspace_id, session_id)
+        )
+
+    async def settle(self, session: QuietSession) -> bool:
+        """Keep a final answer, so that a restart does not ask again.
 
         Returns
         -------
         bool
-            False when its poll must not start a process.
+            False when an update overtook the answer.
         """
-        registry = self.store.registry
-        return await storage_call(
-            is_session_live(registry.engine, registry.workspace_id, session_id)
-        )
-
-    async def _remember(self, session: QuietSession, outcome: PollOutcome) -> None:
-        """Keep a final answer, so that a restart does not ask again."""
-        if outcome is PollOutcome.SETTLED:
-            await storage_call(save_settled(self.store.registry, session))
+        return await storage_call(save_settled(self.store.registry, session))
 
     async def run(self, generation: PollGeneration) -> None:
         """Poll until this generation ends, keeping the queue for the next one.
@@ -150,11 +171,17 @@ class CollectorPolls:
         generation must confirm them against its own first catalogue.
         """
         await self.live_background.wait_for_catalogue()
-        reads = generation.scope.reads if generation.scope else None
+        gate = self.poller.gate
+        scope, reads = generation.scope, None
+        if scope is not None:
+            reads = guarded_reads(scope.reads, gate)
+            scope = dc.replace(scope, reads=reads)
         try:
             async with (
                 self.enrichment.opened_readers(
-                    generation.readers, generation.scope
+                    generation.readers,
+                    scope,
+                    semaphore=gate.guard(self.enrichment.semaphore),
                 ) as source,
                 self.stale_active.owned_reader() as repair,
             ):
@@ -170,14 +197,9 @@ class CollectorPolls:
                     key = session.session_id
                     match session.kind:
                         case PollKind.ACTIVITY:
-                            outcome = await self.enrichment.enrich_session(
-                                key,
-                                generation.number,
-                                readers=source,
-                                scope=generation.scope,
+                            return await self.enrichment.enrich_session(
+                                key, generation.number, readers=source, scope=scope
                             )
-                            await self._remember(session, outcome)
-                            return outcome
                         case PollKind.REPAIR:
                             has_changed = await self.stale_active.reconcile_session(
                                 key, generation.number, reader=repair
@@ -189,7 +211,12 @@ class CollectorPolls:
                     return PollOutcome.CHANGED if has_changed else PollOutcome.UNCHANGED
 
                 await self.poller.run(
-                    PollPorts(lambda: self.scan(generation.number), read, self.is_live)
+                    PollPorts(
+                        scan=lambda: self.scan(generation.number),
+                        read=read,
+                        observe=self.observe,
+                        settle=self.settle,
+                    )
                 )
         finally:
             self.stale_active.invalidate_catalogue()

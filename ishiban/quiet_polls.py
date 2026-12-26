@@ -10,23 +10,24 @@ A rate limit reported by the observer pauses every poll. Failed CLI reads do
 not, because the bounded read reports no reason beyond a fixed category.
 
 A poll can wait for a shared process permit after it was chosen. ``QuietPoller``
-therefore checks the pause and the session again through
-``ishiban.poll_admission``. A declined poll starts no process, records no
-outcome and leaves the session due.
+therefore checks the pause and the session again through its ``PollGate``. A
+declined poll starts no process, records no outcome and leaves the session due.
 """
 
 import dataclasses as dc
 import typing as typ
 
 from ishiban import diagnostics
-from ishiban.poll_admission import PollDeclinedError, poll_admission
+from ishiban.domain import StorageUnavailableError
+from ishiban.poll_admission import PollDeclinedError, PollGate
 from ishiban.quiet_queue import PollOutcome, QuietQueue, QuietSession
 from ishiban.quiet_selection import quiet_seconds
 from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
-from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from ishiban.quiet_queue import SessionActivity
 
 LOGGER = diagnostics.get_logger("ishiban.quiet_polls")
 RATE_LIMIT_PAUSE_SECONDS = 300.0
@@ -42,19 +43,22 @@ class QuietScan:
 
 type Scan = cabc.Callable[[], cabc.Awaitable[QuietScan]]
 type ReadSession = cabc.Callable[[QuietSession], cabc.Awaitable[PollOutcome]]
-type IsLive = cabc.Callable[[str], cabc.Awaitable[bool]]
+type ObserveActivity = cabc.Callable[[str], cabc.Awaitable[SessionActivity | None]]
+type Settle = cabc.Callable[[QuietSession], cabc.Awaitable[object]]
 
 
 @dc.dataclass(frozen=True, slots=True)
 class PollPorts:
     """What one observer generation supplies to the loop.
 
-    ``is_live`` checks one session again just before a process starts.
+    ``observe`` reads one live session's stored activity again just before a
+    process starts. ``settle`` stores a final answer.
     """
 
     scan: Scan
     read: ReadSession
-    is_live: IsLive
+    observe: ObserveActivity
+    settle: Settle
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -63,6 +67,7 @@ class QuietPoller:
 
     pacer: ReadPacer = dc.field(default_factory=ReadPacer)
     queue: QuietQueue = dc.field(default_factory=QuietQueue, init=False)
+    gate: PollGate = dc.field(default_factory=PollGate, init=False)
 
     def note_rate_limit(self) -> None:
         """Pause all polls after Lody reports a rate limit.
@@ -113,12 +118,14 @@ class QuietPoller:
         started_at = clock()
         outcome: PollOutcome | None = None
         try:
-            with poll_admission(self._admission(session.session_id, ports.is_live)):
+            with self.gate.checking(self._admission(session, ports.observe)):
                 outcome = await ports.read(session)
         except PollDeclinedError:
             pass
         finally:
             self.pacer.finish()
+        if outcome is PollOutcome.SETTLED:
+            await ports.settle(session)
         if outcome is not None:
             self.queue.finish(session.session_id, outcome, now=clock())
         LOGGER.info(
@@ -130,15 +137,15 @@ class QuietPoller:
         return True
 
     def _admission(
-        self, session_id: str, is_live: IsLive
+        self, session: QuietSession, observe: ObserveActivity
     ) -> cabc.Callable[[], cabc.Awaitable[None]]:
         """Build the check that a poll repeats once it holds a permit.
 
         Returns
         -------
         Callable
-            It raises ``PollDeclinedError`` during a pause, or once the
-            session has been archived or removed.
+            It raises ``PollDeclinedError`` during a pause, or once an update
+            has restarted the session's wait or removed it from the queue.
         """
 
         async def check() -> None:
@@ -149,7 +156,8 @@ class QuietPoller:
             PollDeclinedError
                 When the process must not start.
             """
-            if not await is_live(session_id) or self.pacer.is_paused:
+            is_current = await observe(session.session_id) == session.activity
+            if not is_current or self.pacer.is_paused:
                 raise PollDeclinedError
 
         return check

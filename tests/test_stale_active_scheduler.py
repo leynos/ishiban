@@ -237,7 +237,7 @@ async def test_poll_abort_propagates_without_logging(
         pytest.raises(ValueError, match="secret session detail"),
     ):
         await QuietPoller(time.pacer()).run(
-            PollPorts(failing_scan, mock.AsyncMock(), mock.AsyncMock())
+            PollPorts(failing_scan, *(mock.AsyncMock() for _ in range(3)))
         )
     assert time.sleeps == [READ_INTERVAL_SECONDS], (
         "The poller must not wait again after an abort."
@@ -307,7 +307,7 @@ async def test_storage_outage_warns_once_and_waits_before_retrying(
         pytest.raises(RuntimeError, match="stop after outage"),
     ):
         await QuietPoller(time.pacer()).run(
-            PollPorts(scan, mock.AsyncMock(), mock.AsyncMock())
+            PollPorts(scan, *(mock.AsyncMock() for _ in range(3)))
         )
     assert sweep_summaries(caplog) == [], (
         "No reconciliation summary is emitted when the scan itself raises."
