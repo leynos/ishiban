@@ -95,15 +95,18 @@ async def child_reads(
     history: HistoryCallback | None = None,
     *,
     events: ReadEvents | None = None,
+    others: tuple[str, ...] = (),
 ) -> tuple[SessionReads, int]:
     """Seed one session of the original provider and route its reads.
+
+    ``others`` seeds more sessions beside it, for example to occupy the slots.
 
     Returns
     -------
     tuple[SessionReads, int]
         The owner reads and the child's current journal revision.
     """
-    await seed_unknown_sessions(store, ["child"])
+    await seed_unknown_sessions(store, ["child", *others])
     ports = ReadCapabilities(history=history or LodyHistoryReader("w1", "w1").read)
     reads = SessionReads(
         session_queries(store),
