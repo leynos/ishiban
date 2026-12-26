@@ -29,7 +29,8 @@ class ReadPacer:
     """Admit read starts at a fixed pace on an injected monotonic clock.
 
     The first read also waits one interval, so a process that restarts in a
-    loop cannot start reads faster than one that keeps running.
+    loop cannot start reads faster than one that keeps running. A pause is not
+    stored. After a restart, the next rate-limit report begins a new one.
 
     >>> pacer = ReadPacer(clock=lambda: 0.0)
     >>> pacer.try_start()

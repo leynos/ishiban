@@ -74,6 +74,42 @@ def test_the_session_that_has_waited_longest_goes_first(ages: dict[str, int]) ->
 
 
 @hyp.given(
+    quiet=st.dictionaries(st.text("ab", min_size=1), st.integers(600, 90_000)),
+    turns=st.dictionaries(st.text("yz", min_size=1), st.integers(0, 900)),
+)
+def test_finished_turns_go_first_and_each_group_keeps_its_order(
+    quiet: dict[str, int], turns: dict[str, int]
+) -> None:
+    """A long queue of quiet sessions must not delay a finished turn's check."""
+    queue = QuietQueue()
+    sessions = {key: _session(key) for key in quiet}
+    running = {key: _session(key, activity=RUNNING, kind=None) for key in turns}
+
+    def scan(now: float) -> None:
+        """Show the queue every session as it now stands."""
+        queue.replace(
+            [*sessions.values(), *running.values()],
+            now=now,
+            quiet_for=lambda session: quiet.get(session.session_id, 0),
+        )
+
+    scan(0.0)
+    for key in sorted(turns, key=turns.__getitem__):
+        running[key] = _session(key, activity=dc.replace(RUNNING, state="idle"))
+        scan(float(turns[key]))
+    now = 900.0 + PROMPT_WAIT_SECONDS
+    order = []
+    while (due := queue.next_due(now)) is not None:
+        order.append(due.session_id)
+        queue.finish(due.session_id, PollOutcome.UNCHANGED, now=now)
+    by_end = sorted(turns, key=lambda key: (turns[key], key))
+    by_wait = sorted(quiet, key=lambda key: (-quiet[key], key))
+    assert order == by_end + by_wait, (
+        "Check finished turns in the order they ended, then the longest wait."
+    )
+
+
+@hyp.given(
     outcomes=st.lists(st.sampled_from(["changed", "unchanged"]), max_size=12),
     has_background_work=st.booleans(),
 )

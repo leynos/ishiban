@@ -396,6 +396,8 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
 - **Rate limits.** A Lody diagnostic that reports a rate limit pauses the queue
   for five minutes. It then resumes at the same pace. A failed CLI read does
   not say whether a rate limit caused it, so only the observer can report one.
+  The pause is not stored. A collector that restarts during one still waits ten
+  seconds for its first read, and the next report pauses it again.
 - **Last check.** A chosen poll can wait for a shared process permit. When it
   gets one, it checks the pause and the session's stored activity again. An
   update, an archive or a removal declines the poll. A declined poll starts no
