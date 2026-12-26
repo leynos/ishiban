@@ -172,14 +172,20 @@ library, and the recorded gap in the server path.
   receives every accepted record. It starts no flush after five seconds. With
   the last two-second flush and a one-second close, it ends within about eight.
   A reader that stays stalled loses the remaining records, because it must not
-  hang the command. A second SIGTERM ends the process at once.
+  hang the command. A SIGTERM that arrives during the last drain waits for it.
+  A second SIGTERM ends the process at once.
 - `shut_down()` returns whether every record was confirmed. If not, the command
   writes `Diagnostic records abandoned at shutdown` directly to standard error
   and waits at most half a second for room. A pipe that stays full cannot carry
   that line either. No exit status or file reports it, because the exit status
   is part of the contract and a second log would need its own owner.
+- That line's `dropped` field counts the records that the full queue refused
+  before shutdown. The abandoned records cannot be counted, because the closed
+  handler does not say how many it still held. Femtologging also writes its own
+  warning for records that it drops.
 - Ishiban exports no counter for overflow or abandonment. It has no metrics
-  backend, and the counts end with the process. The metrics RFC may add one.
+  backend, and the counts end with the process. [Issue #113][issue-113] tracks
+  the metrics, and the RFC in pull request #180 may add these.
 
 Three effects are visible to an operator. A `serve` record now starts with its
 logger name and level, for example `ishiban.studio_service [WARN]`; Python's
@@ -202,5 +208,6 @@ Third-party loggers stay on the standard library.
   [adoption postmortem](../postmortems/femtologging-v0-2-0-beta1-adoption.md)
   and the vendored [Femtologging users' guide](../femtologging-users-guide.md).
 
+[issue-113]: https://github.com/leynos/ishiban/issues/113
 [issue-119]: https://github.com/leynos/ishiban/issues/119
 [issue-182]: https://github.com/leynos/ishiban/issues/182

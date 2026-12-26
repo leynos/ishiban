@@ -761,7 +761,7 @@ The last amendment to [ADR 0014](adr-0014-femtologging-diagnostics-boundary.md)
 extends the collector-only selection that the status section records. The
 allowlist gains one warning, which `ishiban.command_diagnostics` writes
 directly to standard error:
-`Diagnostic records abandoned at shutdown reason=deadline elapsed_ms=<n>`.
+`Diagnostic records abandoned at shutdown reason=deadline elapsed_ms=<n> dropped=<n>`.
 Logger names, messages, levels and redaction are otherwise unchanged.
 
 ### 2026-12-25: Event log reads

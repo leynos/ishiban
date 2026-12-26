@@ -6,6 +6,7 @@ path.
 """
 
 import asyncio
+import contextlib
 import os
 import pathlib
 import signal
@@ -14,7 +15,7 @@ import time
 import typing as typ
 
 import pytest
-from serve_process_support import finish, start_collect
+from serve_process_support import end, finish, start_collect
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -91,13 +92,20 @@ with command_diagnostics.owned_stderr_handler():
 """
 
 
-async def _stop_with_a_paused_reader(stderr: int) -> asyncio.subprocess.Process:
-    """Start a child whose standard error nobody reads yet.
+# The same burst, but the command returns by itself instead of being stopped.
+_RETURNING = _STOPPING.replace("    signal.raise_signal(signal.SIGTERM)\n", "")
+
+
+@contextlib.asynccontextmanager
+async def _paused_reader(
+    stderr: int, source: str = _STOPPING
+) -> cabc.AsyncIterator[asyncio.subprocess.Process]:
+    """Start a child whose standard error nobody reads yet, and never leave it.
 
     Pass ``asyncio.subprocess.PIPE``, or a descriptor that the test owns.
 
-    Returns
-    -------
+    Yields
+    ------
     asyncio.subprocess.Process
         The child, which has queued every record and is stopping.
     """
@@ -105,26 +113,63 @@ async def _stop_with_a_paused_reader(stderr: int) -> asyncio.subprocess.Process:
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-c",
-        _STOPPING,
+        source,
         stdout=asyncio.subprocess.PIPE,
         stderr=stderr,
         limit=1,
     )
-    if process.stdout is None:
-        pytest.fail("The pipe carries the readiness line.")
-    async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
-        await process.stdout.readexactly(len("stopping\n"))
-    return process
+    try:
+        if process.stdout is None:
+            pytest.fail("The pipe carries the readiness line.")
+        async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
+            await process.stdout.readexactly(len("stopping\n"))
+        yield process
+    finally:
+        await end(process)
+
+
+@pytest.mark.parametrize(
+    ("source", "pause_seconds", "is_signalled"),
+    [
+        pytest.param(_STOPPING, 3, False, id="stopping"),
+        pytest.param(_RETURNING, 1, True, id="signalled-while-returning"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_slow_reader_receives_every_record(
+    source: str, pause_seconds: float, *, is_signalled: bool
+) -> None:
+    """Neither a long pause nor a signal in the last drain loses a record."""
+    async with _paused_reader(asyncio.subprocess.PIPE, source) as process:
+        await asyncio.sleep(pause_seconds)
+        if is_signalled:
+            process.send_signal(signal.SIGTERM)
+        _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
+    assert stderr.count(b"[WARN] n=") == _BURST, "Wait for the reader to resume."
+    assert process.returncode == -signal.SIGTERM, "Keep the signal's exit status."
 
 
 @pytest.mark.asyncio
-async def test_a_slow_reader_receives_every_record() -> None:
-    """A pause longer than one flush does not lose accepted records."""
-    process = await _stop_with_a_paused_reader(asyncio.subprocess.PIPE)
-    await asyncio.sleep(3)
-    _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
-    assert stderr.count(b"[WARN] n=") == _BURST, "Wait for the reader to resume."
-    assert process.returncode == -signal.SIGTERM, "Keep the signal's exit status."
+async def test_a_child_that_never_reports_readiness_is_reaped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The wait for readiness can fail before a caller holds the process."""
+    statuses = []
+    reap = end
+
+    async def recorded(process: asyncio.subprocess.Process) -> None:
+        """Keep the exit status that the cleanup leaves."""
+        await reap(process)
+        statuses.append(process.returncode)
+
+    monkeypatch.setitem(globals(), "end", recorded)
+    monkeypatch.setitem(globals(), "CHILD_DEADLINE_SECONDS", 1)
+    with pytest.raises(TimeoutError):
+        async with _paused_reader(
+            asyncio.subprocess.PIPE, "import time; time.sleep(60)"
+        ):
+            pytest.fail("The child was never ready.")
+    assert statuses == [-signal.SIGKILL], "Leave no child behind."
 
 
 # This sink fails every flush, but standard error still has a reader.
@@ -157,8 +202,10 @@ async def test_a_command_reports_that_shutdown_gave_up() -> None:
 @pytest.mark.asyncio
 async def test_a_timed_out_child_with_a_full_pipe_is_reaped() -> None:
     """Cleanup drains the paused pipe and keeps the original failure."""
-    process = await _stop_with_a_paused_reader(asyncio.subprocess.PIPE)
-    async with asyncio.timeout(CHILD_DEADLINE_SECONDS):
+    async with (
+        _paused_reader(asyncio.subprocess.PIPE) as process,
+        asyncio.timeout(CHILD_DEADLINE_SECONDS),
+    ):
         with pytest.raises(TimeoutError):
             await finish(process, 0)
     assert process.returncode == -signal.SIGKILL, "Leave no child behind."
@@ -200,13 +247,14 @@ async def test_a_stalled_reader_does_not_hang_the_command(
 ) -> None:
     """Shutdown stays bounded, so the remaining records are lost."""
     reader, write_end = unread_pipe
-    try:
-        process = await _stop_with_a_paused_reader(write_end)
-    finally:
-        os.close(write_end)
-    started = time.monotonic()
-    await finish(process, CHILD_DEADLINE_SECONDS)
-    elapsed = time.monotonic() - started
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            process = await stack.enter_async_context(_paused_reader(write_end))
+        finally:
+            os.close(write_end)
+        started = time.monotonic()
+        await finish(process, CHILD_DEADLINE_SECONDS)
+        elapsed = time.monotonic() - started
     stderr = await asyncio.to_thread(reader.read)
     assert process.returncode == -signal.SIGTERM, "End by the signal, not by the test."
     assert elapsed < 12, "Allow nine seconds, and three for a loaded host."
