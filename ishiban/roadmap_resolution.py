@@ -119,7 +119,7 @@ class Resolution(typ.NamedTuple):
     """
 
     source: RoadmapSource | None
-    freshness: typ.Literal["revalidated", "refreshed"]
+    freshness: typ.Literal["cached", "revalidated", "refreshed"]
     is_final: bool = True
     ref: RoadmapRef | None = None
 
