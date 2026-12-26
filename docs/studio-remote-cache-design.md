@@ -322,18 +322,34 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
   it into a bounded, read-only `mapsplice export --format json <temp_file>`
   subprocess (or checks a committed export with `mapsplice export --check`).
 - **Observed `mapsplice` contract nuances:**
-  1. `leynos/mapsplice` (`bc8f2b1`, `docs/roadmap-export-format.md`) emits
-     **`format_version: 2`**. Its root and item fields are:
+  1. `leynos/mapsplice` (`f677956`, `docs/roadmap-export-format.md`) emits
+     **`format_version: 3`**; `bc8f2b1` emitted version 2. Its root and item
+     fields are:
      - Root: `format_version`, `phases`
      - Phase: `number`, `title`, `entries`, `requires`, `steps`, `trailing`
      - Step: `number`, `title`, `question`, `entries`, `requires`, `tasks`,
        `trailing`
      - Task and Detail: `number` (`null` for unnumbered checkbox details),
        `title`, `state` (`"open"` | `"done"`), `requires`, `entries`, `details`
-     - Entry: `key` (`null` for unlabelled prose), `value`, `entries`
-  2. Earlier binaries with the same package version lack export. The
+     - Entry: `key` (`null` for unlabelled prose), `value`, `entries`, and
+       from version 3 `table`: `null`, or `header` and `rows` for a GFM table
+       in phase or step content, with every row padded or trimmed to the header
+       width
+  2. Ishiban reads versions 2 and 3. Version 3 changes nothing but the added
+     `table` field, so the worker and browser accept a version 2 export as one
+     whose entries have no tables, and an installed binary need not be upgraded
+     in step with Ishiban. The cache key already names the binary digest, so a
+     newly installed exporter replaces each stored export on the next read that
+     reaches the cache. A worker-local copy can serve the previous export for up
+     to fifteen minutes, or until a read sets `refresh`.
+  3. Earlier binaries with the same package version lack export. The
      worker falls back to Markdown when the command is unavailable or fails.
-     The browser checks the schema before presenting canonical evidence.
+     The browser checks the schema before presenting canonical evidence. It
+     refuses a table with a row of any width but the header's.
+  4. A phase or step heading in the ledger is a `<button>`, and HTML allows only
+     phrasing content inside one. Tables in a heading are therefore spans in a
+     CSS grid. Tables anywhere else are real `<table>` elements with column
+     headers, so assistive technology can announce them.
 - **Live session cross-linking:** Active Lody sessions and PRs come directly
   from `observatory.sqlite3` at query time (never duplicated into
   `remote-cache.sqlite3`) and match `roadmap_items.anchor` via normalized
@@ -418,7 +434,7 @@ history:
 | 01 Issue-to-Prompt   | Dispatch roles, machines, configs, projects, MCP | `lody {agent-role,machine,agent-config,project,mcp} list`                    | `lody_agent_roles`, `lody_machines`, `lody_agent_configs`, `lody_projects`, `lody_mcp_servers` | None                                                               |
 | 01 Issue-to-Prompt   | Skill presets and recipes                        | `$XDG_CONFIG_HOME/ishiban/`                                                  | None (plain config files)                                                                      | None                                                               |
 | 02 GIST Roadmap      | Roadmap discovery, blob OID, Markdown text       | GitHub App GraphQL (`Blob.oid`, `Blob.text`)                                 | `roadmap_documents`, `sync_watermarks`                                                         | `repository_default_branches`                                      |
-| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 2`)                 | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
+| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 2` or `3`)          | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
 | 02 GIST Roadmap      | Active session overlay on roadmap anchors        | Existing collector projection                                                | None (joined at read time)                                                                     | `observatory.sqlite3` (`sessions`), `.annotations.sqlite3`         |
 | 02 Roadmap-to-Prompt | `.proj.md` front matter and templates            | `$XDG_CONFIG_HOME/ishiban/` (or configured vault)                            | None (plain config files)                                                                      | None                                                               |
 | 02 Roadmap-to-Prompt | Short branch slug suggestions                    | Optional OpenAI-compatible API / local heuristic                             | `branch_name_cache`                                                                            | None                                                               |
@@ -1218,7 +1234,7 @@ sequenceDiagram
             GH-->>API: New blob_oid and/or committed_export_oid (plus changed bytes)
             opt blob_oid changed or uncached
                 API->>MS: mapsplice export --format json (bounded)
-                MS-->>API: Canonical JSON (format_version 2)
+                MS-->>API: Canonical JSON (format_version 2 or 3)
             end
             opt committed_export_oid present
                 API->>GH: Fetch committed roadmap.export.json bytes (bounded)
@@ -1401,7 +1417,7 @@ defaults.
 | `VER-001`     | `REQ-001`, `REQ-005` | Deleting `XDG_CACHE_HOME/ishiban` and reopening Ishiban leaves `observatory.sqlite3` cursor, sessions, and `.annotations.sqlite3` byte-unchanged and recreates `remote-cache.sqlite3` at `schema_version = 1`.                                                                                                                        | Integration check against real temp XDG roots with `PRAGMA foreign_keys = ON`.                                                        | Negative control: corrupt `remote-cache.sqlite3` header and confirm automatic reset emits `Remote cache reset category=storage` without failing `/api/v1/snapshot`.                                                                | Single-host POSIX filesystem semantics only.                                                             |
 | `VER-002`     | `REQ-001`, `REQ-003` | Every table's `STRICT` types, `CHECK` constraints, `UNIQUE` keys, and `ON DELETE CASCADE` rules reject malformed states (for example `parse_status = 'ok'` with `canonical_json IS NULL`, `item_kind = 'phase'` with non-null `state`, or `cached_entries > total_entries`).                                                          | Parameterized SQLite constraint contract suite executed against the real DDL on SQLite 3.50+.                                         | Each constraint has one valid witness row and one rejected `sqlite3.IntegrityError` negative control.                                                                                                                              | Does not validate JSON payload internals inside `*_json` columns (enforced by `msgspec`/Effect schemas). |
 | `VER-003`     | `REQ-003`            | For arbitrary sequences of issue, roadmap, and transcript writes and reads, per-table row counts never exceed Table 5 bounds, LRU eviction removes oldest `last_accessed_at` rows first, and cascade deletes leave zero orphan comments, roadmap items, dependency edges, or transcript entries.                                      | Hypothesis stateful property test over real in-memory SQLite store with reduced bounds (for example cap = 10).                        | Seeded fault without pruning fails the cap invariant; generator reaches hits, misses, updates, and evictions.                                                                                                                      | Bounded to tested sequence lengths (e.g. 50 steps).                                                      |
-| `VER-004`     | `REQ-002`            | Pure Markdown CodeRabbit extractor and `mapsplice` JSON v2 index preserve exact task order, dependency edge deduplication, and anchor round-trip equivalence against `issue-to-prompt.js` fixtures and `mapsplice/docs/roadmap-export-format.md` samples.                                                                             | Property tests (Hypothesis) + golden fixture comparison against real `mapsplice export --format json` output when available.          | Negative control: malformed `format_version != 2` or missing `All AI agent prompts combined` summary is rejected/ignored deterministically.                                                                                        | Relies on upstream `mapsplice` binary contract (`GAP-001`).                                              |
+| `VER-004`     | `REQ-002`            | Pure Markdown CodeRabbit extractor and `mapsplice` JSON v2 or v3 index preserve exact task order, dependency edge deduplication, and anchor round-trip equivalence against `issue-to-prompt.js` fixtures and `mapsplice/docs/roadmap-export-format.md` samples.                                                                       | Property tests (Hypothesis) + golden fixture comparison against real `mapsplice export --format json` output when available.          | Negative control: `format_version` other than 2 or 3, or a missing `All AI agent prompts combined` summary is rejected/ignored deterministically.                                                                                  | Relies on upstream `mapsplice` binary contract (`GAP-001`).                                              |
 | `VER-005`     | `REQ-002`, `GAP-003` | Lody framing adapter skips leading/trailing `[<workspaceId>] Remote Streams transport ...` lines, enforces byte/time ceilings, and rejects foreign `workspaceId` responses before any cache write.                                                                                                                                    | Dedicated child-process fixtures (chunking, delayed EOF, cancellation) plus `cmd-mox` command fixtures.                               | Negative control: foreign `workspaceId` or oversized stdout triggers `ProtocolError` and leaves `remote-cache.sqlite3` untouched.                                                                                                  | External Lody CLI output format may evolve past `0.118.1`.                                               |
 | `VER-006`     | `REQ-006`, `GAP-006` | GitHub App client mints RS256 JWTs with <= 10 min lifetime, exchanges and refreshes installation tokens in memory only, partitions GraphQL batches strictly by `installation_id`, rejects PEM files looser than `0o600`, purges private rows on `app_id` change or uninstall, and writes zero key/JWT/`ghs_` bytes to SQLite or logs. | Unit and integration suite using ephemeral RSA test keys and an in-process mock HTTPS transport plus SQLite/log byte-scan assertions. | Negative controls: world-readable PEM (`0o644`), cross-installation batch attempt, expired/revoked `401` token, and uninstalled repo (`not_installed`) each fail closed without leaking secrets or corrupting other installations. | Requires real GitHub App registration and installation permissions for live smoke verification.          |
 

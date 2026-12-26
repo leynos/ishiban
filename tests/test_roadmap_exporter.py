@@ -1,9 +1,11 @@
 """Identify the mapsplice binary and classify its export results."""
 
 import os
+import pathlib
 import typing as typ
 from unittest import mock
 
+import msgspec
 import pytest
 from diagnostic_assertions import assert_warning_contract
 
@@ -45,6 +47,28 @@ async def _export_through_shim(tmp_path: Path) -> ExportOutcome:
     identity = await exporter.identity()
     assert identity is not None, "The cmd-mox shim must be on the path."
     return await exporter.export("# Example", identity, directory=tmp_path / "tmp")
+
+
+class _ExportRun(typ.NamedTuple):
+    """Everything that one stubbed export needs."""
+
+    tmp_path: Path
+    cmd_mox: CmdMox
+    caplog: pytest.LogCaptureFixture
+
+
+@pytest.fixture
+def export_run(
+    tmp_path: Path, cmd_mox: CmdMox, caplog: pytest.LogCaptureFixture
+) -> _ExportRun:
+    """Group the fixtures of a parametrized export test.
+
+    Returns
+    -------
+    _ExportRun
+        The running test's own fixtures.
+    """
+    return _ExportRun(tmp_path, cmd_mox, caplog)
 
 
 def _assert_rejection(caplog: pytest.LogCaptureFixture, fields: str) -> None:
@@ -90,7 +114,10 @@ async def test_missing_binary_is_unavailable(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("payload", ['{"format_version":1,"phases":[]}', "invalid"])
+@pytest.mark.parametrize(
+    "payload",
+    ['{"format_version":1,"phases":[]}', '{"format_version":4,"phases":[]}', "invalid"],
+)
 async def test_rejected_export_is_final(
     tmp_path: Path, cmd_mox: CmdMox, caplog: pytest.LogCaptureFixture, payload: str
 ) -> None:
@@ -211,3 +238,69 @@ async def test_real_child_end_decides_whether_to_retry(
     _assert_rejection(caplog, f"{case.fields} exit_code={case.exit_code}")
     assert outcome == (None, "final" in case.fields), "Retry only a transient failure."
     assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary roadmap."
+
+
+V3_EXPORT = (
+    pathlib.Path(__file__).parent / "fixtures" / "mapsplice-export-v3.json"
+).read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload", ['{"format_version":2,"phases":[]}', V3_EXPORT], ids=["v2", "v3"]
+)
+async def test_supported_export_versions_are_served(
+    tmp_path: Path, cmd_mox: CmdMox, payload: str
+) -> None:
+    """Version 3 adds entry tables; an exporter still on version 2 keeps working."""
+    cmd_mox.stub("mapsplice").returns(stdout=payload)
+    outcome = await _export_through_shim(tmp_path)
+    assert outcome.is_final, "A successful export is stored for this binary."
+    assert outcome.export == msgspec.json.decode(payload), "Serve the export whole."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "version_json",
+    ["[]", "{}", "true", '"3"', "2.0"],
+    ids=["list", "object", "bool", "str", "float"],
+)
+async def test_non_integer_format_version_returns_no_export(
+    tmp_path: Path, cmd_mox: CmdMox, version_json: str
+) -> None:
+    """Reject unhashable or non-integer versions instead of raising TypeError."""
+    cmd_mox.stub("mapsplice").returns(
+        stdout=f'{{"format_version":{version_json},"phases":[]}}'
+    )
+    outcome = await _export_through_shim(tmp_path)
+    assert outcome == (None, True), "Non-integer versions must return no export."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("holder", "field"),
+    [
+        (("phases", 0), "entries"),
+        (("phases", 0, "steps", 0), "trailing"),
+        (("phases", 0, "steps", 0, "tasks", 0), "entries"),
+        (("phases", 0, "steps", 0, "tasks", 0, "details", 0), "entries"),
+    ],
+    ids=["phase", "step", "task", "detail"],
+)
+async def test_an_uneven_table_is_rejected_with_its_reason(
+    export_run: _ExportRun, holder: tuple[str | int, ...], field: str
+) -> None:
+    """Log why the page falls back to Markdown, since the browser cannot."""
+    tmp_path, cmd_mox, caplog = export_run
+    document = msgspec.json.decode(V3_EXPORT)
+    (task, *_) = document["phases"][0]["steps"][0]["tasks"]
+    task["details"].append({"number": None, "title": "Detail", "entries": []})
+    node = document
+    for key in holder:
+        node = node[key]
+    table = {"header": ["A", "B"], "rows": [["1", "2"], ["1"]]}
+    node[field].append({"key": None, "value": "", "entries": [], "table": table})
+    cmd_mox.stub("mapsplice").returns(stdout=msgspec.json.encode(document).decode())
+    outcome = await _export_through_shim(tmp_path)
+    _assert_rejection(caplog, "category=table_width outcome=final exit_code=0")
+    assert outcome == (None, True), "The same binary would write the same table."

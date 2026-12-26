@@ -2705,6 +2705,12 @@ The Studio service owns its clients and cache for one API worker. See the
 
 ## Duplication review
 
+`tests/gist-structural-references.test.tsx` and
+`tests/gist-entry-tables.test.tsx` repeat the Bun and Testing Library imports
+and the `cleanup` call. Keep them visible in each suite. The footer spans in
+`src/ui/gist/workspace.tsx` resemble spans in the static mock-up in
+`reference/`. Keep them separate, because the mock-up is not application code.
+
 The React suites in `tests/session-inspector.test.tsx`,
 `tests/pull-request-titles.test.tsx`, `tests/interface-state.test.tsx` and
 `tests/application-feed.test.tsx` share imports and explicit cleanup. Keep
@@ -3607,7 +3613,7 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os`                                                                                   |
-| `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable version 2 export                                 | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format outcome=final\|transient exit_code=<code\|None>`                                                              |
+| `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
 | `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
@@ -4571,7 +4577,7 @@ The calls are balanced because Python compiles at most 200 nested calls.
 ### Requirements
 
 `ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
-needs `mapsplice` with `export --format json` and `format_version` 2.
+needs `mapsplice` with `export --format json` and `format_version` 2 or 3.
 `commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
 exporter, so no gate needs an installed binary. The exports table requires
 remote-cache schema version 2.
@@ -4641,8 +4647,26 @@ policy. Edge styling reads `index.complete` for each prerequisite, and
 selected-node emphasis comes from the same `Controls.selected` value as the
 ledger. The layout helpers serve only this graph view. Roadmap browser unit
 tests share `tests/gist-roadmap-fixtures.ts` to decode small task sets through
-the production Effect schema. This fixture serves graph and branch-link tests
-with a single phase and step.
+the production Effect schema. Its `gistControls` helper builds the `Controls`
+value over the page's own index. The graph, branch-link, entry-table and
+structural-reference suites use the fixture.
+
+Accept a new Mapsplice export version in both places that check it.
+`_supported_export` in `ishiban/roadmap_exporter.py` compares an integer
+`format_version` with `FORMAT_VERSIONS`. `ExportSchema` in
+`src/ui/gist/model.ts` uses its own `FORMAT_VERSIONS`. Both accept versions 2
+and 3. Version 3 only adds `table` to each entry. The schema refuses a table
+row whose width differs from the header's. The exporter rejects such a table
+first and logs `category=table_width`, because the browser cannot report why it
+fell back to Markdown.
+
+Render entry tables with `src/ui/gist/entry-table.tsx`. Use `PhrasingTable`
+inside a ledger heading button and `SemanticTable` everywhere else. `Entries`
+chooses between them: pass `isBlock` outside a button. The
+[cache design](studio-remote-cache-design.md) gives the reason. Show the
+`trailing` entries of a phase or step after its steps or tasks, and include
+them in search and in the inspector. Search reads `src/ui/gist/search-text.ts`,
+which lists the words a reader sees and never the export's key names.
 
 The same model indexes current Mapsplice task numbers for session
 cross-linking. Structural anchors are excluded from branch and title matches.
