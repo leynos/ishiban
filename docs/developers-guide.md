@@ -4451,14 +4451,15 @@ appear in both of that module's statement lists.
 `api.py` passes it the `BankFiles` for `AppConfig.config_directory`, which
 `serve` sets to the configuration root that it resolved. When the field is None,
 `resolve_config_path` supplies the XDG default. The bank is None only if that
-also fails; prompt requests then report the missing directory. `read_bank`
-never writes. `save_bank` compares the revision, writes one document and
-returns the saved bank. Keep the comparison and the write inside one
-`BankStore.exclusive` block. That lock covers this process only, so an edit
-that another program makes during a save can be replaced. `roadmap_profile.py`
-holds the rules and takes parsed values only, `roadmap_documents.py` is the
-only YAML boundary and `roadmap_files.py` is the only module that touches the
-configuration directory.
+also fails. Reading or saving the bank then fails with
+`Cannot access roadmap settings.`, while a preview still renders because it
+needs no files. `read_bank` never writes. `save_bank` compares the revision,
+writes one document and returns the saved bank. Keep the comparison and the
+write inside one `BankStore.exclusive` block. That lock covers this process
+only, so an edit that another program makes during a save can be replaced.
+`roadmap_profile.py` holds the rules and takes parsed values only,
+`roadmap_documents.py` is the only YAML boundary and `roadmap_files.py` is the
+only module that touches the configuration directory.
 
 `roadmap_examples.py` ships the starting content. `BUILTINS` maps each starter
 template's name to its source. To add one, add an entry there; the name is then
