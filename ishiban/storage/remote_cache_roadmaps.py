@@ -166,7 +166,7 @@ class SharedPublications:
             **self._row(RoadmapKey(repository, _RETIRED, None), None),
             "exporter": _RETIRED,
         }
-        async with self.store.engine.begin() as conn:
+        async with self.store.write() as conn:
             # The save skips a refused repository, whose text must still go.
             await conn.execute(_FORGET, parameters)
             await conn.execute(_SAVE_IF_READABLE, parameters)
