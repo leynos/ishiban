@@ -36,6 +36,10 @@ This page locates the proof of concept's runtime components and verification.
   `storage/remote_cache_roadmaps.py` stores the result. `src/ui/gist/` owns the
   version 2 schema, progress calculations, phase catalogue, structured ledger,
   graph and anchor inspector.
+- `src/ui/application.tsx` renders the shared header: the brand bar,
+  data-source buttons and page tabs, including **Sessions**. `src/styles.css`
+  imports its styles from `src/ui/app-header.css`. `src/ui/page-heading.tsx` is
+  the capability heading reused by the Issue, Roadmap and Sessions pages.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.
@@ -189,6 +193,8 @@ This page locates the proof of concept's runtime components and verification.
   committed cursor or a skipped-snapshot receipt; and
   `ishiban/storage/repository_default_store.py` owns the shared default-branch
   cache reads, newest-observation upserts and last-use pruning.
+- `ishiban/turn_fields.py` encodes the public turn shape that stored
+  projections and visible history share, without database access.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
 - `ishiban/workspace_console.py` presents legacy migration notices, marker
@@ -222,6 +228,19 @@ This page locates the proof of concept's runtime components and verification.
   and live-background probes share that budget; the long-lived observer and
   catalogue reads run outside it. Each sweep pages at most 64 candidates of
   each kind, and rotation offsets advance only after a sweep succeeds.
+- `ishiban/session_history.py` reads bounded visible history for one selected
+  session revision through its registered owner, with its own slots and
+  deadline. `ishiban/history_cache.py` holds a few recent replies until they
+  expire. `ishiban/history_facts.py` holds the provider-neutral messages and
+  their checks, `ishiban/lody_history.py` runs and decodes the Lody command, and
+  `ishiban/session_conversations.py` joins retained turns to that history and
+  publishes it only while the selection still holds, and
+  `ishiban/session_history_api.py` maps each outcome to an HTTP response.
+  `ishiban/storage/turn_evidence.py` attaches its exact-ID turn lookups to
+  `Store` as `store.turn_evidence`, beside `store.enrichment`.
+- `src/ui/session-viewer/` holds the Sessions page: `viewer.tsx` lists the
+  sessions, `history.tsx` renders one conversation, `history-frame.ts` builds
+  its request and checks the reply, and `demo-history.ts` supplies Demo text.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` adapts single-session GET requests, including the

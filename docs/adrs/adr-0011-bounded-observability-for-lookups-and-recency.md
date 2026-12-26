@@ -636,6 +636,20 @@ this record. [PR #180](https://github.com/leynos/ishiban/pull/180) proposes the
 metrics, including cache results. The developer guide Table 1 and
 `tests/diagnostic_assertions.py` carry the same allowlist.
 
+### 2026-12-23: Visible history diagnostics
+
+The session viewer adds three warnings under `ishiban.session_reads`:
+
+- `operation=session_history category=storage` and
+  `operation=session_history category=deadline`, for a selection that cannot be
+  checked or a read that waits too long; and
+- `operation=turn_evidence category=storage`, for retained turns that cannot be
+  read.
+
+Each carries pseudonymous workspace and session tags. Fixed counters record
+cache decisions, stale selections and limited turn lookups. Message text, turn
+IDs and session IDs stay out of every record.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

@@ -77,12 +77,25 @@ export function providerLabel(session: Pick<Session, 'providerInstance'>): strin
   return session.providerInstance ?? 'Unspecified';
 }
 
+type Capabilities = Pick<Session, 'supportedActions' | 'providerInstance'>;
+/**
+ * Decide whether a session's own source offers one read.
+ * Infer the read only for a legacy session that names neither actions nor a provider.
+ * @param session The selected session, including any published action list.
+ * @param action The read that the caller would request.
+ * @returns Whether the caller may send the request.
+ * @example supportsRead({providerInstance: 'unbound:', supportedActions: []}, 'history') === false
+ */
+export function supportsRead(session: Capabilities, action: 'agent' | 'history'): boolean {
+  return session.supportedActions?.includes(action) ?? session.providerInstance === undefined;
+}
+
 /**
  * Honour explicit agent capabilities while allowing unnamed legacy sessions.
  * @param session The selected session, including any published action list.
  * @returns Whether the inspector may request agent details.
  * @example supportsAgentDetails({providerInstance: 'peer'}) === false
  */
-export function supportsAgentDetails(session: Pick<Session, 'supportedActions' | 'providerInstance'>): boolean {
-  return session.supportedActions?.includes('agent') ?? session.providerInstance === undefined;
+export function supportsAgentDetails(session: Capabilities): boolean {
+  return supportsRead(session, 'agent');
 }

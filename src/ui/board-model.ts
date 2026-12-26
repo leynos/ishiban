@@ -160,45 +160,6 @@ export function provisionalSelectionNotice(recency: ProvisionalRecency): string 
   return recency.recencyBudgetLimited ? PROVISIONAL_BUDGET_NOTICE : PROVISIONAL_RECENCY_NOTICE;
 }
 
-/** Structured task facts offered by a formatted tooltip. */
-export interface TaskTooltipFacts {
-  readonly title: string;
-  readonly repository: string;
-  readonly stage: string;
-  readonly activity: Activity;
-  readonly condition: string;
-  readonly evidence: string;
-  readonly provisionalNotice: string | null;
-}
-
-/**
- * Project the existing family selection into formatted tooltip facts.
- * Root context supplies task and workflow facts; the selected tab supplies
- * runtime facts. Every field stays independent and no field is inferred.
- * @param family One resolved session family with root context and selected activity.
- * @param repositoryName Repository group name, already resolved from the root context.
- * @param currentGeneration Current collector generation for evidence provenance.
- * @returns The task's title and labelled, readable detail values.
- * @example
- * taskTooltipFacts(family, 'leynos/ishiban', 5).stage; // 'Refine'
- */
-export function taskTooltipFacts(
-  family: SessionFamily,
-  repositoryName: string,
-  currentGeneration: GenerationScope
-): TaskTooltipFacts {
-  const {context, activity} = family;
-  return {
-    title: context.title,
-    repository: repositoryName,
-    stage: STAGE_LABELS[context.stage],
-    activity: sessionActivityOf(activity),
-    condition: conditionOf(activity).label,
-    evidence: evidenceLabel(activity, currentGeneration),
-    provisionalNotice: provisionalSelectionNotice(family)
-  };
-}
-
 /**
  * Convert a runtime activity string without changing its workflow stage.
  * @param state Upstream Lody activity state.

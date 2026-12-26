@@ -60,35 +60,6 @@
   .eyebrow--pine {
     color: var(--pine);
   }
-  .obs-heading {
-    display: flex;
-    align-items: flex-end;
-    justify-content: space-between;
-    gap: 16px;
-    padding: 16px 22px 14px;
-    border-bottom: 1px solid var(--ink);
-    background: var(--paper);
-  }
-
-  .obs-heading h1 {
-    margin: 4px 0 4px;
-    font: italic 30px / 1.1 var(--font-display);
-    letter-spacing: -0.9px;
-  }
-
-  .obs-heading p {
-    margin: 0;
-    font-size: 12px;
-    color: var(--muted);
-  }
-
-  .obs-edition {
-    text-align: right;
-    font: 10px / 1.65 var(--font-mono);
-    color: var(--muted);
-    white-space: nowrap;
-  }
-
   /* Shared Buttons, Inputs, Tags, Badges */
   .gist-btn {
     display: inline-flex;
@@ -304,15 +275,6 @@
     .studio-rail {
       border-right: 0;
       border-bottom: 1px solid var(--ink);
-    }
-
-    .obs-heading {
-      flex-direction: column;
-      align-items: flex-start;
-    }
-
-    .obs-edition {
-      text-align: left;
     }
   }
 }

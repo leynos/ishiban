@@ -7,17 +7,19 @@ import {fileURLToPath} from 'node:url';
 import {Schema} from 'effect';
 import {SnapshotSchema} from '../src/contracts';
 import {runCapturedCommand} from './browser-command';
+import {createBrowserSession} from './browser-session';
 import {isBrowserEnabled} from './native-browser-environment';
 
 const repository = fileURLToPath(new URL('..', import.meta.url));
 const python = path.join(repository, '.venv/bin/python');
 const sessionName = `ishiban-prefs-${process.pid}-${crypto.randomUUID()}`;
+const {browserJson} = createBrowserSession(sessionName);
 const workspaceId = `browser-${crypto.randomUUID()}`;
 const SETUP_TIMEOUT_MS = 100_000;
 const DEFAULT_CASE_TIMEOUT_MS = 120_000;
 const SAVED_CASE_TIMEOUT_MS = 240_000;
 const CLEANUP_TIMEOUT_MS = 40_000;
-const SERVER_WATCHDOG_MS = SETUP_TIMEOUT_MS + 3 * DEFAULT_CASE_TIMEOUT_MS + SAVED_CASE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS;
+const SERVER_WATCHDOG_MS = SETUP_TIMEOUT_MS + 4 * DEFAULT_CASE_TIMEOUT_MS + SAVED_CASE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS;
 const defaultVisiblePreferences = {
   density: 'overview',
   presentation: 'panorama',
@@ -54,6 +56,39 @@ async function command(args: readonly string[]): Promise<string> {
 /** Address only the uniquely named browser context owned by this test. */
 async function browser(...args: string[]): Promise<string> {
   return command(['agent-browser', '--session', sessionName, ...args]);
+}
+
+/** Read literal Demo history in the narrow selected-session view. */
+async function narrowDemoHistory() {
+  await openFreshBoard();
+  await browser('set', 'viewport', '390', '844');
+  await browser('find', 'role', 'link', 'click', '--name', 'Sessions', '--exact');
+  await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
+  await browser('wait', '--fn', 'document.querySelector(".ledger-list button") !== null');
+  await browser('eval', 'document.querySelector(".ledger-list button")?.click()');
+  await browser('wait', '--fn', 'document.querySelectorAll(".issue-studio article").length === 2');
+  return browserJson(
+    `(()=>({count:document.querySelectorAll('.issue-studio article').length,
+    width:document.documentElement.scrollWidth,viewport:innerWidth,
+    hasPrompt:document.querySelector('.issue-studio')?.textContent?.includes('Please inspect')===true,
+    hasReply:document.querySelector('.issue-studio')?.textContent?.includes('verification checklist')===true}))()`,
+    Schema.Struct({
+      count: Schema.Number,
+      width: Schema.Number,
+      viewport: Schema.Number,
+      hasPrompt: Schema.Boolean,
+      hasReply: Schema.Boolean
+    })
+  );
+}
+
+/** Require both messages, without sideways scrolling, on a phone-sized screen. */
+async function assertNarrowDemoHistory() {
+  const view = await narrowDemoHistory();
+  expect(view.count).toBe(2);
+  expect(view.hasPrompt).toBe(true);
+  expect(view.hasReply).toBe(true);
+  expect(view.width).toBeLessThanOrEqual(view.viewport + 1);
 }
 
 /** Bound one server exit wait while allowing the caller to reap after SIGKILL. */
@@ -263,4 +298,6 @@ describe.skipIf(!isBrowserEnabled)('real browser saved preferences', () => {
     assertGraphKeyboardSelection,
     DEFAULT_CASE_TIMEOUT_MS
   );
+
+  it('shows selected Demo history within a 390px viewport', assertNarrowDemoHistory, DEFAULT_CASE_TIMEOUT_MS);
 });

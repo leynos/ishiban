@@ -327,9 +327,13 @@ async def test_board_reads_only_installed_capabilities() -> None:
             "public": ExternalSessionRef(_SOURCE, _PRIVATE_WORKSPACE, "external")
         }
     )
-    readers = [mock.AsyncMock() for _ in range(4)]
+    readers = [mock.AsyncMock() for _ in range(5)]
     ports = ReadCapabilities(
-        activity=readers[0], agent=readers[1], recency=readers[2], background=readers[3]
+        activity=readers[0],
+        agent=readers[1],
+        recency=readers[2],
+        background=readers[3],
+        history=readers[4],
     )
     board = BoardQueries(
         "w1",
@@ -341,7 +345,7 @@ async def test_board_reads_only_installed_capabilities() -> None:
     access = await board.sessions({"public"})
     assert result.access == access, "Both query paths agree."
     assert access["public"] == BoundSession(
-        _SOURCE, ("activity", "agent", "recency"), None
+        _SOURCE, ("activity", "agent", "recency", "history"), None
     ), "Expose only the installed reads."
     assert registry.mock_calls == [mock.call.owners({"public"})] * 2, "Query only."
     for reader in readers:

@@ -363,6 +363,16 @@ reason = "Falcon invokes registered middleware methods dynamically at ASGI start
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
+full_name = ["ishiban.session_history_api._published"]
+reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. It maps each unsuccessful read to a status here."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.session_history.SessionHistoryReader.forget"]
+reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. It forgets a refreshed selection through this method."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
 full_name = ["ishiban.board_api._board_snapshot"]
 reason = "Falcon dispatches SnapshotResource.on_get and DashboardDumpResource.on_get dynamically. Both call this shared snapshot reader."
 
@@ -382,6 +392,26 @@ reason = "InterfaceStateResource.on_post reads bounded bodies and maps validated
 type = "function"
 full_name = ["ishiban.request_body.read_bounded_body", "ishiban.bounded_batch.prepare_batch", "ishiban.bounded_batch.decode_session_ids", "ishiban.session_identity.is_safe_session_id"]
 reason = "The activity and recency Falcon handlers invoke shared bounded request decoding and exact-ID validation; Skylos does not propagate these handler and generator paths."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.activity_api._activity_session_id"]
+reason = "Falcon dispatches SessionActivityResource.on_get dynamically. Both of its routes validate the session ID here."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.activity_resolution.ActivityResolver.prepare_batch", "ishiban.activity_resolution.ActivityResolver._partition_cache"]
+reason = "Falcon dispatches BatchSessionActivityResource.on_post dynamically. It prepares each batch through the injected resolver."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._route", "ishiban.source_supervision.SourceScope.validate_catalogue"]
+reason = "Collector sweeps reach these methods through injected executors and source scopes. Skylos does not follow that composition."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.observer_backoff.ObserverBackoff.outcome_counts"]
+reason = "Operators read these bounded counters in the running process, as ADR 0011 describes. No application code calls them."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "class"
@@ -1099,7 +1129,11 @@ members = [
   "ishiban/collector_enrichment.py",
   "ishiban/collector_retry.py",
   "ishiban/inspector_api.py",
+  "ishiban/session_history.py",
+  "ishiban/session_history_api.py",
+  "ishiban/session_reads.py",
   "ishiban/source_supervision.py",
+  "ishiban/studio_config.py",
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
   "tests/studio_roadmap_support.py",
@@ -1125,6 +1159,14 @@ reason = "Only the logger line and the import block before it match. The modules
 [[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/session-viewer/history.tsx::small", "src/ui/session-viewer/viewer.tsx::small"]
+reason = "Only a one-line small element around a middle dot matches. One counts loaded messages; the other names a repository and its activity. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/session-directory.test.tsx::openDirectory", "tests/session-history.test.tsx"]
+reason = "Only the SessionViewer render call matches. The directory test varies archived rows and the history test builds an annotated family. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/pull_request_details.py", "ishiban/studio_roadmap.py"]
@@ -1261,3 +1303,7 @@ reason = "Python issue filters and browser turn comparison share only an absent-
 [[tool.duplication_gate.allow]]
 members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py", "ishiban/studio_responses.py"]
 reason = "Cursor parsing, key-path resolution and cache reuse share only a one-line absent-value guard on unrelated types. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_session_history_owners.py", "tests/test_provider_activity.py"]
+reason = "Owner-routed history and secondary activity tests import the same read ports; no executable logic matches. See docs/developers-guide.md#duplication-review."

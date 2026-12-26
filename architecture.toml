@@ -32,7 +32,7 @@ allowed = ["policy", "domain"]
 
 [[tool.hecate.groups]]
 name = "domain"
-prefixes = ["ishiban.domain"]
+prefixes = ["ishiban.domain", "ishiban.history_facts"]
 allowed = ["domain"]
 warn = ["codec"]
 
@@ -58,6 +58,7 @@ prefixes = [
   "ishiban.public_projection",
   "ishiban.runtime_evidence",
   "ishiban.stale_active_candidates",
+  "ishiban.turn_fields",
 ]
 allowed = ["facts", "policy", "domain", "ports", "codec"]
 
@@ -117,6 +118,9 @@ prefixes = [
   "ishiban.session_reads",
   "ishiban.provider_read",
   "ishiban.provider_sweep",
+  "ishiban.history_cache",
+  "ishiban.session_conversations",
+  "ishiban.session_history",
   "ishiban.session_read_fence",
   "ishiban.session_read_results",
 ]
@@ -181,6 +185,7 @@ name = "lody"
 prefixes = [
   "ishiban.catalogue_framing",
   "ishiban.lody",
+  "ishiban.lody_history",
   "ishiban.lody_observer",
   "ishiban.lody_source",
 ]
@@ -271,6 +276,7 @@ prefixes = [
   "ishiban.inspector_api",
   "ishiban.interface_state",
   "ishiban.request_body",
+  "ishiban.session_history_api",
   "ishiban.session_recency_api",
   "ishiban.task_annotations_api",
 ]

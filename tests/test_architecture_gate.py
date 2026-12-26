@@ -87,6 +87,7 @@ def _forbidden_edges(
         ("dashboard_dump", "storage.store"),
         ("session_reads", "storage.store"),
         ("observation_journal", "storage.store"),
+        ("workflow", "turn_fields"),
         ("source_health", "storage.store"),
         ("collector_retry", "collector_health"),
         ("collector_health", "collector_wiring"),

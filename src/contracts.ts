@@ -9,7 +9,9 @@ export const CursorSchema = Schema.Number.check(
 
 export const TurnSchema = Schema.Struct({
   userTurnId: Schema.String,
+  assistantTurnId: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.String,
+  durationMs: Schema.optional(CursorSchema),
   error: Schema.optional(Schema.NullOr(Schema.String))
 });
 export const PullRequestSchema = Schema.Struct({
@@ -26,7 +28,7 @@ const NavigationSchema = Schema.Struct({
   workspace: Schema.String,
   externalId: Schema.String
 });
-const SessionActionSchema = Schema.Literals(['activity', 'agent', 'recency', 'open']);
+const SessionActionSchema = Schema.Literals(['activity', 'agent', 'recency', 'history', 'open']);
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
   providerInstance: Schema.optional(Schema.String),

@@ -1113,6 +1113,12 @@ checks that pair independently before each agent read, title refresh and title
 read. The browser checks responses again because the selection can change in
 flight. Demo sessions never start these reads.
 
+Visible messages use the same owner route. The session viewer requires the
+`history` action before a request, and the server resolves the recorded owner
+again. It never reads through another provider after a missing owner, a missing
+capability or an outage. The response carries the board workspace, the public
+session ID and the requested revision; the upstream identities stay private.
+
 Before requesting agent details, the inspector requires `agent` in the selected
 session's `supportedActions` list. If the list is absent, only a legacy session
 without a `providerInstance` can trigger an agent read.
