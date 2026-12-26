@@ -362,10 +362,14 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
   one hour. A failed read counts as finding nothing. A session that shows
   background work stays at ten minutes, so that its label can clear.
 - **Final answers.** A synced, persisted `unknown` observation is final until
-  the session changes. It is not committed, because it adds no evidence.
+  the session changes. It is not journalled, because it adds no evidence. The
+  `settled_sessions` table keeps the state, turn and message time that it
+  answered for, so a restarted collector does not ask again.
 - **Finished turns.** A session is checked once, a minute after its turn ends,
   ahead of quiet sessions. A stored active state that the catalogue contradicts
-  counts as a turn end that was missed.
+  counts as a turn end that was missed. So does a finished turn on a session
+  that the queue has not seen before, if its last message is recent. A session
+  without a message time starts its wait when it is first seen.
 - **Eligibility.** Archived and removed sessions never join. Each session gets
   the one read that can help: a stale-active repair, an activity read or a
   native status. The former rules for native status still apply: an unmerged
@@ -374,6 +378,9 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
 - **Rate limits.** A Lody diagnostic that reports a rate limit pauses the queue
   for five minutes. It then resumes at the same pace. A failed CLI read does
   not say whether a rate limit caused it, so only the observer can report one.
+- **Last check.** A chosen poll can wait for a shared process permit. When it
+  gets one, it checks the pause and the session's archived state again. A
+  declined poll starts no process and leaves the session due.
 
 Each kind of read keeps its reader, revision checks and guarded write. The
 queue decides only when to call them, for one session at a time. The paragraphs

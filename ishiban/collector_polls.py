@@ -13,12 +13,13 @@ need, because it starts another process within the same poll.
 import dataclasses as dc
 import typing as typ
 
-from ishiban.quiet_polls import QuietPoller, QuietScan
+from ishiban.quiet_polls import PollPorts, QuietPoller, QuietScan
 from ishiban.quiet_queue import PollKind, PollOutcome, QuietSession
 from ishiban.quiet_selection import PollRoutes, QuietScope, quiet_session
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.quiet_rows import load_quiet_rows
+from ishiban.storage.quiet_rows import is_session_live, load_quiet_rows
+from ishiban.storage.settled_sessions import save_settled
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -123,6 +124,24 @@ class CollectorPolls:
         )
         return QuietScan([quiet_session(row, scope) for row in rows], now_ms)
 
+    async def is_live(self, session_id: str) -> bool:
+        """Check that a chosen session has not been archived or removed since.
+
+        Returns
+        -------
+        bool
+            False when its poll must not start a process.
+        """
+        registry = self.store.registry
+        return await storage_call(
+            is_session_live(registry.engine, registry.workspace_id, session_id)
+        )
+
+    async def _remember(self, session: QuietSession, outcome: PollOutcome) -> None:
+        """Keep a final answer, so that a restart does not ask again."""
+        if outcome is PollOutcome.SETTLED:
+            await storage_call(save_settled(self.store.registry, session))
+
     async def run(self, generation: PollGeneration) -> None:
         """Poll until this generation ends, keeping the queue for the next one.
 
@@ -151,12 +170,14 @@ class CollectorPolls:
                     key = session.session_id
                     match session.kind:
                         case PollKind.ACTIVITY:
-                            return await self.enrichment.enrich_session(
+                            outcome = await self.enrichment.enrich_session(
                                 key,
                                 generation.number,
                                 readers=source,
                                 scope=generation.scope,
                             )
+                            await self._remember(session, outcome)
+                            return outcome
                         case PollKind.REPAIR:
                             has_changed = await self.stale_active.reconcile_session(
                                 key, generation.number, reader=repair
@@ -167,6 +188,8 @@ class CollectorPolls:
                             )
                     return PollOutcome.CHANGED if has_changed else PollOutcome.UNCHANGED
 
-                await self.poller.run(lambda: self.scan(generation.number), read)
+                await self.poller.run(
+                    PollPorts(lambda: self.scan(generation.number), read, self.is_live)
+                )
         finally:
             self.stale_active.invalidate_catalogue()
