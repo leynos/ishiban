@@ -1,6 +1,6 @@
 """Protect the direct dependencies of policy and read-only ports.
 
-Direct import allowlists for policy, ports, journal and identity reject even
+Direct import allowlists for policy, facts, ports, journal and identity reject even
 frameworks that Hecate does not classify. The coverage test reads the Hecate
 groups in architecture.toml and fails if their protected prefixes diverge
 from the modules in _ALLOWED.
@@ -24,7 +24,10 @@ _ALLOWED = {
     "board_navigation": _RECORDS
     | {"ishiban.session_identity", "ishiban.session_registry"},
     "cache_entries": {"collections", "typing"},
+    "event_log": _RECORDS,
+    "github_facts": {"dataclasses", "typing"},
     "history_time": {"datetime", "re"},
+    "issue_prompt": {"re"},
     "log_wording": {"ishiban.event_log", "typing"},
     "observation": _RECORDS | {"contextlib"},
     "observation_journal": {
@@ -38,16 +41,37 @@ _ALLOWED = {
     "pure": frozenset(),
     "refresh_policy": {"dataclasses", "typing"},
     "repository_access": {"collections.abc", "dataclasses", "enum", "typing"},
+    "roadmap_collection": _RECORDS,
+    "roadmap_context": {"msgspec", "re", "unicodedata"},
+    "roadmap_examples": frozenset(),
+    "roadmap_plans": {"collections.abc", "re", "typing"},
+    "roadmap_profile": _RECORDS
+    | {"enum", "hashlib", "json", "msgspec", "pathlib", "re"},
+    "roadmap_resolution": _RECORDS | {"enum", "fnmatch", "ishiban.roadmap_collection"},
+    "roadmap_summary": _RECORDS | {"itertools", "re"},
     "session_identity": {"re"},
     "session_read_ports": _DOMAIN | {"ishiban.session_registry"},
     "session_registry": _DOMAIN,
     "source_health": _RECORDS,
     "source_policy": {"ishiban.session_registry", "typing"},
     "stale_active_read": {"dataclasses", "ishiban.domain", "typing"},
+    "studio_lody_rows": {"dataclasses"},
     "task_annotation_policy": {"dataclasses", "ishiban.session_identity", "typing"},
     "workflow": _DOMAIN,
     "workspace_identity": {"dataclasses"},
 }
+
+_DIRECT_GROUPS = frozenset({
+    "catalogue_facts",
+    "github_facts",
+    "issue_text",
+    "journal",
+    "log_facts",
+    "policy",
+    "ports",
+    "roadmap_facts",
+    "workspace_identity",
+})
 
 
 def test_policy_coverage_matches_hecate() -> None:
@@ -57,12 +81,23 @@ def test_policy_coverage_matches_hecate() -> None:
     protected = {
         prefix
         for group in groups
-        if group["name"] in {"policy", "ports", "journal", "workspace_identity"}
+        if group["name"] in _DIRECT_GROUPS
         for prefix in group["prefixes"]
     }
     assert protected == {f"ishiban.{name}" for name in _ALLOWED}, (
         "Keep the explicit allowlists aligned with the protected modules."
     )
+
+
+def _module_source(module: str) -> str:
+    """Read one Ishiban module as text.
+
+    Returns
+    -------
+    str
+        The source that the import checks parse without running it.
+    """
+    return (_ROOT / "ishiban" / f"{module}.py").read_text(encoding="utf-8")
 
 
 def _imported_modules(source: str) -> set[str]:
@@ -107,8 +142,7 @@ def _forbidden_imports(source: str, module: str) -> set[str]:
 @pytest.mark.parametrize("module", sorted(_ALLOWED))
 def test_policy_dependencies(module: str) -> None:
     """Keep policy and contracts independent of transports and storage."""
-    path = _ROOT / "ishiban" / f"{module}.py"
-    violations = _forbidden_imports(path.read_text(encoding="utf-8"), module)
+    violations = _forbidden_imports(_module_source(module), module)
     assert not violations, f"{module} imports forbidden dependencies: {violations}"
 
 
@@ -202,8 +236,7 @@ def test_unlisted_framework_is_rejected(module: str) -> None:
 )
 def test_session_reads_do_not_import_storage(module: str) -> None:
     """Owner reads consume projections through ports even inside type guards."""
-    path = pathlib.Path(__file__).resolve().parents[1] / "ishiban" / f"{module}.py"
-    imports = _imported_modules(path.read_text(encoding="utf-8"))
+    imports = _imported_modules(_module_source(module))
     forbidden = {
         name
         for name in imports
@@ -211,3 +244,84 @@ def test_session_reads_do_not_import_storage(module: str) -> None:
         or name.startswith(("ishiban.storage.", ".storage.", "sqlalchemy."))
     }
     assert not forbidden, f"{module} imports storage directly: {forbidden}"
+
+
+def _runtime_source(source: str) -> str:
+    """Drop the blocks that only a type checker reads.
+
+    Returns
+    -------
+    str
+        The module as it runs, for ``_imported_modules`` to inspect.
+    """
+
+    class DropTypeOnly(ast.NodeTransformer):
+        """Replace each type-checking guard with its runtime alternative."""
+
+        def visit_If(self, node: ast.If) -> ast.AST | list[ast.stmt]:
+            """Keep only what runs when ``TYPE_CHECKING`` is false.
+
+            Returns
+            -------
+            ast.AST or list
+                The ``else`` branch of a guard, or any other statement whole.
+            """
+            if ast.unparse(node.test).endswith("TYPE_CHECKING"):
+                return node.orelse
+            return self.generic_visit(node)
+
+    return ast.unparse(DropTypeOnly().visit(ast.parse(source)))
+
+
+def _roadmap_adapters(source: str) -> set[str]:
+    """Find the adapters that roadmap coordination must receive instead.
+
+    Returns
+    -------
+    set[str]
+        The GitHub reads or stored exports named anywhere, and every GitHub
+        module imported at run time except the one that defines its errors.
+    """
+    composed = {
+        "ishiban.storage.remote_cache_roadmaps",
+        "ishiban.studio_roadmap_reads",
+    }
+    github = {
+        name
+        for name in _imported_modules(_runtime_source(source))
+        if name.startswith("ishiban.github_")
+    }
+    return (_imported_modules(source) & composed) | (
+        github - {"ishiban.github_app_config"}
+    )
+
+
+@pytest.mark.parametrize("module", ["studio_roadmap", "studio_roadmap_results"])
+def test_roadmap_coordination_does_not_import_adapters(module: str) -> None:
+    """Roadmap reuse and locking receive GitHub and publications from composition.
+
+    A type-only import of a transport is allowed, because the service passes the
+    transport to its ports without calling it.
+    """
+    adapters = _roadmap_adapters(_module_source(module))
+    assert not adapters, f"Compose {adapters} in studio_config."
+
+
+@pytest.mark.parametrize(
+    ("statement", "is_type_only", "expected"),
+    [
+        ("from ishiban.github_app_transport import A", False, True),
+        ("from ishiban.github_app_transport import A", True, False),
+        ("from ishiban.github_transport import B", False, True),
+        ("from ishiban import github_transport", False, True),
+        ("from ishiban.github_app_config import E", False, False),
+        ("from ishiban.studio_roadmap_reads import R", True, True),
+    ],
+)
+def test_only_types_may_name_a_transport(
+    statement: str, *, is_type_only: bool, expected: bool
+) -> None:
+    """The roadmap rule rejects a transport that the service could call."""
+    guard = "typ.TYPE_CHECKING" if is_type_only else "enabled"
+    source = f"if {guard}:\n    {statement}"
+    assert bool(_roadmap_adapters(source)) is expected, source

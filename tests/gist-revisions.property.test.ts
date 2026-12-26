@@ -3,7 +3,8 @@ import {expect, it} from 'bun:test';
 import {Option, Schema} from 'effect';
 import fc from 'fast-check';
 import {resolve} from '../src/ui/gist/external';
-import {ExportSchema, FORMAT_VERSIONS, indexRoadmap} from '../src/ui/gist/model';
+import {ExportSchema, FORMAT_VERSIONS} from '../src/ui/gist/format';
+import {indexRoadmap} from '../src/ui/gist/model';
 import {binding} from '../src/ui/gist/revision-rules';
 import {roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 

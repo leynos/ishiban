@@ -8,20 +8,22 @@ from unittest import mock
 
 import pytest
 import pytest_asyncio
+import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
 from falcon import asgi, testing
 from sqlalchemy import exc as sa_exc
 from studio_support import studio_transport
 
 from ishiban.github_app_config import GitHubRateLimitError
+from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_github import read_cached_repositories
 from ishiban.studio_responses import ReadableRepositories
-from ishiban.studio_roadmap import RoadmapRead, Roadmaps
+from ishiban.studio_roadmap import RoadmapRead, RoadmapRefresher
 from ishiban.studio_service import StudioService
 from tests import studio_roadmap_support as support
 
@@ -69,16 +71,16 @@ async def store(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]:
 
 
 @pytest_asyncio.fixture
-async def timed(store: RemoteCacheStore) -> tuple[Roadmaps, mock.Mock]:
+async def timed(store: RemoteCacheStore) -> tuple[RoadmapRefresher, mock.Mock]:
     """Read a roadmap at ten o'clock and lend the clock to the test.
 
     Returns
     -------
-    tuple[Roadmaps, Mock]
+    tuple[RoadmapRefresher, Mock]
         A reader with one stored document, and its settable clock.
     """
     clock = mock.Mock(return_value="2026-12-15T10:00:00.0Z")
-    reader = Roadmaps("w", store, support.ScriptedExporter(), clock=clock)
+    reader = support.roadmap_refresher(store, clock=clock)
     await support.read_roadmap(reader, _docs())
     return reader, clock
 
@@ -94,12 +96,12 @@ async def timed(store: RemoteCacheStore) -> tuple[Roadmaps, mock.Mock]:
     ids=["last-second", "expired", "clock-moved-back"],
 )
 async def test_shared_copy_expires_after_fifteen_minutes(
-    timed: tuple[Roadmaps, mock.Mock], now: str, *, is_recent: bool
+    timed: tuple[RoadmapRefresher, mock.Mock], now: str, *, is_recent: bool
 ) -> None:
     """The injected clock alone decides when a commit check is due again."""
     reader, clock = timed
     clock.return_value = now
-    recent = await reader.recent("a/b")
+    recent = await reader.cached.recent("a/b")
     assert (recent is not None) is is_recent, "Reuse a check for fifteen minutes."
     if recent is not None:
         assert recent.document["freshness"] == "cached", "Name the shared copy."
@@ -107,7 +109,7 @@ async def test_shared_copy_expires_after_fifteen_minutes(
 
 @pytest.mark.asyncio
 async def test_a_recent_answer_writes_nothing(
-    timed: tuple[Roadmaps, mock.Mock], store: RemoteCacheStore
+    timed: tuple[RoadmapRefresher, mock.Mock], store: RemoteCacheStore
 ) -> None:
     """Reading the shared copy commits nothing to the cache file."""
     reader, _ = timed
@@ -116,7 +118,7 @@ async def test_a_recent_answer_writes_nothing(
     with contextlib.closing(sqlite3.connect(path)) as witness:
         # SQLite changes this number when another connection commits.
         before = witness.execute("PRAGMA data_version").fetchone()
-        assert await reader.recent("a/b") is not None, "Answer from the cache."
+        assert await reader.cached.recent("a/b") is not None, "Answer from the cache."
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
         await support.link_repository(store, "c/d")
@@ -126,7 +128,7 @@ async def test_a_recent_answer_writes_nothing(
 
 @pytest.mark.asyncio
 async def test_unchanged_commit_restarts_the_reuse_period(
-    timed: tuple[Roadmaps, mock.Mock],
+    timed: tuple[RoadmapRefresher, mock.Mock],
 ) -> None:
     """A check that finds the same commit spares the next fifteen minutes."""
     reader, clock = timed
@@ -135,35 +137,63 @@ async def test_unchanged_commit_restarts_the_reuse_period(
     again = await support.read_roadmap(reader, unchanged)
     assert again.document["freshness"] == "revalidated", "Reuse the stored export."
     clock.return_value = "2026-12-15T10:30:00.0Z"
-    assert await reader.recent("a/b") is not None, "Count from the latest check."
+    assert await reader.cached.recent("a/b") is not None, "Count from the latest check."
 
 
 @pytest_asyncio.fixture
 async def stocked(
     store: RemoteCacheStore,
-) -> tuple[Roadmaps, support.ScriptedExporter]:
+) -> tuple[RoadmapRefresher, support.ScriptedExporter]:
     """Store one document and lend its exporter to the test.
 
     Returns
     -------
-    tuple[Roadmaps, ScriptedExporter]
+    tuple[RoadmapRefresher, ScriptedExporter]
         A reader with a recent copy, and the exporter that built it.
     """
     exporter = support.ScriptedExporter()
-    reader = Roadmaps("w", store, exporter)
+    reader = support.roadmap_refresher(store, exporter)
     await support.read_roadmap(reader, _docs())
     return reader, exporter
 
 
 @pytest.mark.asyncio
+async def test_cache_query_leaves_github_exporter_and_cache_alone(
+    store: RemoteCacheStore,
+    stocked: tuple[RoadmapRefresher, support.ScriptedExporter],
+) -> None:
+    """Neither a hit nor a miss may request, export or write anything."""
+    reader, exporter = stocked
+    rows = sa.text("SELECT * FROM roadmap_exports")
+    async with store.engine.connect() as conn:
+        before = (await conn.execute(rows)).all()
+    exported = list(exporter.exported)
+    with (
+        mock.patch.object(GitHubAppTransport, "execute_graphql") as request,
+        mock.patch.object(SharedPublications, "save") as save,
+        mock.patch.object(SharedPublications, "forget") as forget,
+    ):
+        hit = await reader.cached.recent("a/b")
+        miss = await reader.cached.recent("other/name")
+    assert hit is not None, "Cover a hit."
+    assert miss is None, "Cover a miss."
+    assert not request.called, "A query never reaches GitHub."
+    assert not save.called, "A query never stores an export."
+    assert not forget.called, "A query never retires a row."
+    assert exporter.exported == exported, "A query never runs the exporter."
+    async with store.engine.connect() as conn:
+        assert (await conn.execute(rows)).all() == before, "Rows are intact."
+
+
+@pytest.mark.asyncio
 async def test_replaced_exporter_is_not_answered_by_the_old_copy(
-    stocked: tuple[Roadmaps, support.ScriptedExporter],
+    stocked: tuple[RoadmapRefresher, support.ScriptedExporter],
 ) -> None:
     """A new mapsplice exports again, even within the reuse period."""
     reader, exporter = stocked
     exporter.digest = "b" * 64
-    assert await reader.recent("a/b") is None, "The copy names another binary."
-    assert await reader.recent("other/name") is None, "Report a miss."
+    assert await reader.cached.recent("a/b") is None, "The copy names another binary."
+    assert await reader.cached.recent("other/name") is None, "Report a miss."
 
 
 @pytest.mark.asyncio
@@ -174,9 +204,7 @@ async def test_unreadable_cache_is_reported_without_a_github_read(
     github = _docs()
     error = sa_exc.OperationalError(_PRIVATE, {}, Exception(_PRIVATE))
     with mock.patch.object(SharedPublications, "recent", side_effect=error):
-        result = await support.read_roadmap(
-            Roadmaps("w", store, support.ScriptedExporter()), github
-        )
+        result = await support.read_roadmap(support.roadmap_refresher(store), github)
     assert result.status == "unavailable", "Keep a failure distinct from absence."
     assert not github.execute_graphql.called, "The write would fail as well."
     message = "Studio roadmap read unavailable category=storage revision=head"
@@ -187,7 +215,7 @@ async def test_unreadable_cache_is_reported_without_a_github_read(
 
 @pytest.mark.asyncio
 async def test_transient_refresh_retires_the_recent_copy(
-    stocked: tuple[Roadmaps, support.ScriptedExporter],
+    stocked: tuple[RoadmapRefresher, support.ScriptedExporter],
 ) -> None:
     """An older document must not return after a newer commit was served."""
     reader, exporter = stocked
@@ -195,7 +223,7 @@ async def test_transient_refresh_retires_the_recent_copy(
     moved = _docs("# New", support.SECOND_COMMIT)
     newer = await support.read_roadmap(reader, moved, refresh=True)
     assert newer.document["markdown"] == "# New", "Serve the new text at once."
-    assert await reader.recent("a/b") is None, "Forget the superseded document."
+    assert await reader.cached.recent("a/b") is None, "Forget the superseded document."
 
 
 @pytest.mark.asyncio
@@ -203,7 +231,7 @@ async def test_concurrent_cold_reads_share_one_refresh(
     store: RemoteCacheStore,
 ) -> None:
     """A second unforced read reuses the copy that the first one made."""
-    reader = Roadmaps("w", store, support.ScriptedExporter())
+    reader = support.roadmap_refresher(store)
     commands = [
         reader.refresh(github, "a/b", is_forced=False) for github in (_docs(), _docs())
     ]
@@ -231,9 +259,7 @@ async def test_each_failure_has_a_fixed_label(
 ) -> None:
     """Operators can tell the failures apart, and none discloses its detail."""
     github = mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=error))
-    result = await support.read_roadmap(
-        Roadmaps("w", store, support.ScriptedExporter()), github
-    )
+    result = await support.read_roadmap(support.roadmap_refresher(store), github)
     assert result.status == "unavailable", "Keep a failure distinct from absence."
     message = f"Studio roadmap read unavailable category={category} revision=head"
     assert_warning_contract(
@@ -246,7 +272,7 @@ async def test_a_malformed_release_names_its_revision(
     store: RemoteCacheStore, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A release without a tag and commit is a protocol failure, not absence."""
-    result = await Roadmaps("w", store, support.ScriptedExporter()).refresh(
+    result = await support.roadmap_refresher(store).refresh(
         support.scripted_github(support.head_frame(_PRIVATE)),
         "a/b",
         is_forced=False,
@@ -362,8 +388,8 @@ async def test_retired_roadmap_refuses_an_older_check(
     assert await fast.lookup(key) is None, "Keep nothing to answer a read."
     assert await fast.recent("a/b", "digest", 900) is None, "Require a new check."
     (row,) = await read_cached_repositories(store, "w")
-    assert row["roadmapProgress"] is None, "Claim nothing about a retired roadmap."
+    assert row.roadmap_fallback is None, "Claim nothing about a retired roadmap."
     later = SharedPublications(store, "2026-12-15T10:02:00Z")
     assert await later.save(key, source), "Accept the next check."
     (row,) = await read_cached_repositories(store, "w")
-    assert row["roadmapProgress"] == "Markdown only", "Describe the new document."
+    assert row.roadmap_fallback == "Markdown only", "Describe the new document."

@@ -10,15 +10,13 @@ import pytest_asyncio
 from studio_support import studio_transport
 
 from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.github_facts import IssueFacts
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import list_cached_issues
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-from ishiban.storage.remote_cache_queries import (
-    CachedIssueWrite,
-    list_cached_issues,
-    upsert_issues,
-)
+from ishiban.storage.remote_cache_queries import upsert_issues
+from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.studio_github import StudioGitHubSync
-from ishiban.studio_github_readers import read_cached_repositories
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_lody_sync import record_sync_failure
 
@@ -77,7 +75,7 @@ async def test_revocation_reaches_an_unlinked_repository(access: _Access) -> Non
     assert not await list_cached_issues(access.cache), "Purge without a link."
     await replace_workspace_repositories(access.cache, _WS, [_LINK], _NOW)
     (repository,) = await read_cached_repositories(access.cache, _WS)
-    assert repository["accessStatus"] == "not_installed", (
+    assert repository.access_status == "not_installed", (
         "Do not remember access that ended while the repository was unlinked."
     )
 
@@ -207,7 +205,7 @@ async def test_no_write_path_stores_an_unproven_private_issue(
     access: _Access, replaced: str | None
 ) -> None:
     """One refused repository keeps the whole batch out, whatever it replaces."""
-    issue = CachedIssueWrite(
+    issue = IssueFacts(
         repository=_REPO,
         issue_number=104,
         node_id="I_104",

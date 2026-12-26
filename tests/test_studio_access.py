@@ -12,8 +12,8 @@ from studio_support import app_transport, linked_reader, studio_transport
 from test_github_pr_support import make_installation_payload
 
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import list_cached_issues
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-from ishiban.storage.remote_cache_queries import list_cached_issues
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_lody_sync import record_sync_failure

@@ -25,9 +25,8 @@ from ishiban.protocol import ProtocolError
 from ishiban.repository_access import Discovery
 from ishiban.roadmap_collection import Changes, RoadmapCollection
 from ishiban.storage.remote_cache import is_cache_damage
-from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_config import StudioServiceConfig, compose_roadmaps
 from ishiban.studio_github import parse_repo_slug
-from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_roadmap_results import failure_category
 from ishiban.studio_service import StudioService
 from ishiban.task_ownership import cancel_and_reap, observed_task
@@ -226,7 +225,7 @@ async def _run(
     """Run immediately and keep the same cursor across observer reconnects."""
     studio = StudioService(config)
     try:
-        documents = Roadmaps(config.workspace_id, studio.cache, config.exporter)
+        documents = compose_roadmaps(config, studio.cache)
         collection = RoadmapCollection(
             RepositoryEvents(transport), functools.partial(documents.collect, transport)
         )

@@ -3,22 +3,14 @@
 The head query is cheap: it names the default-branch commit without
 downloading text, so an unchanged commit can reuse a cached export. Blob reads
 then address that exact commit, so the text and the cache key cannot disagree.
-``GitHubRoadmaps`` sends the queries and records the quota that each one used.
+``studio_roadmap_reads`` sends the queries. This module performs no I/O.
 """
 
-import dataclasses as dc
 import re
-import typing as typ
 
 import msgspec
 
-from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
-from ishiban.studio_github_readers import record_graphql_quota
-
-if typ.TYPE_CHECKING:
-    from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.roadmap_resolution import RoadmapKey
-    from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision
 
 DIRECTORY_QUERY = """
 query StudioDirectory($owner:String!, $name:String!, $expression:String!) {
@@ -237,70 +229,3 @@ def decode_documents(body: bytes, repository: str) -> tuple[str, ...]:
         for item in directory.entries
         if item.type == "blob" and item.mode in {0o100644, 0o100755}
     )
-
-
-@dc.dataclass(frozen=True, slots=True)
-class GitHubRoadmaps:
-    """Read commits and text for one roadmap refresh, for example of a/b.
-
-    ``text`` fits the ``text`` port of ``ResolutionPorts``. ``ref`` fits its
-    port once it is bound to a ``RoadmapRevision``, and ``documents`` fits
-    ``discover`` once ``list_documents`` handles its failures. Each call spends
-    quota.
-    """
-
-    transport: GitHubAppTransport
-    store: RemoteCacheStore
-
-    async def ref(
-        self, revision: RoadmapRevision, repository: str
-    ) -> RoadmapRef | None:
-        """Resolve a branch or release before downloading any text.
-
-        Returns
-        -------
-        RoadmapRef or None
-            Its name and commit, or None when the repository lacks it.
-        """
-        body = await self._query(repository, REVISION_QUERIES[revision])
-        return decode_revision(body, repository, revision)
-
-    async def documents(self, key: RoadmapKey) -> tuple[str, ...]:
-        """List the regular files directly under ``docs`` at the keyed commit.
-
-        Returns
-        -------
-        tuple
-            Verified names, or none when the directory does not exist.
-        """
-        expression = f"{key.commit_oid}:docs"
-        body = await self._query(key.repository, DIRECTORY_QUERY, expression=expression)
-        return decode_documents(body, key.repository)
-
-    async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
-        """Read one path at the keyed commit.
-
-        Returns
-        -------
-        RoadmapSource or None
-            The complete text, or None when the path does not exist.
-        """
-        expression = f"{key.commit_oid}:{path}"
-        body = await self._query(key.repository, BLOB_QUERY, expression=expression)
-        blob = decode_roadmap(body, key.repository)
-        return None if blob is None else RoadmapSource(path, blob.oid, blob.text)
-
-    async def _query(self, repository: str, query: str, **variables: str) -> bytes:
-        """Send one query as the repository's installation and record its cost.
-
-        Returns
-        -------
-        bytes
-            The undecoded response body.
-        """
-        owner, name = repository.split("/")
-        response = await self.transport.execute_graphql(
-            owner, query, variables={"owner": owner, "name": name, **variables}
-        )
-        await record_graphql_quota(self.store, repository, response.rate_limit)
-        return response.body

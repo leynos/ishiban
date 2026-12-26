@@ -9,7 +9,8 @@ import type {SavedDraft} from '../issue-studio/roadmap-draft';
 import {useRevisions, type Scope} from './revisions';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
-import {indexRoadmap, type Data, filters, type Link, type Task} from './model';
+import type {Data, Task} from './format';
+import {indexRoadmap, filters, type Link} from './model';
 import {Views, modes} from './views';
 
 export interface PageState {

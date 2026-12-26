@@ -38,7 +38,7 @@ it.each([
   {branch: '2-2-100-ship', expected: null},
   {branch: 'feature-2-2-1-ship', expected: null}
 ])('links branch $branch to its longest exact current anchor', ({branch, expected}) => {
-  const linked = links([session(branch)], '', data);
+  const linked = links([session(branch)], data);
   expect([...linked.keys()]).toEqual(expected === null ? [] : [expected]);
   const index = indexRoadmap(data, linked);
   for (const task of index.tasks) {
@@ -53,7 +53,7 @@ it('retains dotted title and PR anchors within the selected repository', () => {
     sessionId: 'matching-pr',
     pullRequests: [{url: 'https://example.invalid/team/project/pull/1', title: 'Plan: (2.2.10)', status: 'open'}]
   } satisfies Session;
-  const linked = links([titled, pullRequest], '', data);
+  const linked = links([titled, pullRequest], data);
   expect([...linked.keys()].toSorted()).toEqual(['2.2.1', '2.2.10']);
   const index = indexRoadmap(data, linked);
   expect(index.tasks.map((task) => index.status(task))).toEqual(['in flight', 'in flight', 'ready']);

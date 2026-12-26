@@ -4,7 +4,7 @@ import {cleanup, render, screen, within} from '@testing-library/react';
 import {Option, Schema} from 'effect';
 import {Inspector} from '../src/ui/gist/inspector';
 import {Ledger} from '../src/ui/gist/ledger';
-import {ExportSchema, type Data} from '../src/ui/gist/model';
+import {ExportSchema, type Data} from '../src/ui/gist/format';
 import {detailText} from '../src/ui/gist/search-text';
 import v3Export from './fixtures/mapsplice-export-v3.json';
 import {gistControls, withExternalRequires} from './gist-roadmap-fixtures';

@@ -5,7 +5,8 @@ import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {Inspector} from '../src/ui/gist/inspector';
 import {Ledger} from '../src/ui/gist/ledger';
-import {ExportSchema, indexRoadmap, type Data} from '../src/ui/gist/model';
+import {ExportSchema, type Data} from '../src/ui/gist/format';
+import {indexRoadmap} from '../src/ui/gist/model';
 import {Views} from '../src/ui/gist/views';
 import {gistControls} from './gist-roadmap-fixtures';
 

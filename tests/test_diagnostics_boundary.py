@@ -1,6 +1,7 @@
 """Prove the Femtologging boundary's ownership, levels and handler lifecycle."""
 
 import logging
+import time
 import typing as typ
 
 import pytest
@@ -156,3 +157,27 @@ async def test_collect_owns_handler_installation_and_shutdown(
         "The collect command installs the handler once and shuts it down after "
         "the collector finishes."
     )
+
+
+def test_level_block_delivers_records_before_returning(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow delivery worker cannot hide a record from the next assertion."""
+    handle = caplog.handler.handle
+
+    def slowly(record: logging.LogRecord) -> bool | logging.LogRecord:
+        """Delay delivery long enough to lose an undrained record.
+
+        Returns
+        -------
+        bool or logging.LogRecord
+            The wrapped handler's result.
+        """
+        time.sleep(0.05)
+        return handle(record)
+
+    monkeypatch.setattr(caplog.handler, "handle", slowly)
+    name = "ishiban.activity_enrichment"
+    with caplog.at_level(logging.INFO, logger=name):
+        diagnostics.get_logger(name).info("probe")
+    assert caplog.messages == ["probe"], "Drain the worker when the block ends."

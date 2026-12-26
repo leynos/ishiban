@@ -741,6 +741,14 @@ Each GitHub answer also stores the remaining quota, so a listing can fail in
 storage. A damaged cache is not reported here: it fails the whole read, which
 rebuilds the cache. Document names and paths stay out of these records.
 
+### 2026-12-24: Owner of the malformed export warning
+
+[ADR 0021](adr-0021-studio-dependency-boundaries.md) moves response formatting
+out of the cache reader. `ishiban.studio_payloads` now logs
+`Roadmap summary unavailable category=malformed_export`. The amendment on
+roadmap read, export and prompt diagnostics names the logger before that move.
+The message and its meaning are unchanged.
+
 ### 2026-12-25: Event log reads
 
 `ishiban.event_log_api` reports a change in whether the index can be read, and

@@ -22,6 +22,13 @@ Cues can read the owning source with `sourceFor` and board transitions can
 apply a supplied receipt time with `withReceipt`. Keep source health,
 navigation and recency facts independent of other runtime modules.
 
+The same test covers the roadmap calculations in `src/ui/gist/`: `model.ts`,
+`external.ts` and `unlocks.ts`. They can import types from the contracts and
+`format.ts`. Decode an export in `format.ts` and read Demo data from
+`samples.ts` before calling them. `src/unlock-policy.ts` imports nothing, and
+only `unlocks.ts` among these modules may call it. The test also rejects
+browser globals such as `fetch` and `localStorage`, which need no import.
+
 Run `make architecture` to check the Python package with
 [Hecate](https://github.com/leynos/hecate) and exercise the rules on small
 packages. The `make lint` target runs the same check locally and in continuous
@@ -53,6 +60,41 @@ presentation adapter can use queries and projections without storage. Only the
 activity resolver needs read results to reconcile sidecar evidence. Exports
 receive public projections from the API and cannot call board queries.
 
+[ADR 0021](adrs/adr-0021-studio-dependency-boundaries.md) lists the Studio
+groups. Put a rule over plain values in the matching facts group, such as
+`roadmap_facts`. Decode a provider response in `github_decoding` or
+`lody_decoding`, and return facts. Write SQL only in `ishiban/storage/`.
+Convert a cached record to JSON in `studio_payloads.py`. Only `studio_http` can
+import Falcon, and only the prompt modules can import Jinja or YAML.
+
+These modules exchange cached GitHub data. All SQL for it stays in
+`ishiban/storage/remote_cache*`:
+
+- `github_facts.py` defines plain values without transport, SQL or HTTP types.
+  Decoders return `IssueFacts` and `CommentFacts` for a cache write. The cache
+  returns `IssueRecord`, `CommentRecord`, `IssueDetailRecord` and
+  `RepositoryRecord`. `RepositoryAccess` carries one access decision.
+  `GraphqlQuota` is the protocol for a remaining quota. `IssueQueryFilters` and
+  `matches_issue_filters` select issues without a query.
+- `storage/remote_cache_issue_reads.py` reads issues through
+  `list_cached_issues` and `read_cached_issue_detail`.
+- `storage/remote_cache_repositories.py` reads repositories through
+  `read_cached_repositories` and `repository_statuses`.
+  `reconcile_repository_access` applies every access decision in one
+  transaction, and `record_graphql_quota` stores the points left.
+
+Place a new Studio module in one of these groups, or add a group to
+`architecture.toml` and to the table in ADR 0021:
+
+- `studio_providers` synchronizes GitHub and Lody data into the cache.
+- `studio_workers` runs the collector's roadmap and event log workers.
+- `roadmap_service` reuses, locks, logs and shapes roadmap reads.
+- `roadmap_storage` stores roadmap exports apart from the rest of the cache.
+- `cache_clock` holds the cache's time source, so configuration can replace it.
+- `prompt_rendering` applies the YAML limits and the Jinja sandbox.
+- `prompt_bank` checks revisions before it saves a template.
+- `prompt_files` reads and writes the prompt files.
+
 Two dependencies remain advisory. Domain serialization uses `msgspec` under
 [ADR 0010](adrs/adr-0010-domain-serialization-boundary.md). The observer
 diagnostics adapter uses `storage_call` and `StorageUnavailableError` from
@@ -70,9 +112,9 @@ guarded writes to `enrichment_commands`.
 
 Hecate checks explicit external prefixes. The same gate runs
 `tests/test_policy_imports.py` with exact per-module allowlists for the
-`policy`, `ports`, `journal` and `workspace_identity` groups. These reject even
-an unlisted framework such as FastAPI. Update the allowlist alongside the group
-when adding a protected module.
+`policy`, `ports`, `journal`, `workspace_identity`, `issue_text` and facts
+groups. These reject even an unlisted framework such as FastAPI. Update the
+allowlist alongside the group when adding a protected module.
 
 The `workspace_marker` group permits the marker codec and plain identity
 records. The `workspace_identity` group cannot import the marker adapter. The
@@ -1017,10 +1059,10 @@ a disposable mirror of the journal. Its parts are these.
 - `ishiban/event_log.py` is the domain. It holds the classification rules
   (`Observation`), the `LogEntry` and `LogPage` records, the `LogQuery`
   filters, and the `LogIndexer` and `EventLog` ports. It imports no SQL, HTTP
-  or serialization library. It belongs to the `domain` group in
+  or serialization library. It belongs to the `log_facts` group in
   `architecture.toml`.
 - `ishiban/log_wording.py` turns each `Change` into the detail text of an entry.
-  It belongs to the `policy` group.
+  It also belongs to the `log_facts` group.
 - `ishiban/collector_log.py` runs the indexer for `ishiban collect`.
   `LogPacing` sets the ten-second retry and one-second idle waits.
 - `ishiban/storage/event_log.py` holds `LogWriter`, the `LogIndexer`. It
@@ -1206,11 +1248,14 @@ Modules in the `composition` architecture group, including
 `lody`, `storage` and `studio`, because they build the client. Other HTTP
 modules still receive it through the title reader.
 
-Two more groups cover the Studio. `studio` holds its routes, service, provider
-syncs and prompt extraction. It also holds the event log's route and worker,
-`event_log_api` and `collector_log`. `studio_rows` holds only the typed
-catalogue rows and their decoders. `storage` may import `studio_rows` to
-persist those rows, but not `studio`, so the cache cannot reach a provider.
+Several groups cover the Studio. `studio` holds its service and the reads
+behind its routes, `studio_http` holds the routes, `studio_providers` holds the
+GitHub and Lody syncs, and `studio_workers` holds the collector's event log and
+roadmap workers. The typed catalogue rows live in
+`ishiban/studio_lody_rows.py`, in the `catalogue_facts` group. `storage` may
+import `catalogue_facts` to persist those rows. It may not import `studio`,
+`studio_providers` or the Lody decoders in the `lody_decoding` group, so the
+cache cannot reach a provider.
 
 `tests/test_app_composition.py` checks these contracts and the values that
 `ishiban serve` supplies.
@@ -2760,6 +2805,11 @@ The Studio service owns its clients and cache for one API worker. See the
 - Run `FORGET_ISSUE_SYNC` in the transaction that purges a repository's issues.
   An ETag that outlives its rows turns the next `304` into an empty list.
 
+### Import boundary
+
+`remote_cache_lody.py` takes its row types from `studio_lody_rows`. Storage
+never imports `studio_lody_decoders`, so the Lody wire format cannot reach SQL.
+
 ### Prompt helpers
 
 `ishiban/issue_prompt.py` holds pure text functions for untrusted Markdown.
@@ -3738,7 +3788,7 @@ transition warning.
 | `ishiban.collector_roadmaps`            | A retry could improve the export, or a later check stored its result              | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
 | `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
-| `ishiban.studio_github_readers`         | A stored roadmap export does not decode, so the picker has no totals for it       | `Roadmap summary unavailable category=malformed_export`                                                                                                                                               |
+| `ishiban.studio_payloads`               | A stored roadmap export does not decode, so the picker has no totals for it       | `Roadmap summary unavailable category=malformed_export`                                                                                                                                               |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
 | `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
 | `ishiban.collector_log`                 | An event log batch fails; the same batch is retried                               | `operation=event_log.index outcome=unavailable error_class=<ClassName> after=<id\|None> journal_id=<id\|None> attempt=<n> failures=<n> retry_seconds=<s>`                                             |
@@ -4622,32 +4672,41 @@ free of adapters.
 
 ### Reading a roadmap
 
-`StudioService.get_roadmap` checks workspace access, then asks one `Roadmaps`
-reader. It takes a revision, a `RoadmapRevision` from `roadmap_resolution.py`:
-`head` (the default branch, and the default argument), `main` or `release` (the
-latest published release). `studio_api.py` parses the `revision` query
-parameter with `parse_revision` and answers HTTP 400 for any other value. The
-service parses it again, so an untyped caller cannot reach GitHub with one.
+`StudioService.get_roadmap` checks workspace access, then reads through one
+reader that `studio_config.compose_roadmaps` builds. The collector builds its
+own the same way. A read takes a revision, a `RoadmapRevision` from
+`roadmap_resolution.py`: `head` (the default branch, and the default argument),
+`main` or `release` (the latest published release). `studio_api.py` parses the
+`revision` query parameter with `parse_revision` and answers HTTP 400 for any
+other value. The service parses it again, so an untyped caller cannot reach
+GitHub with one.
 
 The shared cache keys each copy by (repository, revision), so one revision
-never answers for another. `Roadmaps` binds the revision to
+never answers for another. Composition binds the revision to
 `GitHubRoadmaps.ref` to make the `ResolutionPorts.ref` port, which takes only
 the repository and returns a `RoadmapRef` or None. `Resolution.ref` carries
 that name and commit to the response as `refName` and `commitOid`.
 
 The reader has these parts:
 
-- `Roadmaps.recent` is a query over the shared cache. It never calls GitHub.
-- `Roadmaps.refresh` is the command. It holds the reader's lock, builds
-  `ResolutionPorts` and calls `ResolutionPorts.refresh`.
+- `CachedRoadmaps.recent` is a query over the shared cache. It holds only the
+  exporter's identity, the publications of a revision and the workspace, so it
+  cannot reach GitHub. A `RoadmapRefresher` exposes it as `cached`.
+- `RoadmapRefresher.refresh` and `collect` are the commands. They hold the
+  reader's lock and call `ResolutionPorts.refresh`. The ports come from
+  composition as a factory, because the transport, the revision and the start
+  time of a check vary for each call. `studio_roadmap.py` imports neither the
+  GitHub reads nor the stored exports, and `architecture.toml` enforces that.
+  It names a GitHub transport only as a type, which
+  `tests/test_policy_imports.py` enforces.
 - `roadmap_resolution.py` decides whether the stored export for this commit and
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
 - `ResolutionPorts.discover` is an optional port that lists the files beside a
-  roadmap. `Roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
-  only, because drafts use the default branch. `list_documents` gives
-  `GitHubRoadmaps.documents` five seconds. After a failure it logs a category
-  and returns None, so the roadmap stays available.
+  roadmap. `compose_roadmaps` binds it to `list_documents` for
+  `RoadmapRevision.HEAD` only, because drafts use the default branch.
+  `list_documents` gives `GitHubRoadmaps.documents` five seconds. After a
+  failure it logs a category and returns None, so the roadmap stays available.
 - `RoadmapSource.documents` holds the listing in the shared cache. `refresh`
   calls `discover` only while it is None, without exporting again.
 - `default_documents` in `roadmap_resolution.py` selects the paths to offer, by
@@ -4665,8 +4724,8 @@ The reader has these parts:
   either limit fails the export, and the page shows the Markdown outline. An
   output overrun (`OutputBoundError`) is final, but a broken output stream or a
   child ended by a signal is transient. `StudioServiceConfig.exporter` accepts
-  any `RoadmapExporter` and names `MapspliceExporter` by default. `Roadmaps`
-  itself has no default.
+  any `RoadmapExporter` and names `MapspliceExporter` by default.
+  `compose_roadmaps` takes the exporter from that configuration.
 
 Return a `RoadmapRead` for each expected outcome. Only `studio_api.py` chooses
 an HTTP status. Mark an outcome `is_final=False` when the same commit and
@@ -4676,21 +4735,20 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 
 `studio_roadmap_results.py` describes an outcome without performing a read:
 `RoadmapRead`, the `browser_document` wire format and the fixed
-`failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
+`failure_category` labels. `studio_roadmap.py` keeps only reuse, locking and
+logging.
 
 `studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
-only the `studio` group may import it. In `architecture.toml`, the group
-`studio_http` holds the routes in `studio_api.py`, which parse a request and
-call the service, and the group `roadmap_github` holds this module. The routes
-therefore cannot name a GraphQL document. `GitHubRoadmaps` sends them for one
-refresh and records the quota each used. `REVISION_QUERIES` with
-`decode_revision` finds the commit behind the default branch, `main` or the
-latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
-then reads one path at that commit and refuses truncated text or more than
-`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the
-regular files in `docs`. `studio_execplan.py` reuses that query and its
-`Directory` type for its own directories. Every decoder rejects a partial
-response or one for another repository.
+performs no I/O. `architecture.toml` forbids the routes from importing it.
+`GitHubRoadmaps` in `studio_roadmap_reads.py` sends them for one refresh and
+records the quota each used. `REVISION_QUERIES` with `decode_revision` finds
+the commit behind the default branch, `main` or the latest release without
+downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
+that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB).
+`DIRECTORY_QUERY` with `decode_documents` lists the regular files in `docs`.
+`studio_execplan.py` reuses that query and its `Directory` type for its own
+directories. Every decoder rejects a partial response or one for another
+repository.
 
 ### Removing repository text
 
@@ -4835,6 +4893,11 @@ was written for, which drives the mismatch notice. Pass both `branch` and
 `setBranch` to `DispatchBuilder` from any composer that names the branch in its
 prompt.
 
+`roadmap_profile.py` owns template selection, settings inheritance and document
+precedence as plain functions. Test those rules in
+`tests/test_roadmap_profile.py` without files. `roadmap_files.py` reads and
+writes the bank's files, and reading never writes a profile.
+
 `src/ui/gist/model.ts` indexes numbered structural details alongside phase,
 step and task anchors. A detail's checkbox is its own completion evidence;
 phase and step completion still rolls up counted tasks only. `views.tsx` lays
@@ -4912,6 +4975,8 @@ built directly starts none of them. Add a worker here only if it must survive
 source reconnects; work that belongs to one observer generation stays with that
 generation. Start its task with `observed_task` so that an unexpected exit is
 logged. `tests/test_collector_composition.py` covers this path through the CLI.
+`tests/test_acceptance_rehearsal.py` runs both workers while new work moves to
+a second provider, the hosted source fails and the collector restarts.
 
 `StudioServiceConfig.borrowed_transport` lends an existing GitHub client.
 `studio_github_binding.py` then neither builds nor closes one.
@@ -4921,12 +4986,13 @@ logged. `tests/test_collector_composition.py` covers this path through the CLI.
 browser and cannot distinguish an outage from an empty workspace.
 `repository_access.py` holds that decision as a pure policy.
 
-`Roadmaps.collect` publishes one repository for the worker. It refreshes the
-default branch only and raises a failure, so the worker can log its category.
-`RECHECK_SECONDS` in `roadmap_collection.py` is 900. It sets both the
-collector's unconditional recheck and the age at which `Roadmaps.recent` stops
-answering from the cache. `RoadmapRevision.is_answered_by_commit` decides which
-revisions that cache may answer.
+`RoadmapRefresher.collect` publishes one repository for the worker. It
+refreshes the default branch only and raises a failure, so the worker can log
+its category. `RECHECK_SECONDS` in `roadmap_collection.py` is 900. It sets both
+the collector's unconditional recheck and the age at which
+`CachedRoadmaps.recent` stops answering from the cache.
+`RoadmapRevision.is_answered_by_commit` decides which revisions that cache may
+answer.
 
 `RoadmapSchedule` supplies the worker's clock, sleep and pause, so a test can
 replace them through `roadmap_worker`. A process clock dates its checkpoints,

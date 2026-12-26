@@ -18,8 +18,8 @@ from ishiban.collector_roadmaps import RoadmapSchedule, collect_pass
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.repository_access import LinkedRepositories
 from ishiban.roadmap_collection import RoadmapCollection
+from ishiban.storage.remote_cache_repositories import repository_statuses
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_github_readers import repository_statuses
 from ishiban.studio_service import StudioService
 
 if typ.TYPE_CHECKING:
@@ -195,7 +195,7 @@ async def test_each_failure_names_its_step_and_category(
     studio = scripted_studio(linked)
     monkeypatch.setattr(collector_roadmaps, "StudioService", lambda _: studio)
     monkeypatch.setattr(
-        collector_roadmaps, "Roadmaps", lambda *_: mock.Mock(collect=collect)
+        collector_roadmaps, "compose_roadmaps", lambda *_: mock.Mock(collect=collect)
     )
     # The first wait between passes ends the worker.
     schedule = RoadmapSchedule(sleep=mock.AsyncMock(side_effect=InterruptedError))

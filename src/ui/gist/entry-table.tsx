@@ -1,5 +1,5 @@
 /** @file Render one Mapsplice entry table inside a ledger button or as a semantic table. */
-import type {EntryTable} from './model';
+import type {EntryTable} from './format';
 
 /**
  * Keep a phase or step table aligned inside a ledger heading button.

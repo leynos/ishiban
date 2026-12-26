@@ -8,10 +8,12 @@ import pytest_asyncio
 from studio_support import altered_issue_transport, studio_transport
 
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import (
+    list_cached_issues,
+    read_cached_issue_detail,
+)
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-from ishiban.storage.remote_cache_queries import list_cached_issues
 from ishiban.studio_github import StudioGitHubSync
-from ishiban.studio_github_detail import read_cached_issue_detail
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
 if typ.TYPE_CHECKING:

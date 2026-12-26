@@ -1,5 +1,5 @@
 /** @file Compile-time contracts for the roadmap export versions and entry tables. */
-import type {Data, Entry, EntryTable} from '../src/ui/gist/model';
+import type {Data, Entry, EntryTable} from '../src/ui/gist/format';
 
 export const versions: readonly Data['format_version'][] = [2, 3, 4];
 // @ts-expect-error -- The browser decodes only the versions that it can show.

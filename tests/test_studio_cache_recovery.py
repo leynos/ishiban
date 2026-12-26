@@ -12,15 +12,15 @@ from studio_support import app_transport, studio_transport
 from test_github_pr_support import make_installation_payload
 
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import list_cached_issues
 from ishiban.storage.remote_cache_lody import (
     MAX_LODY_CATALOGUE_ROWS,
     MAX_WORKSPACE_REPOSITORIES,
     read_cached_lody_catalogues,
     replace_workspace_repositories,
 )
-from ishiban.storage.remote_cache_queries import list_cached_issues
+from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.studio_github import StudioGitHubSync
-from ishiban.studio_github_readers import read_cached_repositories
 from ishiban.studio_lody import StudioLodyReader
 from ishiban.studio_lody_decoders import (
     CachedAgentConfigRow,

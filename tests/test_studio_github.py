@@ -10,20 +10,31 @@ from test_github_pr_support import make_installation_payload
 
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import read_cached_issue_detail
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_github import (
-    StudioGitHubSync,
-    read_cached_issue_detail,
-    read_cached_repositories,
-)
+from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
+from ishiban.studio_payloads import issue_detail_payload, repository_payload
 
 if typ.TYPE_CHECKING:
     import pathlib
 
 _WS = "ws-1"
 _NOW = "2026-12-11T21:00:00Z"
+
+
+async def _repositories(cache: RemoteCacheStore) -> list[dict[str, object]]:
+    """Read repositories as the browser receives them.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        One descriptor per linked repository.
+    """
+    records = await read_cached_repositories(cache, _WS)
+    return [repository_payload(record) for record in records]
 
 
 @pytest.mark.asyncio
@@ -71,7 +82,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
         outcome = await sync.sync_installations(_WS)
         assert outcome.error_category is None, "Installation sync must succeed."
         await _publish_progress(cache)
-        repos = await read_cached_repositories(cache, _WS)
+        repos = await _repositories(cache)
         summaries = _progress_labels(repos)
         assert summaries["df12/allowed"] == "1/2 · 50%", "Exclude nested details."
         assert next(
@@ -92,7 +103,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
             RoadmapKey("leynos/ishiban", "commit", "hash"),
             RoadmapSource("roadmap.md", "blob", "text"),
         )
-        labels = _progress_labels(await read_cached_repositories(cache, _WS))
+        labels = _progress_labels(await _repositories(cache))
         assert labels["leynos/ishiban"] == "Markdown only", "No export has no totals."
     finally:
         await transport.close()
@@ -125,11 +136,10 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
         )
         detail_outcome = await sync.sync_issue_detail("leynos/ishiban", 104)
         assert detail_outcome.error_category is None, "Detail sync must succeed."
-        assert (await read_cached_repositories(cache, _WS))[0][
-            "graphqlRemaining"
-        ] == 4567, "Remember installation quota."
-        detail = await read_cached_issue_detail(cache, "leynos/ishiban", 104)
-        assert detail is not None, "Synced issue detail must exist in cache."
+        assert (await _repositories(cache))[0]["graphqlRemaining"] == 4567, (
+            "Remember installation quota."
+        )
+        detail = await _detail(cache)
         assert detail["coderabbitPromptMarkdown"] == "Ship Studio step 1.", (
             "CodeRabbit combined prompt must be extracted and cached."
         )
@@ -185,7 +195,7 @@ async def test_an_unreadable_stored_export_is_logged_once(
             RoadmapKey("leynos/ishiban", "commit", "hash"),
             RoadmapSource("roadmap.md", "blob", "text", {"phases": [phase]}),
         )
-        labels = _progress_labels(await read_cached_repositories(cache, _WS))
+        labels = _progress_labels(await _repositories(cache))
     finally:
         await transport.close()
         await cache.close()
@@ -194,7 +204,7 @@ async def test_an_unreadable_stored_export_is_logged_once(
         caplog,
         [
             (
-                "ishiban.studio_github_readers",
+                "ishiban.studio_payloads",
                 "Roadmap summary unavailable category=malformed_export",
             )
         ]
@@ -212,6 +222,19 @@ def _progress_labels(repos: list[dict[str, object]]) -> dict[object, object]:
         For example, ``{"df12/allowed": "1/2 · 50%"}``.
     """
     return {r["repository"]: r["roadmapProgress"] for r in repos}
+
+
+async def _detail(cache: RemoteCacheStore) -> dict[str, object]:
+    """Read the synchronized issue as the browser receives it.
+
+    Returns
+    -------
+    dict[str, object]
+        The issue with its comments.
+    """
+    record = await read_cached_issue_detail(cache, "leynos/ishiban", 104)
+    assert record is not None, "Synced issue detail must exist in cache."
+    return issue_detail_payload(record)
 
 
 def _assert_graph_access(repos: list[dict[str, object]]) -> None:

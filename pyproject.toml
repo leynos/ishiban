@@ -371,7 +371,7 @@ reason = "RoadmapPrompts.on_post passes this renderer to the shared submission h
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
-reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and Roadmaps._ports supplies this adapter. Skylos does not follow the structural implementation."
+reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and studio_config.compose_roadmaps supplies this adapter. Skylos does not follow the structural implementation."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -1186,6 +1186,7 @@ members = [
   "ishiban/session_reads.py",
   "ishiban/source_supervision.py",
   "ishiban/studio_config.py",
+  "ishiban/studio_payloads.py",
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
   "tests/studio_roadmap_support.py",
@@ -1204,8 +1205,8 @@ members = ["tests/test_studio_limits.py", "tests/test_studio_selection.py"]
 reason = "Only runtime and typing imports match. Limits and installation selection are separate contracts with their own scripted answers. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_selection.py"]
-reason = "The match holds fixture imports and two literal constants. Each module tests a different access rule, and the scripted GitHub client is already shared in tests/studio_support.py. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_identity.py", "tests/test_studio_selection.py"]
+reason = "The matches hold fixture imports and two literal constants. Each module tests a different access rule, and the scripted GitHub client is already shared in tests/studio_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_roadmap.py", "ishiban/storage/source_journal.py", "tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "ishiban/enrichment_sweep.py"]
@@ -1234,6 +1235,10 @@ reason = "A Python and a TypeScript line match by token shape alone. The languag
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_service.py", "ishiban/studio_service.py"]
 reason = "The roadmap and plan reads both refuse an unlinked repository and an unbound client, then delegate. Their result types differ, and a shared step only moved the same guards into another module. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_github_facts.py", "tests/test_roadmap_cache_privacy.py"]
+reason = "Only the imports and the workspace and clock constants of two cache suites match. Keep them visible in each suite. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
@@ -1300,10 +1305,6 @@ members = ["tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep GitHub test fixture imports explicit. Studio responses are shared through tests/studio_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/studio_lody.py", "ishiban/storage/remote_cache_lody.py"]
-reason = "The decoder types occur in runtime imports for CLI reads and typing-only imports for SQL writes. Avoid coupling these adapters. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["ishiban/github_pr.py", "ishiban/studio_lody_sync.py"]
 reason = "Both readers classify deadline and protocol failures. Lody CLI and GitHub App failures have different fallback categories. See docs/developers-guide.md#duplication-review."
 
@@ -1318,10 +1319,6 @@ reason = "Native role, config and parent selectors bind distinct identity keys. 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/remote_cache_lody.py", "ishiban/collector_enrichment.py"]
 reason = "Keep independent typing-only imports for collector enrichment and disposable catalogue writes. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-unit = "ishiban/studio_github_readers.py"
-reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "ishiban/stale_active_reconciler.py", "tests/test_collector_enrichment_cache_fences.py"]
@@ -1364,7 +1361,23 @@ unit = "tests/test_issue_studio_behaviour.py"
 reason = "Verify freshness and the diagnostic category independently for actionable failure messages. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/studio_github_readers.py", "src/session-cues.ts"]
+members = ["ishiban/github_facts.py::RepositoryRecord", "ishiban/observation.py::SessionEvidence"]
+reason = "Cached repository access and observed session evidence are unrelated records that happen to hold nullable scalars. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_acceptance_rehearsal.py", "tests/test_provider_coexistence.py"]
+reason = "Keep import blocks explicit in the migration and provider-change rehearsals. Their sources and helpers are already shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_acceptance_rehearsal.py", "tests/test_collector_composition.py"]
+reason = "Keep import blocks explicit. The rehearsal reuses the composition helpers instead of copying them. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_assets_properties.py", "tests/test_remote_cache_properties.py"]
+reason = "Keep Hypothesis import blocks local to unrelated release and cache property suites. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/github_facts.py", "src/session-cues.ts"]
 reason = "Python issue filters and browser turn comparison share only an absent-value guard across runtimes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]

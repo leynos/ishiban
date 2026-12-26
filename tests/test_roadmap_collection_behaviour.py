@@ -16,13 +16,13 @@ from studio_roadmap_support import (
     SECOND_COMMIT,
     ScriptedExporter,
     link_repository,
+    roadmap_refresher,
 )
 
 from ishiban.collector_roadmaps import RepositoryEvents
 from ishiban.github_app_auth import InstallationTokenManager
 from ishiban.roadmap_collection import RoadmapCollection
 from ishiban.storage.remote_cache import RemoteCacheStore
-from ishiban.studio_roadmap import Roadmaps
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -87,7 +87,7 @@ async def _first_page(endpoint: str, directory: pathlib.Path) -> dict[str, objec
     github = simulated_transport(endpoint)
     try:
         exporter = ScriptedExporter()
-        worker = Roadmaps("w", cache, exporter)
+        worker = roadmap_refresher(cache, exporter)
         collection = RoadmapCollection(
             RepositoryEvents(github), functools.partial(worker.collect, github)
         )
@@ -103,7 +103,7 @@ async def _first_page(endpoint: str, directory: pathlib.Path) -> dict[str, objec
             assert await collection.check("a/b", 301), "Accept an unchanged feed."
         finally:
             await github.close()
-        api = Roadmaps("w", cache, exporter)
+        api = roadmap_refresher(cache, exporter)
         return (await api.refresh(github, "a/b", is_forced=False)).document
     finally:
         await cache.close()

@@ -2,7 +2,8 @@
 import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {indexRoadmap, type Data, type Link} from '../src/ui/gist/model';
+import type {Data} from '../src/ui/gist/format';
+import {indexRoadmap, type Link} from '../src/ui/gist/model';
 import {Views} from '../src/ui/gist/views';
 import {chainedRoadmap} from './gist-roadmap-fixtures';
 

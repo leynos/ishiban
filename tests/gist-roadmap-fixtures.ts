@@ -1,7 +1,8 @@
 /** @file Build small, schema-checked GIST roadmaps for browser unit tests. */
 import {mock} from 'bun:test';
 import {Schema} from 'effect';
-import {ExportSchema, indexRoadmap, type Data, type Task} from '../src/ui/gist/model';
+import {ExportSchema, type Data, type Task} from '../src/ui/gist/format';
+import {indexRoadmap} from '../src/ui/gist/model';
 
 /**
  * Decode task fixtures through the same boundary used by the viewer.

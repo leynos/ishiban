@@ -1,85 +1,8 @@
-/** @file Decode Mapsplice v2–v4 and derive progress without changing canonical tasks. */
-import {Schema as S} from 'effect';
+/** @file Derive links and progress from validated roadmaps without changing canonical tasks. */
 import type {Session} from '../../contracts';
 import {resolve, type Item, type Snapshot} from './external';
-import examples from './examples.json';
+import type {Anchor, Data, Detail, NumberedDetail, Task} from './format';
 
-/** A GFM table from phase or step content, normalized by Mapsplice to the header width. */
-export interface EntryTable {
-  readonly header: readonly string[];
-  readonly rows: readonly (readonly string[])[];
-}
-// Mapsplice pads or trims every row to the header width. A row of another width
-// would shift the cells after it in the ledger grid, so refuse the export.
-const TableSchema = S.Struct({header: S.Array(S.String), rows: S.Array(S.Array(S.String))}).check(
-  S.makeFilter(({header, rows}) => rows.every((row) => row.length === header.length))
-);
-export interface Entry {
-  readonly key: string | null;
-  readonly value: string;
-  readonly entries: readonly Entry[];
-  // Version 3 declares `table` on every entry; version 2 predates it, so an
-  // older installed exporter still decodes and simply has no tables.
-  readonly table?: EntryTable | null;
-}
-const EntrySchema: S.Codec<Entry, Entry> = S.Struct({
-  key: S.NullOr(S.String),
-  value: S.String,
-  entries: S.Array(S.suspend(() => EntrySchema)),
-  table: S.optionalKey(S.NullOr(TableSchema))
-});
-const anchor = S.String.check(S.isPattern(/^\d+(?:\.\d+)*$/));
-const fields = {title: S.String, requires: S.Array(anchor), entries: S.Array(EntrySchema)};
-const state = S.Literals(['open', 'done']);
-export interface Detail {
-  readonly number: string | null;
-  readonly title: string;
-  readonly state: 'open' | 'done';
-  readonly requires: readonly string[];
-  readonly entries: readonly Entry[];
-  readonly details: readonly Detail[];
-}
-const DetailSchema: S.Codec<Detail, Detail> = S.Struct({
-  ...fields,
-  number: S.NullOr(anchor),
-  state,
-  details: S.Array(S.suspend(() => DetailSchema))
-});
-const selector = S.Struct({
-  project: S.String.check(S.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]*$/)),
-  start: anchor,
-  end: S.NullOr(anchor)
-});
-const TaskSchema = S.Struct({
-  ...fields,
-  external_requires: S.optionalKey(S.Array(selector)),
-  number: anchor,
-  state,
-  details: S.Array(DetailSchema)
-});
-const StepSchema = S.Struct({
-  ...fields,
-  number: anchor,
-  question: S.NullOr(S.String),
-  tasks: S.Array(TaskSchema),
-  trailing: S.Array(EntrySchema)
-});
-const PhaseSchema = S.Struct({...fields, number: anchor, steps: S.Array(StepSchema), trailing: S.Array(EntrySchema)});
-/** Mapsplice export versions this viewer reads; v4 adds project-qualified selectors. */
-export const FORMAT_VERSIONS = [2, 3, 4] as const;
-export const ExportSchema = S.Struct({format_version: S.Literals(FORMAT_VERSIONS), phases: S.Array(PhaseSchema)}).check(
-  S.makeFilter((doc) =>
-    doc.phases.every((p) =>
-      p.steps.every((s) => s.tasks.every((t) => (doc.format_version === 4) === (t.external_requires !== undefined)))
-    )
-  )
-);
-export type Data = typeof ExportSchema.Type;
-export type Task = typeof TaskSchema.Type;
-export type Phase = typeof PhaseSchema.Type;
-export type Step = typeof StepSchema.Type;
-export type NumberedDetail = Detail & {readonly number: string};
-export type Anchor = Task | Phase | Step | NumberedDetail;
 export type Status = 'unverified' | 'done' | 'ready' | 'blocked' | 'in flight';
 export interface Link {
   title: string;
@@ -88,7 +11,6 @@ export interface Link {
   pr: string;
   coderabbit: boolean;
 }
-export const samples = new Map(Object.entries(examples));
 export const filters = ['all', 'unverified', 'ready', 'blocked', 'in flight', 'done'] as const;
 export type Filter = (typeof filters)[number];
 const MAX_GENERATED_BRANCH_LENGTH = 120;
@@ -130,7 +52,7 @@ export function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string
 function numberedTasks(data: Data): ReadonlySet<string> {
   return new Set(data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks.map((task) => task.number))));
 }
-/** Describe one session, preferring its first pull request to a Lody label. */
+/** Describe a session for its task row, with the number of its first pull request. */
 function sessionLink(session: Session): Link {
   const pr = session.pullRequests[0]?.url.split('/').at(-1);
   return {
@@ -143,14 +65,11 @@ function sessionLink(session: Session): Link {
 }
 /**
  * Match only sessions already scoped to the selected repository.
- * @param sessions Unarchived snapshot members or synthetic demo links.
- * @param sample Optional fixture key for Demo.
+ * @param sessions Unarchived snapshot members.
  * @param data Current verified roadmap. Only its task anchors may match branches.
  * @returns Latest observed session per anchor.
  */
-export function links(sessions: readonly Session[], sample: string, data: Data) {
-  const example = samples.get(sample);
-  if (example) return new Map<string, Link>(Object.entries(example.sessionsByAnchor));
+export function links(sessions: readonly Session[], data: Data) {
   const taskNumbers = numberedTasks(data);
   const result = new Map<string, Link>();
   for (const session of sessions.toSorted((a, b) => a.lastEventId - b.lastEventId)) {
