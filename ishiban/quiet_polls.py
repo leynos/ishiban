@@ -64,11 +64,16 @@ class PollPorts:
 
 @dc.dataclass(frozen=True, slots=True)
 class QuietPoller:
-    """Own one collector's queue and pace across observer generations."""
+    """Own one collector's queue and pace across observer generations.
+
+    ``unsaved`` holds at most the last outcome, until storage has accepted it.
+    The next poll waits for that, also after a reconnect.
+    """
 
     pacer: ReadPacer = dc.field(default_factory=ReadPacer)
     queue: QuietQueue = dc.field(default_factory=QuietQueue)
     gate: PollGate = dc.field(default_factory=PollGate)
+    unsaved: list[tuple[QuietSession, PollOutcome]] = dc.field(default_factory=list)
 
     def note_rate_limit(self) -> None:
         """Pause all polls after Lody reports a rate limit.
@@ -106,6 +111,7 @@ class QuietPoller:
         bool
             False when nothing is due, or a pause began during the scan.
         """
+        await self._save_outcome(ports)
         found = await ports.scan()
         clock = self.pacer.clock
         self.queue.replace(
@@ -121,7 +127,7 @@ class QuietPoller:
         if outcome is not None:
             # The queue learns first, so a storage outage cannot repeat a read.
             self.queue.finish(session.session_id, outcome, now=clock())
-            await ports.record(session, outcome)
+            self.unsaved.append((session, outcome))
         LOGGER.info(
             f"operation=quiet_poll kind={session.kind} "
             f"outcome={outcome or 'declined'} "
@@ -129,7 +135,14 @@ class QuietPoller:
             f"elapsed_ms={max(0, int((clock() - started_at) * 1000))} "
             f"wait_seconds={int(self.queue.wait_seconds(session.session_id))}"
         )
+        await self._save_outcome(ports)
         return True
+
+    async def _save_outcome(self, ports: PollPorts) -> None:
+        """Store the last outcome, and keep it here if storage is unavailable."""
+        while self.unsaved:
+            await ports.record(*self.unsaved[0])
+            self.unsaved.pop(0)
 
     async def _read(
         self, session: QuietSession, ports: PollPorts

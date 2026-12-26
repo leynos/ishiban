@@ -165,6 +165,21 @@ def test_a_skipped_poll_keeps_the_check_without_blocking_others() -> None:
     assert queue.wait_seconds("s1") == BASE_WAIT_SECONDS, "Do not double the wait."
 
 
+def test_a_skipped_poll_returns_to_the_base_wait() -> None:
+    """A long back-off must not delay the retry of a poll that read nothing."""
+    queue = QuietQueue()
+    _scan(queue, _session(), now=0.0)
+    queue.finish("s1", PollOutcome.UNCHANGED, now=600.0)
+    queue.finish("s1", PollOutcome.UNCHANGED, now=1800.0)
+    assert _wait_after(queue, 1800.0) == pytest.approx(4 * BASE_WAIT_SECONDS), (
+        "Start from a doubled wait."
+    )
+    queue.finish("s1", PollOutcome.SKIPPED, now=4200.0)
+    assert _wait_after(queue, 4200.0) == pytest.approx(BASE_WAIT_SECONDS), (
+        "Try again after ten minutes."
+    )
+
+
 def test_a_replayed_turn_does_not_earn_a_second_check() -> None:
     """A reconnect can show the same turn running and finished again."""
     queue = QuietQueue()
