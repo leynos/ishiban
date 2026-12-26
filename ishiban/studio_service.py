@@ -252,11 +252,8 @@ class StudioService:
     ) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
-        This read can contact GitHub, run ``mapsplice`` and update the disposable
-        remote cache. ``refresh`` ignores the last result kept in memory.
-
-        A value that is not a revision raises ``UnknownRevisionError`` before
-        any read.
+        This can contact GitHub, run ``mapsplice`` and update the cache. An unknown
+        revision raises first. ``refresh`` ignores the last result kept in memory.
 
         Returns
         -------
