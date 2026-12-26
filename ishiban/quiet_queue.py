@@ -10,7 +10,7 @@ applies these rules to an injected monotonic time:
   ``MAX_WAIT_SECONDS``. A session that shows background work keeps the base
   wait, so its label cannot long outlive the work.
 - A finished turn earns one prompt check, ahead of the quiet sessions.
-- A settled answer is final until the session changes.
+- A settled answer is final until the session changes, also across restarts.
 
 ``ishiban.quiet_selection`` builds the ``QuietSession`` values from stored rows.
 ``ishiban.quiet_polls`` owns the clock, the pace and the reads. Reuse this
@@ -19,6 +19,7 @@ module only for one-at-a-time polling of sessions that also report updates.
 
 import dataclasses as dc
 import enum
+import json
 import typing as typ
 
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
@@ -60,6 +61,18 @@ class SessionActivity:
     last_message_at: float | None
 
     @property
+    def key(self) -> str:
+        """Identify these facts in storage, so that any update stops matching.
+
+        Returns
+        -------
+        str
+            For example, ``["unknown",null,1.0]``.
+        """
+        facts = [self.state, self.turn, self.last_message_at]
+        return json.dumps(facts, separators=(",", ":"))
+
+    @property
     def is_active(self) -> bool:
         """Whether a turn is still in progress.
 
@@ -76,7 +89,8 @@ class QuietSession:
     """One live session with the read that applies to it now, if any.
 
     ``is_recent`` is false for a session outside the activity window. Such a
-    session is read only for the prompt check after a turn.
+    session is read only for the prompt check after a turn. ``is_settled`` says
+    that storage already holds a final answer for this activity.
     """
 
     session_id: str
@@ -84,6 +98,7 @@ class QuietSession:
     kind: PollKind | None
     has_background_work: bool = False
     is_recent: bool = True
+    is_settled: bool = False
 
 
 def is_turn_end(before: SessionActivity, after: SessionActivity) -> bool:
@@ -183,6 +198,7 @@ class QuietQueue:
     def __init__(self) -> None:
         """Start with no sessions; the first scan supplies them."""
         self._entries: dict[str, _Entry] = {}
+        self._has_scanned = False
 
     def __len__(self) -> int:
         """Return the number of live sessions held, whether or not one is due.
@@ -205,19 +221,39 @@ class QuietQueue:
 
         ``quiet_for`` gives the age in seconds of a session's last message. It
         seeds only a session seen for the first time, so that a restart does
-        not make an already quiet session wait again.
+        not make an already quiet session wait again. A session that arrives
+        with a freshly finished turn still earns its prompt check.
         """
         entries: dict[str, _Entry] = {}
         for session in sessions:
             entry = self._entries.get(session.session_id)
             if entry is None:
-                entry = _Entry(session, now - max(0.0, quiet_for(session)))
-                if session.kind is PollKind.REPAIR:
+                age = max(0.0, quiet_for(session))
+                entry = _Entry(session, now - age, is_settled=session.is_settled)
+                if session.kind is PollKind.REPAIR or self._ended_unseen(session, age):
                     entry.prompt_at = now + PROMPT_WAIT_SECONDS
             else:
                 entry.update(session, now)
             entries[session.session_id] = entry
         self._entries = entries
+        self._has_scanned = True
+
+    def _ended_unseen(self, session: QuietSession, age: float) -> bool:
+        """Recognize a turn that finished before the session's first scan.
+
+        Returns
+        -------
+        bool
+            False on a restart for a session without a message time, because
+            its turn could be of any age.
+        """
+        activity = session.activity
+        return (
+            activity.state == "idle"
+            and activity.turn is not None
+            and age < BASE_WAIT_SECONDS
+            and (self._has_scanned or activity.last_message_at is not None)
+        )
 
     def next_due(self, now: float) -> QuietSession | None:
         """Choose the next session to read without removing it.

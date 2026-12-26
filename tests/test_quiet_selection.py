@@ -107,12 +107,12 @@ def test_the_window_keeps_old_sessions_only_while_work_shows(
 
 @pytest.mark.parametrize(
     ("last_message_at", "expected"),
-    [(NOW_MS - 5000, 5.0), (NOW_MS + 5000, 0.0), (None, 86_400.0)],
+    [(NOW_MS - 5000, 5.0), (NOW_MS + 5000, 0.0), (None, 0.0)],
 )
 def test_quiet_time_is_never_negative(
     last_message_at: float | None, expected: float
 ) -> None:
-    """A clock difference cannot postpone a session, and no time means old."""
+    """Neither a clock difference nor a missing time makes a session look old."""
     activity = SessionActivity(state="idle", turn=None, last_message_at=last_message_at)
     session = quiet_session(_row(activity=activity), SCOPE)
     assert quiet_seconds(session, NOW_MS) == pytest.approx(expected), (

@@ -26,7 +26,7 @@ from ishiban.collector_polls import PollGeneration
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import ObservedSession
 from ishiban.enrichment_readers import provider_only_readers
-from ishiban.quiet_polls import QuietPoller, QuietScan
+from ishiban.quiet_polls import PollPorts, QuietPoller, QuietScan
 from ishiban.read_pacer import READ_INTERVAL_SECONDS
 from ishiban.stale_active_read import UnavailableRead
 from ishiban.storage.collector_boundary import StorageUnavailableError
@@ -236,7 +236,9 @@ async def test_poll_abort_propagates_without_logging(
         caplog.at_level(logging.ERROR, logger="ishiban.quiet_polls"),
         pytest.raises(ValueError, match="secret session detail"),
     ):
-        await QuietPoller(time.pacer()).run(failing_scan, mock.AsyncMock())
+        await QuietPoller(time.pacer()).run(
+            PollPorts(failing_scan, mock.AsyncMock(), mock.AsyncMock())
+        )
     assert time.sleeps == [READ_INTERVAL_SECONDS], (
         "The poller must not wait again after an abort."
     )
@@ -304,7 +306,9 @@ async def test_storage_outage_warns_once_and_waits_before_retrying(
         caplog.at_level(logging.WARNING, logger="ishiban.quiet_polls"),
         pytest.raises(RuntimeError, match="stop after outage"),
     ):
-        await QuietPoller(time.pacer()).run(scan, mock.AsyncMock())
+        await QuietPoller(time.pacer()).run(
+            PollPorts(scan, mock.AsyncMock(), mock.AsyncMock())
+        )
     assert sweep_summaries(caplog) == [], (
         "No reconciliation summary is emitted when the scan itself raises."
     )

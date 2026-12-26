@@ -18,7 +18,7 @@ from ishiban.quiet_queue import (
     is_turn_end,
 )
 
-IDLE = SessionActivity(state="idle", turn="t1", last_message_at=1.0)
+IDLE = SessionActivity(state="idle", turn=None, last_message_at=1.0)
 RUNNING = dc.replace(IDLE, state="running", turn="t2")
 
 
@@ -224,3 +224,40 @@ def test_turn_ends_are_recognized(
 ) -> None:
     """Only a turn that stopped counts, including one too short to be seen."""
     assert is_turn_end(before, after) is expected, f"{before} then {after}"
+
+
+@pytest.mark.parametrize(
+    ("scans_before", "last_message_at", "age", "prompt_at"),
+    [
+        (1, 1.0, 0.0, 70.0),
+        (1, None, 0.0, 70.0),
+        (0, 1.0, 30.0, 70.0),
+        (0, None, 0.0, None),
+        (1, 1.0, 600.0, None),
+    ],
+    ids=["new", "new-undated", "restart-recent", "restart-undated", "long-quiet"],
+)
+def test_a_session_first_seen_after_its_turn_is_still_checked(
+    scans_before: int, last_message_at: float | None, age: float, prompt_at: float
+) -> None:
+    """A short turn can finish before the first scan that sees its session."""
+    queue = QuietQueue()
+    for _ in range(scans_before):
+        _scan(queue, now=0.0)
+    activity = dc.replace(IDLE, turn="t1", last_message_at=last_message_at)
+    queue.replace([_session(activity=activity)], now=10.0, quiet_for=lambda _: age)
+    assert queue._entries["s1"].prompt_at == prompt_at, (
+        "Check only a fresh turn end, about a minute later."
+    )
+
+
+def test_a_stored_final_answer_survives_a_restart() -> None:
+    """A new queue does not ask again until the session changes."""
+    unknown = dc.replace(IDLE, state="unknown")
+    settled = _session(activity=unknown, kind=PollKind.ACTIVITY, is_settled=True)
+    queue = QuietQueue()
+    _scan(queue, settled, now=0.0)
+    assert queue.next_due(1e7) is None, "Keep the stored answer."
+    changed = dc.replace(unknown, last_message_at=2.0)
+    _scan(queue, dc.replace(settled, activity=changed, is_settled=False), now=100.0)
+    assert queue.next_due(700.0) is not None, "A change makes it due again."
