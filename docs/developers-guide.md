@@ -2560,8 +2560,9 @@ The Studio service owns its clients and cache for one API worker. See the
 ### Service and cache
 
 - `StudioServiceConfig`, in `ishiban/studio_config.py`, names the workspace,
-  cache directory, client factory, Lody reader and clock. Tests replace the
-  last three.
+  cache directory, client factory, Lody reader, clock and roadmap exporter.
+  Tests replace the last four. `build_transport()` calls the client factory, or
+  `unconfigured_transport` when there is none. The caller closes the client.
 - `CacheClock` stamps every cache row. Use `read()`, `now_iso()` and
   `after_iso(seconds)` instead of the system time, so tests can fix the time.
 - `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
@@ -2576,6 +2577,15 @@ The Studio service owns its clients and cache for one API worker. See the
   `StudioService` passes `log_failed_sync` there, with its own logger.
 - `LinkedRepositories.listable` selects the cached rows that a workspace may
   list. Judge availability by those rows, not by everything in the cache.
+- `LinkedRepositories.from_rows` builds that selection from the cached
+  repositories and the two refresh outcomes. It leaves out a repository with a
+  known refusal; one that has not been checked yet stays readable. `is_known`
+  says whether Lody answered. A roadmap read for a missing name reports
+  `unlinked` only then. Otherwise it reports `unavailable`, which the API
+  returns as HTTP 503, because a failed listing proves nothing. A storage
+  failure while reading access is also `unavailable`.
+  `tests/test_studio_linked.py` and `tests/test_studio_roadmap_access.py` cover
+  these rules.
 - Apply `recovers_cache` to each public read. When SQLite reports a damaged
   file, it rebuilds the cache once and reads again. It also repeats a read
   whose cache another request replaced. A lock never discards the cache.
@@ -4026,11 +4036,14 @@ The batch decoder and preference endpoint share
 `request_body.read_bounded_body`, which accumulates HTTP bodies only. Each
 caller supplies its own byte limit and diagnostic and owns JSON decoding. This
 helper is restricted to bounded JSON API requests; CLI transport ownership
-remains separate. Semantic cue comparison stays separate from animation
-mutation, with a single unchanged-object fast path before comparison.
-Queue-bound tests share their fake-service setup; browser batch tests share
-controlled board setup. Batch API tests reuse session seeding and cache setup
-from `tests/batch_activity_support.py` and retain independent assertions.
+remains separate. `request_body.is_json_content_type` accepts
+`application/json` in any letter case, with or without parameters such as
+`charset`, and refuses other JSON media types. Semantic cue comparison stays
+separate from animation mutation, with a single unchanged-object fast path
+before comparison. Queue-bound tests share their fake-service setup; browser
+batch tests share controlled board setup. Batch API tests reuse session seeding
+and cache setup from `tests/batch_activity_support.py` and retain independent
+assertions.
 
 Command-response fixtures use the dev-only `cmd-mox` 0.2.0 dependency and the
 plugin registered in `tests/conftest.py`. The exact `pytest_plugins` runtime
@@ -4331,12 +4344,13 @@ appear in both of that module's statement lists.
 ### Saving templates and profiles
 
 `RoadmapPrompts` takes one `BankStore` and runs each request in a worker thread.
-`api.py` passes it the `BankFiles` for the configuration root, or None when no
-root can be resolved. `read_bank` never writes. `save_bank` compares the
-revision, writes one document and returns the saved bank. Keep the comparison
-and the write inside one `BankStore.exclusive` block. That lock covers this
-process only, so an edit that another program makes during a save can be
-replaced. `roadmap_profile.py` holds the rules and takes parsed values only,
+`api.py` passes it the `BankFiles` for `AppConfig.config_directory`, or None
+when that field is None. `serve` sets the field to the configuration root that
+it resolved. `read_bank` never writes. `save_bank` compares the revision,
+writes one document and returns the saved bank. Keep the comparison and the
+write inside one `BankStore.exclusive` block. That lock covers this process
+only, so an edit that another program makes during a save can be replaced.
+`roadmap_profile.py` holds the rules and takes parsed values only,
 `roadmap_documents.py` is the only YAML boundary and `roadmap_files.py` is the
 only module that touches the configuration directory.
 
@@ -4379,6 +4393,14 @@ remote-cache schema version 2.
   moves focus to the ledger only when the control that was used has gone.
 - `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
   count the whole source, whatever the filters hide.
+- `issue-studio/roadmap-page.tsx` loads one repository's roadmap. It shows the
+  structured view, or the Markdown outline when there is no export, and keeps
+  the drafts. `tests/roadmap-fallback.test.tsx` covers the fallback.
+- `issue-studio/roadmap.ts` builds the Markdown outline. `tests/roadmap.test.ts`
+  covers it.
+- `issue-studio/roadmap-indentation.ts` exports `textColumn`, which measures
+  indentation with tabs expanded. Use it for every indentation comparison in
+  the outline and the prerequisite scan, and not a count of characters.
 
 ## Roadmap template compatibility
 

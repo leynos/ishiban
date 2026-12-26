@@ -1,4 +1,6 @@
 /** @file Find task-owned prerequisites in the supported Markdown outline. */
+import {textColumn} from './roadmap-indentation';
+
 const nestedCheckbox = /^\s*[-*+]\s+\[[ xX]\]\s+/;
 const bullet = /^\s*[-*+]\s/;
 const anchorReference = /(?<![\d.])\d+(?:\.\d+)*(?!\d|\.\d|\.\.)/g;
@@ -42,7 +44,7 @@ export function* sourceLines({markdown}: {markdown: string}): Generator<SourceRo
 /** Resume parent content only when a nonblank line returns to its indentation. */
 function returnsToParent({row, nestedIndent}: {row: SourceRow; nestedIndent: number | null}): boolean {
   if (nestedIndent === null || !row.line.trim()) return false;
-  return row.line.length - row.line.trimStart().length <= nestedIndent;
+  return textColumn(row.line) <= nestedIndent;
 }
 
 /** A root checkbox begins the task; subsequent checkboxes own their content. */
@@ -63,7 +65,7 @@ function nextNestedIndent({
 }): number | null {
   const currentIndent = returnsToParent({row, nestedIndent}) ? null : nestedIndent;
   if (startsNested({row, index})) {
-    return currentIndent ?? row.line.length - row.line.trimStart().length;
+    return currentIndent ?? textColumn(row.line);
   }
   return currentIndent;
 }
@@ -101,7 +103,7 @@ function collectReferences({clause, found}: {clause: Clause; found: Set<string>}
 /** A wrapped clause continues only with deeper non-bullet source lines. */
 function continues({clause, row}: {clause: Clause; row: SourceRow}): boolean {
   if (bullet.test(row.line)) return false;
-  return row.line.length - row.line.trimStart().length > clause.indent;
+  return textColumn(row.line) > clause.indent;
 }
 
 /** Commit a completed clause before starting another one. */
@@ -120,7 +122,7 @@ function advanceClause({
   }
   if (active !== null) collectReferences({clause: active, found});
   const match = /\bRequires\b:?\s*(.*)$/i.exec(text);
-  return match ? {indent: row.line.length - row.line.trimStart().length, text: match[1] ?? ''} : null;
+  return match ? {indent: textColumn(row.line), text: match[1] ?? ''} : null;
 }
 
 /**

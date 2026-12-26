@@ -130,7 +130,9 @@ class RoadmapPrompts:
         except StaleBankError as error:
             LOGGER.warning("Roadmap prompt request rejected category=conflict")
             raise falcon.HTTPConflict(
-                description="Settings changed. Reload before saving."
+                description=(
+                    "Settings changed. Copy unsaved edits, then reload before saving."
+                )
             ) from error
         except OSError as error:
             LOGGER.warning("Roadmap prompt request rejected category=storage")

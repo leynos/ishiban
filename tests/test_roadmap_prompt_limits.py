@@ -130,6 +130,9 @@ async def test_conflict_is_recorded_without_the_template(
     update = {"type": "template", "revision": "old", "name": "Brief"}
     result = await client.put(_URL, json={**update, "source": _PRIVATE})
     assert result.status_code == 409, "Refuse a stale revision."
+    assert "Copy unsaved edits" in result.json["description"], (
+        "A reload discards the open editor, so say to copy it first."
+    )
     message = "Roadmap prompt request rejected category=conflict"
     assert_warning_contract(
         caplog, [(_LOGGER, message)], secrets=[_PRIVATE, "team/tool"]

@@ -1,6 +1,6 @@
 /** @file Keep the branch named by a roadmap prompt and by its command the same. */
 import {afterEach, expect, it, mock} from 'bun:test';
-import {cleanup, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {parentSelect, preview} from './command-parent-support';
 import {emptyBank, scope, task} from './roadmap-draft-support';
@@ -64,12 +64,32 @@ it('renders the prompt again for a typed branch', async () => {
   expect(notice()).toBeUndefined();
 });
 
-it('keeps a branch typed before the first suggestion arrives', async () => {
-  const {user} = mount();
-  await screen.findByLabelText('Branch');
+it.each([
+  ['before', false],
+  ['after', true]
+])('ignores a first suggestion that arrives %s the typed branch is rendered', async (_order, isLast) => {
+  const {read, user} = mount();
+  const suggestion = Promise.withResolvers<Response>();
+  const respond = read.getMockImplementation();
+  // Hold only the preview that names no branch, so typing always comes first.
+  read.mockImplementation((url, init) => {
+    const isFirst = init?.method === 'POST' && !JSON.parse(String(init.body)).branch;
+    return isFirst ? suggestion.promise : (respond?.(url, init) ?? Promise.reject(new Error('No preview.')));
+  });
+  await waitFor(() => expect(read.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(true));
   await chooseBranch(user, 'early');
+  const field = screen.getByLabelText<HTMLInputElement>('Branch');
+  expect(field.value).toBe('early');
+  if (isLast) await prompt();
+  await act(async () => {
+    suggestion.resolve(Response.json({...scope, prompt: 'Work on suggested.', branch: 'suggested'}));
+    await Bun.sleep(0);
+  });
+  expect(field.value).toBe('early');
+  expect(screen.queryAllByDisplayValue('Work on suggested.').length).toBe(0);
   await waitFor(async () => expect(await promptText()).toBe('Work on early.'));
-  expect(screen.getByLabelText<HTMLInputElement>('Branch').value).toBe('early');
+  expect(field.value).toBe('early');
+  expect(preview()).toContain("--branch 'early'");
 });
 
 it('warns when an edited prompt still names the previous branch', async () => {

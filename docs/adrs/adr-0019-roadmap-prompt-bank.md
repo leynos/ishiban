@@ -41,12 +41,14 @@ A revision is the SHA-256 digest of the sorted JSON array
 `[repository, templates, profile]`, where `templates` maps every name, starters
 included, to its source. Two consequences follow. A shared template edit
 invalidates open editors for every project, and a change to a starter template
-does the same after an upgrade. In both cases the operator reloads and nothing
-is lost. A save returns the bank it wrote with its new revision. That response
-matches the next read unless another program edits any bank file while the save
-runs. If that edit is still in the stored bank after the save, the next save
-reports a conflict, because its revision is out of date. An edit that the save
-replaced leaves no trace and causes no conflict. See the consequences below.
+does the same after an upgrade. In both cases the operator reloads. The check
+protects the stored files only. A reload discards unsaved edits in the open
+editor, so the conflict message says to copy them first. A save returns the
+bank it wrote with its new revision. That response matches the next read unless
+another program edits any bank file while the save runs. If that edit is still
+in the stored bank after the save, the next save reports a conflict, because
+its revision is out of date. An edit that the save replaced leaves no trace and
+causes no conflict. See the consequences below.
 
 ## Consequences
 
