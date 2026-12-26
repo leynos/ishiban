@@ -30,6 +30,13 @@ _SLOTS = 2
 DEADLINE_SECONDS = 30.0
 
 
+class _Miss(typ.NamedTuple):
+    """Carry a checked selection that no cached reply can answer."""
+
+    projection: SessionProjection
+    key: HistoryKey
+
+
 class SessionHistoryReader:
     """Bound and cache owner-routed history independently of collector storage."""
 
@@ -74,7 +81,8 @@ class SessionHistoryReader:
 
         This is a cached query: it may fill the worker's short cache, but it
         writes nothing to the journal or the activity sidecar. One deadline
-        covers the wait for a slot and the provider read.
+        covers the wait for a slot and the provider read. A cached reply needs
+        no slot, so slow providers cannot delay it.
 
         Returns
         -------
@@ -83,11 +91,12 @@ class SessionHistoryReader:
             never reaches the default provider.
         """
         try:
-            async with (
-                asyncio.timeout(self._deadline_seconds),
-                read_permit(self._slots),
-            ):
-                return await self._read(session_id, revision)
+            async with asyncio.timeout(self._deadline_seconds):
+                known = await self._lookup(session_id, revision)
+                if isinstance(known, ReadResult):
+                    return known
+                async with read_permit(self._slots):
+                    return await self._read(session_id, revision)
         except TimeoutError as error:
             self._events.history_failure(self.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, revision, reason="deadline")
@@ -148,13 +157,15 @@ class SessionHistoryReader:
         generation = None if owner is None else await self._queries.generation(owner)
         return HistoryKey(session_id, revision, owner, generation)
 
-    async def _read(self, session_id: str, revision: int) -> ReadResult[SessionHistory]:
+    async def _lookup(
+        self, session_id: str, revision: int
+    ) -> ReadResult[SessionHistory] | _Miss:
         """Reuse only a matching binding, for example when reopening a child.
 
         Returns
         -------
-        ReadResult[SessionHistory]
-            History keyed by the public session identity.
+        ReadResult[SessionHistory] | _Miss
+            A cached reply or a rejection, or what a provider read needs.
         """
         projection, rejected = await self._select(session_id, revision)
         if projection is None:
@@ -164,6 +175,23 @@ class SessionHistoryReader:
         if cached is not None:
             self._events.history_outcome("session_history.cache_hit")
             return cached
+        return _Miss(projection, key)
+
+    async def _read(self, session_id: str, revision: int) -> ReadResult[SessionHistory]:
+        """Ask the provider, unless the wait for a slot changed the answer.
+
+        Another reader may have cached the conversation meanwhile, and the
+        revision or the connection may have moved on.
+
+        Returns
+        -------
+        ReadResult[SessionHistory]
+            History keyed by the public session identity.
+        """
+        known = await self._lookup(session_id, revision)
+        if isinstance(known, ReadResult):
+            return known
+        projection, key = known
         self._events.history_outcome("session_history.cache_miss")
         ticket = object()
         self._active_loads[key] = ticket

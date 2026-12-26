@@ -1,10 +1,10 @@
 /** @file Validate and render literal visible history for one selection. */
 import {useState} from 'react';
 import type {Session} from '../../contracts';
-import {supportsRead} from '../../source-health';
 import {useRead} from '../use-studio-read';
 import {demoHistory} from './demo-history';
 import {acceptedFrame, HistorySchema, historyUrl, type HistoryFrame, type HistorySelection} from './history-frame';
+import {historyNotice, matchingTurn, type TurnEvidence, type TurnSources} from './history-rules';
 
 /** Render provider times consistently with local browser preferences. */
 function formatTime(value: string | number | null) {
@@ -12,29 +12,6 @@ function formatTime(value: string | number | null) {
   return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString();
 }
 type VisibleMessage = HistoryFrame['entries'][number];
-type TurnEvidence = NonNullable<Session['latestTurn']>;
-/** Compare an explicit author ID with either stored turn identity. */
-function matchesTurnId(turn: TurnEvidence, turnId: string): boolean {
-  if (turn.userTurnId === turnId) return true;
-  return turn.assistantTurnId === turnId;
-}
-/** Match only the provider's explicit turn ID to an observed turn identity. */
-function matchingTurn(
-  session: Session,
-  retained: HistoryFrame['turnEvidence'],
-  undecoratedIds: ReadonlySet<string>,
-  turnId: string | null | undefined
-): TurnEvidence | undefined {
-  if (!turnId) return undefined;
-  if (undecoratedIds.has(turnId)) return undefined;
-  const matches = (turn: TurnEvidence) => matchesTurnId(turn, turnId);
-  if (session.latestTurn && matches(session.latestTurn)) return session.latestTurn;
-  const active = session.activeTurns.find(matches);
-  if (active) return active;
-  const historical = retained[turnId];
-  if (!historical) return undefined;
-  return matches(historical) ? historical : undefined;
-}
 /** Display only stored turn state, timing and a supplied failed-turn diagnostic. */
 function TurnFacts({turn}: {turn: TurnEvidence}) {
   const facts = turn.durationMs === undefined ? ` · ${turn.state}` : ` · ${turn.state} · ${turn.durationMs / 1000} s`;
@@ -46,18 +23,8 @@ function TurnFacts({turn}: {turn: TurnEvidence}) {
   );
 }
 /** Render message text literally and add only directly matching turn evidence. */
-function MessageCard({
-  message,
-  session,
-  retained,
-  undecoratedIds
-}: {
-  message: VisibleMessage;
-  session: Session;
-  retained: HistoryFrame['turnEvidence'];
-  undecoratedIds: ReadonlySet<string>;
-}) {
-  const turn = matchingTurn(session, retained, undecoratedIds, message.author?.turnId);
+function MessageCard({message, sources}: {message: VisibleMessage; sources: TurnSources}) {
+  const turn = matchingTurn(sources, message.author?.turnId);
   return (
     <article className="mb-4 border-b border-line pb-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -81,7 +48,7 @@ function loadedCount({entries, total, hasMore}: HistoryFrame): string {
 function Messages({data, session}: {data: HistoryFrame; session: Session}) {
   const [query, setQuery] = useState('');
   const visible = data.entries.filter((m) => m.text.toLowerCase().includes(query.toLowerCase()));
-  const undecoratedIds = new Set(data.undecoratedTurnIds);
+  const sources = {session, retained: data.turnEvidence, undecoratedIds: new Set(data.undecoratedTurnIds)};
   return (
     <>
       <input
@@ -96,13 +63,7 @@ function Messages({data, session}: {data: HistoryFrame; session: Session}) {
       </small>
       <div className="max-h-[65vh] overflow-auto">
         {visible.map((message) => (
-          <MessageCard
-            key={message.id}
-            message={message}
-            session={session}
-            retained={data.turnEvidence}
-            undecoratedIds={undecoratedIds}
-          />
+          <MessageCard key={message.id} message={message} sources={sources} />
         ))}
         {visible.length === 0 && (
           <p>{data.entries.length === 0 ? 'This session has no visible messages.' : 'No visible messages match.'}</p>
@@ -110,13 +71,6 @@ function Messages({data, session}: {data: HistoryFrame; session: Session}) {
       </div>
     </>
   );
-}
-/** Explain why no request is made, keeping a missing owner apart from an owner without history. */
-function historyNotice(session: Session): string | undefined {
-  if (supportsRead(session, 'history')) return undefined;
-  if (session.providerInstance === 'unbound:')
-    return 'No source is registered for this session, so its history is unknown.';
-  return 'This session’s source does not offer message history.';
 }
 /**
  * Fetch a single conversation and retain metadata if the read fails.
