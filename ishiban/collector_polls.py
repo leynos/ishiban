@@ -42,14 +42,17 @@ def poll_routes(providers: ProviderReaders, *, has_lody: bool) -> PollRoutes:
         For example, an injected primary without provider readers polls nothing.
     """
     legacy = {LEGACY_PROVIDER} if has_lody else set()
-    peers = {
-        instance: ports
+    # One provider can have a reader for each of several workspaces.
+    peers = [
+        (instance, ports)
         for (instance, _), ports in providers.items()
         if instance != LEGACY_PROVIDER
-    }
+    ]
     return PollRoutes(
-        activity=frozenset(legacy | {k for k, v in peers.items() if v.activity}),
-        background=frozenset(legacy | {k for k, v in peers.items() if v.background}),
+        activity=frozenset(legacy | {name for name, ports in peers if ports.activity}),
+        background=frozenset(
+            legacy | {name for name, ports in peers if ports.background}
+        ),
         repairs_legacy=has_lody,
     )
 
