@@ -215,6 +215,20 @@ records that double as domain records.
 The read-through in `StudioService.get_roadmap` stays by the owner's decision.
 Counters and spans stay deferred under ADR 0011.
 
+### Fourth review follow-up, 2026-12-26
+
+- The outline, task blocks and prerequisite scan compared indentation by
+  counting characters, so a file that mixed tabs and spaces could lose a task.
+  They now compare columns through `textColumn`.
+- The save conflict message, and the prompt bank decision, now say that a
+  reload discards unsaved edits.
+- Tests cover each `roadmap_exports` constraint, and a first branch suggestion
+  that arrives after the operator has typed a branch.
+- The developers' guide names the linked repository rules, the transport and
+  exporter settings, and the remaining browser modules.
+- The suites hold 2,483 passing Python tests, 44 skipped, and 635 passing
+  browser tests.
+
 Final validation, 2026-12-24, after rebasing onto `main` at `61c7c8b6`:
 
 - `make check-fmt`, `make lint`, `make typecheck`, `make markdownlint`,

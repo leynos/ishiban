@@ -159,6 +159,42 @@ it('keeps grandchild prerequisites out of the parent after nested indentation re
   expect(tasks[0]?.lines.at(-1)).toBe('  - Requires 1');
 });
 
+it.each([
+  ['a bullet with tab padding', ['-\tParent', '      - [ ] 1.2.3 Ship']],
+  ['an ordered item with tab padding', ['1.\tParent', '      - [ ] 1.2.3 Ship']]
+])('offers a task nested under %s', (_place, lines) => {
+  expect(outline(lines.join('\n')).map(({anchor}) => anchor)).toEqual(['1.2.3']);
+});
+
+it('ignores a task in code that starts an item after two tabs', () => {
+  expect(outline(['-\t\tcode', '', '      - [ ] 9.9.9 Example only'].join('\n'))).toEqual([]);
+});
+
+it.each([
+  ['a tab then spaces', '\t', '    '],
+  ['spaces then a tab', '    ', '\t']
+])('separates sibling tasks indented by %s', (_order, first, second) => {
+  const tasks = outline(['- Parent', `${first}- [ ] 1.1.1 First`, `${second}- [ ] 1.1.2 Second`].join('\n'));
+  expect(tasks.map(({anchor}) => anchor)).toEqual(['1.1.1', '1.1.2']);
+});
+
+it('keeps a deeper checkbox inside its task when their indentation mixes tabs and spaces', () => {
+  const source = ['- Parent', '    - [ ] 1.1.1 Task', '\t\t- [ ] 1.1.1.1 Detail'];
+  const tasks = outline(source.join('\n'));
+  expect(tasks.map(({anchor}) => anchor)).toEqual(['1.1.1']);
+  expect(tasks[0]?.lines).toEqual(source.slice(1));
+});
+
+it('returns from a nested checkbox to its parent across tabs and spaces', () => {
+  const lines = ['- [ ] 1.1.1 Ship', '\t- [ ] 1.1.1.1 Nested', '\t  - Requires 9.9.9', '    - Requires 1.1.0'];
+  expect(outline(lines.join('\n'))[0]?.requires).toEqual(['1.1.0']);
+});
+
+it('ends a requirement at a line that is no deeper once tabs are expanded', () => {
+  const lines = ['- [ ] 1.1.1 Ship', '\tRequires 1.1.0', '    then compare with 9.9.9'];
+  expect(outline(lines.join('\n'))[0]?.requires).toEqual(['1.1.0']);
+});
+
 it('preserves generated task order, state and source blocks across the outline', () => {
   const taskStates = fc.array(fc.boolean(), {minLength: 1, maxLength: 24});
   fc.assert(

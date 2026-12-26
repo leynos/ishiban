@@ -1,5 +1,5 @@
 /** @file Extract a conservative task outline from Markdown when export is unavailable. */
-import {trackIndentation} from './roadmap-indentation';
+import {textColumn, trackIndentation} from './roadmap-indentation';
 import {sourceLines, taskRequirements} from './roadmap-requirements';
 export interface Section {
   level: number;
@@ -67,10 +67,10 @@ function sectionFrom(match: RegExpExecArray): Section {
 /** Include child bullets and blank lines until the next sibling. */
 function blockFrom(rows: Array<{line: string}>, start: number, line: string) {
   const block = [line];
-  const indent = line.length - line.trimStart().length;
+  const indent = textColumn(line);
   for (let i = start + 1; i < rows.length; i++) {
     const next = rows[i]?.line ?? '';
-    if (next.trim() && next.length - next.trimStart().length <= indent) break;
+    if (next.trim() && textColumn(next) <= indent) break;
     block.push(next);
   }
   while (!block.at(-1)?.trim()) block.pop();
