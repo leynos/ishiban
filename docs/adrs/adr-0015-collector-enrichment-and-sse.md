@@ -368,8 +368,9 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
   `settled_sessions` table keeps the state, turn and message time that it
   answered for, so a restarted collector does not ask again. It also keeps the
   private execution fence. Removal moves that fence, so a session that is found
-  again with the same facts is asked about again. An answer that an update
-  overtook during the read is not stored.
+  again with the same facts is asked about again. The private message revision
+  does the same for a message time that changes and then returns to its earlier
+  value. An answer that an update overtook during the read is not stored.
 - **Finished turns.** A session is checked once, a minute after its turn ends,
   ahead of quiet sessions. A stored active state that the catalogue contradicts
   counts as a turn end that was missed. So does a finished turn on a session
@@ -378,8 +379,11 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
 - **Eligibility.** Archived and removed sessions never join. Each session gets
   the one read that can help: a stale-active repair, an activity read or a
   native status. The former rules for native status still apply: an unmerged
-  session with a message in the last 24 hours. Visible background work or a
-  finished turn also admits an older session.
+  session with a message in the last 24 hours. Visible background work also
+  admits an older session. A finished turn admits one for its single early
+  check, because the message time comes from the five-minute catalogue read and
+  can lag behind the turn. The limit is applied when a session is chosen, not
+  again while its poll waits for a permit.
 - **Rate limits.** A Lody diagnostic that reports a rate limit pauses the queue
   for five minutes. It then resumes at the same pace. A failed CLI read does
   not say whether a rate limit caused it, so only the observer can report one.

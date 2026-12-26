@@ -14,6 +14,7 @@ from ishiban.quiet_queue import SessionActivity
 from ishiban.storage.projection_evidence import (
     private_execution_fence,
     projection_evidence,
+    projection_message_revision,
 )
 
 if typ.TYPE_CHECKING:
@@ -57,13 +58,15 @@ def session_activity(row: cabc.Mapping[str, object]) -> SessionActivity:
     -------
     SessionActivity
         Equal for two rows only when no update came between them. The
-        execution fence separates a session from its rediscovered self.
+        execution fence separates a session from its rediscovered self, and
+        the message revision separates equal times with a change between them.
     """
     return SessionActivity(
         state=projection_evidence(row).state,
         turn=_turn_identity(row.get("latestTurn")),
         last_message_at=_message_time(row.get("lastMessageAt")),
         fence=private_execution_fence(row),
+        message_revision=projection_message_revision(row),
     )
 
 
@@ -72,12 +75,18 @@ def activity_key(activity: SessionActivity) -> str:
 
     >>> facts = SessionActivity(state="unknown", turn=None, last_message_at=1.0)
     >>> activity_key(facts)
-    '["unknown",null,1.0,0]'
+    '["unknown",null,1.0,0,0]'
 
     Returns
     -------
     str
         Text that changes with every update.
     """
-    facts = [activity.state, activity.turn, activity.last_message_at, activity.fence]
+    facts = [
+        activity.state,
+        activity.turn,
+        activity.last_message_at,
+        activity.fence,
+        activity.message_revision,
+    ]
     return json.dumps(facts, separators=(",", ":"))

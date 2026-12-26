@@ -742,7 +742,9 @@ for the rules. Each module owns one part:
 - `ishiban/storage/quiet_rows.py` loads the rows. Its query excludes archived
   and removed sessions, so no later rule has to.
 - `ishiban/storage/session_activity.py` decodes the facts whose change counts
-  as an update. `activity_key` encodes them for storage.
+  as an update. They include the private execution fence and message revision,
+  so a value that changes and returns still counts. `activity_key` encodes them
+  for storage.
 - `ishiban/read_pacer.py` holds the pace. `ReadPacer` takes a clock and a sleep
   function.
 - `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the queue and the
