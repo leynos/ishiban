@@ -19,7 +19,12 @@ from ishiban.provider_read import (
     UpstreamSessionMissingError as UpstreamSessionMissingError,
 )
 from ishiban.session_read_fence import ReadFence, capture_fence
-from ishiban.session_read_results import ReadEvents, ReadSummary
+from ishiban.session_read_results import (
+    PolledActivity,
+    ReadEvents,
+    ReadSummary,
+    opened_activity,
+)
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import public_activity as translate_activity
@@ -105,6 +110,32 @@ async def _bounded_read(
     """
     async with asyncio.timeout(seconds), read_permit(semaphore):
         yield
+
+
+def _polled(ports: ReadCapabilities) -> Lookup[PolledActivity] | None:
+    """Select a provider's activity reader and mark what it returns.
+
+    Returns
+    -------
+    Lookup or None
+        None when the provider offers no activity.
+    """
+    read = ports.activity
+    if read is None:
+        return None
+
+    async def answer(session_id: str, revision: int) -> PolledActivity | None:
+        """Ask the provider once.
+
+        Returns
+        -------
+        PolledActivity or None
+            None when the provider has nothing to report.
+        """
+        session = await read(session_id, revision)
+        return None if session is None else PolledActivity(session)
+
+    return answer
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -299,3 +330,16 @@ class SessionReads:
             session_id, projection, lambda ports: ports.activity, show=False
         )
         return self.operations.public_activity(result, session_id)
+
+    async def polled_activity(
+        self, session_id: str, projection: domain.SessionProjection
+    ) -> ReadResult[domain.ObservedSession]:
+        """Read activity for a poll, which must also learn of ``unknown``.
+
+        Returns
+        -------
+        ReadResult[domain.ObservedSession]
+            Checked like ``activity_result`` in every other respect.
+        """
+        result = await self.lookup(session_id, projection, _polled, show=False)
+        return self.operations.public_activity(opened_activity(result), session_id)

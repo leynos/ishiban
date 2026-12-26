@@ -60,6 +60,8 @@ class PollFacts:
         if outcome is PollOutcome.SKIPPED:
             return
         if outcome is PollOutcome.SETTLED:
+            # An update can overtake the answer, which is then not stored. The next
+            # scan sees that update and starts the wait again, so nothing is lost.
             await self.settle(session)
         if session.kind is PollKind.BACKGROUND and session.has_unchecked_turn:
             await storage_call(save_checked_turn(self.store.registry, session))

@@ -13,7 +13,7 @@ from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.session_read_results import ReadStatus
 
 if typ.TYPE_CHECKING:
-    from ishiban import enrichment_candidates
+    from ishiban import enrichment_candidates, session_reads
     from ishiban.enrichment_commits import EnrichmentCommitDispatcher
     from ishiban.provider_sweep import ProviderSweep
 
@@ -45,9 +45,8 @@ class ProviderEnrichment:
             stale data cannot authorize a write.
         """
         scope = self.scope
-        result = await scope.reads.activity_result(
-            candidate.session_id, scope.projection
-        )
+        reads: session_reads.SessionReads = scope.reads
+        result = await reads.polled_activity(candidate.session_id, scope.projection)
         if result.status is not ReadStatus.AVAILABLE:
             scope.reads.events.activity_skipped(
                 scope.owner.provider_instance, candidate.session_id, result.status
