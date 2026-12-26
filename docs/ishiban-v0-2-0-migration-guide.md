@@ -211,7 +211,7 @@ quiet session at a time. There is nothing to configure.
 - Archived sessions are never checked. If one was archived while it looked
   active, that state is no longer repaired.
 - An idle session is no longer checked a day after its last message, unless it
-  still shows **Awaiting background** or has just finished a turn.
+  still shows native background work or has just finished a turn.
 - The log records `Native background probe unavailable` for each failed check,
   in place of a warning that counted a whole sweep. A rate limit records
   `operation=quiet_poll_pause category=rate_limited`. Change any log alert that

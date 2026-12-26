@@ -1,21 +1,19 @@
 """Check each finished turn once, from its stored evidence to its one poll."""
 
 import typing as typ
-from unittest import mock
 
 import msgspec
 import pytest
 import storage_support
-from quiet_poll_support import VirtualTime
-from test_quiet_poll_end_to_end import HOUR_MS, _entry, _seed
+from lody_process_support import create_fake_lody
+from quiet_collector_support import scan_and_poll
+from test_quiet_poll_end_to_end import HOUR_MS, STATUS_RESPONSE, _entry, _seed
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_polls import PollGeneration
 from ishiban.domain import Turn
 from ishiban.live_background_probe import epoch_ms
 from ishiban.public_projection import public_session
 from ishiban.quiet_queue import PROMPT_WAIT_SECONDS, PollKind, QuietQueue
-from ishiban.read_pacer import ReadPacer
 from ishiban.storage.quiet_rows import quiet_row
 
 if typ.TYPE_CHECKING:
@@ -101,56 +99,27 @@ async def test_a_turn_that_ends_before_the_first_scan_is_checked(
 
 @pytest.mark.asyncio
 async def test_a_checked_turn_is_not_checked_again_after_a_restart(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path,
 ) -> None:
     """A second collector knows which finished turn already had its check."""
-    time = VirtualTime()
-
-    async def sleep(delay: float) -> None:
-        """Stop the queue soon after the prompt check.
-
-        Raises
-        ------
-        TimeoutError
-            Past the horizon, as when the collector stops.
-        """
-        await time.sleep(delay)
-        if time.now > CHECK_HORIZON_SECONDS:
-            message = "The queue has run long enough."
-            raise TimeoutError(message)
-
+    executable, calls = create_fake_lody(tmp_path / "bin", STATUS_RESPONSE)
     entry = msgspec.structs.replace(_entry("s1"), last_message_at=epoch_ms())
-    probe = mock.AsyncMock(return_value=False)
     async with storage_support.opened_store(tmp_path) as store:
         generation = await store.begin_generation()
         await _seed(store, {"s1": entry})
         await _observe_turn(store, 2, generation, state="running")
         await _observe_turn(store, 3, generation, state="idle")
-        scans = []
-        for _ in range(2):
-            collector = Collector.primary(
-                store,
-                "w1",
-                options=CollectorOptions(
-                    github=False, poll_pacer=ReadPacer(lambda: time.now, sleep)
-                ),
-            )
-            collector.live_background.note_catalogue({"s1": entry})
-            scans.append(await collector.polls.scan(generation))
-            if len(scans) == 1:
-                monkeypatch.setattr(collector.live_background, "probe", probe)
-                with pytest.raises(TimeoutError, match="long enough"):
-                    await collector.polls.run(
-                        PollGeneration(
-                            number=generation,
-                            persist_native=mock.AsyncMock(),
-                            readers=collector._observer.readers,
-                        )
-                    )
+        scans = [
+            await scan_and_poll(store, executable, entry, horizon=CHECK_HORIZON_SECONDS)
+            for _ in range(2)
+        ]
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
         await _observe_turn(store, 4, generation, state="running")
         await _observe_turn(store, 5, generation, state="idle")
-        repeated = await collector.polls.scan(generation)
-    probe.assert_awaited_once()
+        repeated = await polls.scan(generation)
+    assert len(calls.read_text("utf-8").splitlines()) == 1, "Read the turn once."
     assert _is_checked_early(scans[0]), "The finished turn needs its check."
     assert not _is_checked_early(scans[1]), "Do not repeat the check."
     assert not _is_checked_early(repeated), "A replay of the same turn is not new."

@@ -11,6 +11,7 @@ Family recency and other reads use the same permits without the guard.
 """
 
 import contextlib
+import dataclasses as dc
 import typing as typ
 
 from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
@@ -27,27 +28,38 @@ class PollDeclinedError(Exception):
     """A poll lost its reason to read while it waited for a permit."""
 
 
+@dc.dataclass(slots=True)
+class PollAttempt:
+    """Say whether a poll got as far as a permit to start a process."""
+
+    has_started: bool = False
+
+
 class PollGate:
     """Hold the check of the one poll that is in progress."""
 
     def __init__(self) -> None:
         """Start without a poll, so a guarded read needs only its permit."""
         self._check: AdmissionCheck | None = None
+        self._attempt = PollAttempt()
 
     @contextlib.contextmanager
-    def checking(self, check: AdmissionCheck) -> cabc.Iterator[None]:
+    def checking(self, check: AdmissionCheck) -> cabc.Iterator[PollAttempt]:
         """Apply ``check`` to every guarded permit gained in this block.
 
         ``check`` raises ``PollDeclinedError`` to stop the read.
 
         Yields
         ------
-        None
-            For example, a poll's second CLI read is checked again.
+        PollAttempt
+            Its ``has_started`` stays false when the block returns without a
+            read, for example because the provider is disconnected. A poll's
+            second CLI read is checked again.
         """
         self._check = check
+        self._attempt = PollAttempt()
         try:
-            yield
+            yield self._attempt
         finally:
             self._check = None
 
@@ -55,6 +67,7 @@ class PollGate:
         """Run the current poll's check, which raises to decline."""
         if self._check is not None:
             await self._check()
+        self._attempt.has_started = True
 
     def guard(self, permits: asyncio.Semaphore) -> SharedAdmission:
         """Give a poll reader the shared permits behind this gate.

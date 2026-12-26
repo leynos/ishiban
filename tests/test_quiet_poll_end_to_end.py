@@ -3,12 +3,12 @@
 import asyncio
 import dataclasses as dc
 import typing as typ
-from unittest import mock
 
 import msgspec
 import pytest
 import storage_support
 from lody_process_support import create_fake_lody
+from quiet_collector_support import scan_and_poll
 from quiet_poll_support import VirtualTime
 from sqlalchemy import event as sql_event
 from test_collector_upstream_backoff import _exiting_lody
@@ -18,9 +18,9 @@ from ishiban.collector_polls import PollGeneration
 from ishiban.domain import CatalogueEntry
 from ishiban.live_background_probe import epoch_ms
 from ishiban.quiet_polls import RATE_LIMIT_PAUSE_SECONDS
-from ishiban.quiet_queue import BASE_WAIT_SECONDS, PollKind, PollOutcome
+from ishiban.quiet_queue import BASE_WAIT_SECONDS, PollKind
 from ishiban.quiet_selection import quiet_seconds
-from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
+from ishiban.read_pacer import READ_INTERVAL_SECONDS
 from ishiban.storage import Store
 from ishiban.storage.poll_facts import PollFacts
 from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
@@ -43,6 +43,26 @@ payload = json.dumps({
     "status": {"type": "idle"},
     "liveStatus": {"state": "running", "source": "machine"},
     "activeTurn": None,
+})
+"""
+
+# One synced, persisted observation in which Lody itself does not know the state.
+UNKNOWN_RESPONSE = """
+import json
+payload = json.dumps({
+    "ok": True,
+    "version": 1,
+    "workspaceId": "w1",
+    "session": {
+        "sessionId": args[-1],
+        "machineId": "m1",
+        "title": "s1",
+        "source": "persisted",
+        "state": "unknown",
+        "freshness": "synced",
+        "archived": False,
+        "activeTurns": [],
+    },
 })
 """
 
@@ -231,52 +251,29 @@ async def test_a_refused_observer_pauses_the_collectors_queue(
 
 @pytest.mark.asyncio
 async def test_a_settled_unknown_is_not_read_after_a_restart(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path,
 ) -> None:
-    """A second collector on the same journal keeps the final answer."""
-    time = VirtualTime()
-
-    async def sleep(delay: float) -> None:
-        """End the queue after a virtual hour.
-
-        Raises
-        ------
-        asyncio.CancelledError
-            Past the horizon, as when the collector stops.
-        """
-        await time.sleep(delay)
-        if time.now > HOUR_SECONDS:
-            raise asyncio.CancelledError
-
-    options = CollectorOptions(
-        github=False, poll_pacer=ReadPacer(lambda: time.now, sleep)
-    )
-    answer = mock.AsyncMock(return_value=PollOutcome.SETTLED)
+    """One real answer lasts for a second collector on the same journal."""
+    executable, calls = create_fake_lody(tmp_path / "bin", UNKNOWN_RESPONSE)
+    entry = _entry("s1")
     async with storage_support.opened_store(tmp_path) as store:
         generation = await store.begin_generation()
-        await store.catalogue(_entry("s1"), generation)
-        first = Collector.primary(store, "w1", options=options)
-        (session,) = (await first.polls.scan(generation)).sessions
-        monkeypatch.setattr(first.activity_enrichment, "enrich_session", answer)
-        first.live_background.note_catalogue({"s1": _entry("s1")})
-        with pytest.raises(asyncio.CancelledError):
-            await first.polls.run(
-                PollGeneration(
-                    number=generation,
-                    persist_native=mock.AsyncMock(),
-                    readers=first._observer.readers,
-                )
-            )
-        restarted = Collector.primary(store, "w1", options=options)
-        (kept,) = (await restarted.polls.scan(generation)).sessions
-        moved = msgspec.structs.replace(_entry("s1"), last_message_at=epoch_ms())
+        await store.catalogue(entry, generation)
+        scans = [
+            await scan_and_poll(store, executable, entry, horizon=HOUR_SECONDS)
+            for _ in range(2)
+        ]
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        moved = msgspec.structs.replace(entry, last_message_at=epoch_ms())
         await store.catalogue(moved, generation)
-        (changed,) = (await restarted.polls.scan(generation)).sessions
-    assert session.kind is PollKind.ACTIVITY, "Start from an unknown session."
-    assert not session.is_settled, "Nothing has been asked yet."
-    answer.assert_awaited_once()
-    assert kept.is_settled, "Remember the answer across collectors."
-    assert not changed.is_settled, "A newer message opens the question again."
+        scans.append(await polls.scan(generation))
+    assert scans[0].sessions[0].kind is PollKind.ACTIVITY, "Start from unknown."
+    assert [scan.sessions[0].is_settled for scan in scans] == [False, True, False], (
+        "Remember the answer until a newer message opens the question again."
+    )
+    assert len(calls.read_text("utf-8").splitlines()) == 1, "Ask Lody only once."
 
 
 @pytest.mark.asyncio

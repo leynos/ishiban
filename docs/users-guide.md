@@ -1141,15 +1141,20 @@ been quiet. For this it keeps one queue for each attached provider:
 - At most one check starts in any ten seconds, including after a restart or a
   reconnect.
 - After each check that finds nothing new, the next wait doubles, up to one
-  hour. A session that shows **Awaiting background** stays at ten minutes.
+  hour. The wait stays at ten minutes while Lody's own background work keeps
+  the **Awaiting background** label.
 - If Lody confirms that a session's state is unknown, the collector does not
   ask again until the session changes, even after a restart.
 - A session is also checked about a minute after a turn finishes. This
-  includes a turn that finished while the collector was not connected, once the
-  session list reports the session idle.
-- An idle session leaves the queue a day after its last message, unless it
-  still shows **Awaiting background**. If an older session is used again, it
-  still gets the one check after its turn finishes.
+  includes a turn that finished while the collector was not connected, if the
+  session list reports the session idle and its last message is recent. The
+  collector cannot tell when an older one finished, so it skips that check. If
+  the provider is away, the check waits for it.
+- An idle session leaves the queue a day after its last message, unless
+  Lody's own background work still keeps the **Awaiting background** label.
+  Schedules and automations also show that label, but they come from the
+  session list and need no check. If an older session is used again, it still
+  gets the one check after its turn finishes.
 - Archived sessions are never checked.
 - If Lody reports a rate limit, checks pause for five minutes. The log records
   `operation=quiet_poll_pause category=rate_limited`.
