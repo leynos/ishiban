@@ -12,6 +12,7 @@ from session_history_support import (
     observe_newer,
     revision_of,
     visible_history,
+    with_lookup_signal,
 )
 from storage_support import opened_store
 
@@ -86,14 +87,17 @@ async def _queued_child(
     """
     others = () if other == "child" else (other,)
     reads, revision = await child_reads(store, provider, others=others)
+    reads, has_looked = with_lookup_signal(reads)
     reader = SessionHistoryReader(reads)
     async with asyncio.timeout(10), asyncio.TaskGroup() as group:
         for name in ("child", other):
             group.create_task(reader.read(name, await revision_of(store, name)))
         await provider.is_full.wait()
+        # Both slot holders have finished their lookups, so only this one is left.
+        has_looked.clear()
         queued = group.create_task(reader.read("child", revision))
-        await asyncio.sleep(0.05)
         try:
+            await has_looked.wait()
             yield queued
         finally:
             provider.release.set()
