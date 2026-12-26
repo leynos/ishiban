@@ -12,14 +12,12 @@ from hypothesis import strategies as st
 from ishiban.domain import CatalogueFacts, ObservedSession, Turn
 from ishiban.enrichment_candidates import (
     MAX_RECENCY_PROBES,
-    MAX_UNKNOWN_ACTIVITY_PROBES,
     RecencyCandidate,
-    UnknownActivityCandidate,
     _rotating_page,
     reconcile_idle_contradiction,
     resolve_multi_session_families,
     select_recency_candidates,
-    select_unknown_activity_candidates,
+    unknown_activity_candidate,
 )
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 from ishiban.task_ownership import run_bounded_workers
@@ -47,36 +45,6 @@ def _facts(
         last_message_at=last_message_at,
         catalogue_idle=False,
         parent_session_id=parent_session_id,
-    )
-
-
-def test_unknown_candidates_prioritize_unarchived_and_recent() -> None:
-    """Unarchived recent unknown sessions sort ahead of archived ones."""
-    projections: list[dict[str, object]] = [
-        {"sessionId": "arch", "state": "unknown", "removed": False, "archived": True},
-        {"sessionId": "known", "state": "idle", "removed": False, "archived": False},
-        {"sessionId": "gone", "state": "unknown", "removed": True, "archived": False},
-        {"sessionId": "older", "state": "unknown", "removed": False, "archived": False},
-        {"sessionId": "newer", "state": "unknown", "removed": False, "archived": False},
-    ]
-    catalogue = [
-        CatalogueFacts(
-            session_id="arch",
-            is_archived=True,
-            last_message_at=9_000,
-            catalogue_idle=False,
-        ),
-        _facts("known", last_message_at=8_000),
-        _facts("gone", last_message_at=7_000),
-        _facts("older", last_message_at=1_000),
-        _facts("newer", last_message_at=5_000),
-    ]
-    selected = select_unknown_activity_candidates(
-        typed_enrichment_projections(projections), catalogue
-    )
-    assert [item.session_id for item in selected] == ["newer", "older", "arch"], (
-        "Unknown candidates must skip known or removed rows and prefer "
-        "unarchived recent sessions."
     )
 
 
@@ -229,31 +197,21 @@ def test_reconcile_idle_contradiction_clears_orphaned_running_turn() -> None:
     )
 
 
-def test_unknown_candidates_prioritize_sidecar_active_overlays_first() -> None:
-    """Sessions showing active via sidecar overlay sort ahead of newer unknowns."""
-    projections: list[dict[str, object]] = [
-        {"sessionId": "newer", "state": "unknown", "removed": False},
-        {"sessionId": "stale-sidecar", "state": "unknown", "removed": False},
-    ]
-    catalogue = [
-        _facts("newer", last_message_at=9_000),
-        CatalogueFacts(
-            session_id="stale-sidecar",
-            is_archived=False,
-            last_message_at=1_000,
-            catalogue_idle=True,
-            parent_session_id=None,
-        ),
-    ]
-    selected = select_unknown_activity_candidates(
-        typed_enrichment_projections(projections),
-        catalogue,
-        prioritized_ids=frozenset({"stale-sidecar"}),
+def test_unknown_candidate_carries_the_catalogue_idle_status() -> None:
+    """The idle evidence that guards a commit comes from the catalogue row."""
+    (projection,) = typed_enrichment_projections([
+        {"sessionId": "stale", "state": "unknown", "removed": False}
+    ])
+    idle = CatalogueFacts(
+        session_id="stale",
+        is_archived=False,
+        last_message_at=1_000,
+        catalogue_idle=True,
+        parent_session_id=None,
     )
-    assert [item.session_id for item in selected] == ["stale-sidecar", "newer"], (
-        "Prioritized sidecar-active unknowns must sort first."
-    )
-    assert selected[0].catalogue_idle is True, (
+    candidate = unknown_activity_candidate(projection, idle)
+    assert candidate is not None, "An unknown projection needs a candidate."
+    assert candidate.catalogue_idle is True, (
         "Catalogue idle status must propagate onto the candidate."
     )
 
@@ -306,21 +264,13 @@ def test_rotating_pages_visit_every_eligible_candidate(
 
 @hyp.given(candidate_count=st.integers(0, 140), start_at=st.integers(0, 500))
 @hyp.settings(max_examples=40)
-def test_selector_pages_rotate_over_both_enrichment_queues(
+def test_selector_pages_rotate_over_the_recency_queue(
     candidate_count: int, start_at: int
 ) -> None:
     """Check that bounded public selectors reach every eligible member."""
     catalogue = _selector_catalogue(candidate_count)
     projections = typed_enrichment_projections(
         {"sessionId": row.session_id, "state": "unknown"} for row in catalogue
-    )
-    activity_ids = _visited_selector_ids(
-        lambda offset: select_unknown_activity_candidates(
-            projections, catalogue, start_at=offset
-        ),
-        candidate_count,
-        MAX_UNKNOWN_ACTIVITY_PROBES,
-        start_at,
     )
     recency_ids = _visited_selector_ids(
         lambda offset: select_recency_candidates(
@@ -331,9 +281,6 @@ def test_selector_pages_rotate_over_both_enrichment_queues(
         start_at,
     )
     expected = {row.session_id for row in catalogue}
-    assert activity_ids == expected, (
-        "A complete rotation must visit every activity candidate."
-    )
     assert recency_ids == (expected if candidate_count >= 2 else set()), (
         "Recency rotation must visit every eligible family member."
     )
@@ -358,9 +305,7 @@ def _selector_catalogue(count: int) -> list[CatalogueFacts]:
 
 
 def _visited_selector_ids(
-    select: cabc.Callable[
-        [int], list[UnknownActivityCandidate] | list[RecencyCandidate]
-    ],
+    select: cabc.Callable[[int], list[RecencyCandidate]],
     count: int,
     page_size: int,
     start_at: int,

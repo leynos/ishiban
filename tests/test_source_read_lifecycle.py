@@ -12,20 +12,16 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from quiet_poll_support import VirtualTime
 from storage_support import opened_store
-from test_collector_enrichment import _metadata_envelope
 from test_source_supervision import _event, _Pacing, _pair_options, _Source, _wait
 
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_health import SourceHealth
-from ishiban.enrichment_candidates import MAX_UNKNOWN_ACTIVITY_PROBES
-from ishiban.enrichment_readers import provider_only_readers
 from ishiban.observation import SourceDiagnostic
 from ishiban.session_reads import ReadCapabilities
 from ishiban.source_refresh import RefreshSink
-from ishiban.source_supervision import AdditionalSource, SourceSupervision
-from ishiban.source_workers import build_worker
 from ishiban.task_ownership import (
     ReadGroup,
     cancel_and_reap,
@@ -86,6 +82,7 @@ async def test_refusal_stops_only_its_own_reads(
     options = dc.replace(
         _pair_options(primary, peer, pacing, budget),
         provider_readers={("local", peer.workspace): activity},
+        poll_pacer=VirtualTime().pacer(),
     )
     async with opened_store(tmp_path) as store, contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(cache.close)
@@ -118,37 +115,6 @@ async def test_refusal_stops_only_its_own_reads(
         assert probe.cancelled.is_set(), "Shutdown drains the final peer read."
         assert not budget.locked(), "Shutdown must return the shared permit."
         assert not cache._writers, "Cancelled reads must release their writer tokens."
-
-
-@pytest.mark.asyncio
-async def test_first_peer_page_excludes_competing_unknown_sessions(
-    tmp_path: Path,
-) -> None:
-    """A full page of earlier primary IDs cannot displace the sole local read."""
-    peer = _Source("remote")
-    source = AdditionalSource("local", peer.workspace, peer.ports)
-    activity = mock.AsyncMock(return_value=None)
-    options = CollectorOptions(
-        github=False,
-        supervision=SourceSupervision(additional_sources=(source,)),
-        provider_readers={
-            ("local", peer.workspace): ReadCapabilities(activity=activity)
-        },
-    )
-    async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        for sequence in range(1, MAX_UNKNOWN_ACTIVITY_PROBES + 2):
-            await store.ingest(
-                _metadata_envelope(f"!legacy-{sequence}", sequence), generation
-            )
-        primary = Collector.primary(store, "selector", options=options)
-        worker = build_worker(primary, source)
-        worker.generation = await worker.scope.lifecycle.begin_generation()
-        await worker.reconcile(await peer.discover())
-        await worker.activity_enrichment.enrich_once(
-            worker.generation, readers=provider_only_readers()
-        )
-        activity.assert_awaited_once_with("child", mock.ANY)
 
 
 @pytest.mark.asyncio
@@ -271,8 +237,8 @@ async def test_refusal_suspends_per_session_probes(tmp_path: Path) -> None:
                 await cancel_and_reap(tasks)
             resumed = collector._source_tasks(None, SourceHealth())
             try:
-                assert len(resumed) == 4, (
-                    "A ready generation restores all four workers."
+                assert len(resumed) == 3, (
+                    "A ready generation restores all three workers."
                 )
             finally:
                 await cancel_and_reap(resumed)

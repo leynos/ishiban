@@ -159,11 +159,11 @@ Register other instances separately as described in
 [source supervision](#source-supervision).
 
 Set `CollectorOptions(auxiliary_tasks=False)` to run catalogue refresh without
-native sweeps, stale-active repair or activity enrichment. This setting leaves
-the catalogue's own background lookup unchanged. By default all three loops run
-for Lody. Supplying `source_ports` never enables Lody probes. Registered
-provider readers can run native sweeps and activity enrichment when auxiliary
-tasks are enabled. Stale-active repair remains Lody-only.
+quiet-session polls or recency enrichment. This setting leaves the catalogue's
+own background lookup unchanged. By default both loops run for Lody. Supplying
+`source_ports` never enables Lody reads. Registered provider readers can still
+answer polls for activity and native status when auxiliary tasks are enabled.
+Stale-active repair remains Lody-only.
 
 Pass an `OfflineCatalogue` callable as `SourcePorts.offline_catalogue` when the
 source can read its own cache without contacting its provider.
@@ -182,8 +182,8 @@ failure or cancellation, the writer reports only acknowledged rows before
 releasing the lock. Only a fully published complete page can replace sweep
 membership. Sanitize diagnostics at the source. Wrap the entire live observer
 context with `stream_failure_guard` so late transport failures get a fixed
-public message. Fence older reads and suspend native and stale-active sweeps
-for touched rows until complete discovery. Omitted rows keep their previous
+public message. Fence older reads and suspend native and stale-active polls for
+touched rows until complete discovery. Omitted rows keep their previous
 eligibility. A complete empty catalogue remains distinct from failure. Validate
 workspace and unique identities before background lookups or publication.
 
@@ -283,24 +283,24 @@ before releasing the permit, including the unbounded Cuprum reap documented in
 the permit. While refused, reserve the next poll time before starting the read.
 The monotonic deadline belongs to the source and survives observer generation
 changes. Bind targeted readers by exact instance and upstream workspace. Each
-additional observer starts its own sweeps after readiness and drains them
-before backoff. The primary excludes all attached instances from its retained
-peer schedule. The workers share the same four-reader budget. See
+additional observer starts its own polls after readiness and drains them before
+backoff. The primary excludes all attached instances from its retained peer
+schedule. The workers share the same four-reader budget. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md).
 
-`collector_wiring._source_budgets` divides targeted slots among the default CLI
-and configured activity, recency or background readers. Count each instance
-once, including retained owners without a live observer. A sole owner keeps all
-four slots. Two get two each. Three get two, one and one in configuration
-order, starting with the default CLI when enabled. With four or more owners
-each can queue one read on the shared semaphore.
+`source_budgets` in `ishiban/source_budgets.py` divides targeted slots among
+the default CLI and configured activity, recency or background readers. Count
+each instance once, including retained owners without a live observer. A sole
+owner keeps all four slots. Two get two each. Three get two, one and one in
+configuration order, starting with the default CLI when enabled. With four or
+more owners each can queue one read on the shared semaphore.
 
 `_SourceAdmission` acquires a local slot before entering the shared queue. Pass
 this same gate to all primary sweepers and select each peer's gate after
 resolving ownership in `SessionReads`. The 45-second deadline includes both
 waits. Cancellation during the second wait releases the first slot. A shielded
-loader keeps both slots until it exits. The native page stays bounded at 64
-candidates per observer, with excess requests waiting locally.
+loader keeps both slots until it exits. Each observer polls one session at a
+time, so its polls hold at most one slot.
 
 If a configured workspace conflicts with the stored identity,
 `SourceJournal.begin_generation` commits a `disabled` phase and a fixed
@@ -614,8 +614,8 @@ to copy the outer mapping. Treat nested values as immutable. See
 
 The guard in `tests/test_policy_imports.py` rejects storage and SQLAlchemy
 imports in `session_reads`, `session_read_fence`, `session_read_results`,
-`activity_resolution`, `provider_sweep` and `native_sweep_batch`. The ownership
-and read ports translate storage faults at their adapter boundaries.
+`activity_resolution`, `provider_sweep` and `native_probe`. The ownership and
+read ports translate storage faults at their adapter boundaries.
 
 Construct `AgentDetailsResource(reader)` in `ishiban/inspector_api.py` and
 `SessionRecencyResource(reader)` in `ishiban/session_recency_api.py` with the
@@ -714,6 +714,53 @@ the legacy journal as `legacy=` to `ActivityCache.remember` for a generation
 recheck under the sidecar writer lock. It returns `True` for an accepted save
 and `False` for a rejected revision or generation.
 
+#### Quiet-session polls
+
+`ishiban collect` checks quiet sessions through one paced queue. See
+[ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md#2026-12-26-paced-queue-for-quiet-sessions)
+for the rules. Each module owns one part:
+
+- `ishiban/quiet_queue.py` is pure. `QuietQueue` holds the order, the waits and
+  the final answers. `replace` takes the latest scan, `next_due` names a
+  session, and `finish` takes the `PollOutcome`. It uses monotonic seconds that
+  the caller supplies.
+- `ishiban/quiet_selection.py` is pure. `quiet_session` picks the one `PollKind`
+  that can help a stored `QuietRow`, or none. `PollRoutes` lists the providers
+  that can answer each kind.
+- `ishiban/storage/quiet_rows.py` loads the rows. Its query excludes archived
+  and removed sessions, so no later rule has to.
+- `ishiban/read_pacer.py` holds the pace. `ReadPacer` takes a clock and a sleep
+  function.
+- `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the queue and the
+  pacer, and `note_rate_limit` pauses them.
+- `ishiban/collector_polls.py` connects the loop to the services.
+  `CollectorPolls.run` takes one `PollGeneration`.
+
+Build `CollectorPolls` once for each collector and keep it across generations.
+A new pacer for each generation would let every reconnect start a read early.
+Peers build their own in `source_workers.build_worker`, because each has its
+own upstream limit.
+
+Every CLI process that a poll starts needs its own slot. A poll that confirms a
+contradiction starts a second process, so wrap that reader in
+`paced_idle_reader`, which calls `ReadPacer.follow_on`. If you add a kind of
+poll, do the same for any later process it starts.
+
+`ObserverGeneration` calls `on_rate_limit` when a `SourceDiagnostic` has
+`is_rate_limited` set. `LodySource` sets it from the sanitized headline. A
+source with another transport must set it for its own rate limits.
+
+The queue does not cover the catalogue, family recency or on-demand reads. Do
+not add another periodic sweep over sessions. Give the queue a new `PollKind`
+instead.
+
+Pass `CollectorOptions(poll_pacer=ReadPacer(clock, sleep))` to control time in
+a test. `VirtualTime` in `tests/quiet_poll_support.py` supplies both, and
+`probe_all`, `reconcile_all` and `enrich_unknown` call one service for every
+session it admits, without the queue. `tests/test_quiet_queue.py` and
+`tests/test_quiet_polls.py` hold the properties for order, waits and pace.
+`tests/test_quiet_poll_end_to_end.py` runs real child processes.
+
 #### Collector publication
 
 A custom `CollectorOptions.live_sweeper_factory` accepts named arguments
@@ -722,9 +769,9 @@ construction. Supply owner reads, an ownership predicate and a separate
 `PublishNative` command. A standalone sweeper without owner reads has no
 durable execution basis.
 
-`NativePublisher` in `ishiban/native_sweep_batch.py` accepts one
-`NativeUpdate`. For peer results, bind `ProviderSweep.persist_background` to the
-`PublishNative` callback returned by `native_publisher(store)` in
+`NativePublisher` in `ishiban/native_probe.py` accepts one `NativeUpdate`. For
+peer results, bind `ProviderSweep.persist_background` to the `PublishNative`
+callback returned by `native_publisher(store)` in
 `ishiban/storage/session_queries.py`. The sweep supplies the captured owner and
 generation to the command. A rejected commit leaves the tracker unchanged.
 
@@ -1320,22 +1367,20 @@ collector, which no longer selects URLs locally. A partial GitHub lookup
 retains cached workflow and branch facts for PRs without a fresh record but
 clears their unverified CodeRabbit review flag. Successful sibling records
 replace their cache entries. `ishiban/collector_wiring.py` owns
-`CollectorOptions`, including the injectable GitHub transport and separate
-refresh and native sweep pacing sleeps, and the state-directory lock. Construct
+`CollectorOptions`, including the injectable GitHub transport, the refresh
+sleep and the separate poll pacer, and the state-directory lock. Construct
 `Collector.primary(store, workspace, options=...)` to pass these collaborators.
 `ishiban/storage/collector_boundary.py` translates database operational
 failures through `storage_call` into the neutral `StorageUnavailableError`.
 `ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
 storage writes (generation and lifecycle, ingestion, and catalogue and health
-writes) and reports bounded retry warnings. It also owns the 90-second native
-live-status sweep cadence (`run_live_sweeps`,
-`LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
-retry through `RefreshLoop`. Inject the refresh callback, sleep function and
-failure callback so that pacing stays independent of health publication.
-`ishiban/observer_backoff.py` owns the reconnect delay between observer
-generations: `ObserverBackoff` takes an injected monotonic clock and random
-source, and the collector owns the sleep. It is scoped to that one decision;
-storage retries keep their own 30-second cap in `collector_retry.py`.
+writes) and reports bounded retry warnings. It also owns periodic catalogue
+refresh pacing and retry through `RefreshLoop`. Inject the refresh callback,
+sleep function and failure callback so that pacing stays independent of health
+publication. `ishiban/observer_backoff.py` owns the reconnect delay between
+observer generations: `ObserverBackoff` takes an injected monotonic clock and
+random source, and the collector owns the sleep. It is scoped to that one
+decision; storage retries keep their own 30-second cap in `collector_retry.py`.
 `ObserverBackoff.outcome_counts` returns saturating, fixed-label, process-local
 counts of `refusal`, `plain_exit` and `healthy_reset`, matching the
 `DefaultBranchCache.outcome_counts` pattern and the ADR 0011 contract: they are
@@ -1447,8 +1492,8 @@ latest turn, identity to retire and optional active replacement.
 `hasBackgroundTask` evidence—combining `ishiban/background_tasks.py`
 (`lody automation list` with graceful degradation when the local daemon is
 stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
-(bounded periodic `lody session status` sweeps over recent non-terminal idle
-sessions to detect remote-machine out-of-turn native background work)—to
+(a `lody session status` read when the queue reaches a recent, non-terminal
+idle session, to detect remote-machine out-of-turn native background work)—to
 `awaiting_background` at public projection time without overwriting durable
 observer state or altering sidecar eligibility. `is_stale_active_projection`
 identifies non-removed active projections (`running`, `pending`, or `waiting`)
@@ -1462,29 +1507,27 @@ session's execution watermark has not moved on.
 two quiet enrichment operations. Its `enrichment_commit.py` helper finalizes
 quiet projection, turn, event and cursor writes in one transaction and owns the
 typed committed, duplicate and declined outcomes plus generation and
-duplicate-stream lookups; only these collector-owned writers reuse it.
-Collector activity and family-recency sweeps use the pure candidate builders in
+duplicate-stream lookups; only these collector-owned writers reuse it. Activity
+polls and family-recency sweeps use the pure candidate builders in
 `ishiban/enrichment_candidates.py`. They share the collector's four-slot
 semaphore with native and stale-active reads. `make_lody_semaphore` in
 `ishiban/activity_enrichment.py` constructs this shared budget.
-`LazyActivityOptions` carries it into owned observers; native batches use the
+`LazyActivityOptions` carries it into owned observers; native probes use the
 same semaphore, and idle-status checks acquire it for each CLI read. Both
 status readers use `session_status.py` for the bounded, option-safe CLI read and
-`session_status_decode.py` for identity-bound facts. Native sweeps retain
-typed outcomes and aggregate fixed failure categories. The candidate module's
+`session_status_decode.py` for identity-bound facts. Native probes retain
+typed outcomes and log fixed failure categories. The candidate module's
 `recency_matches_activity_watermark` check is used by candidate selection
 alongside the persisted `recencyCheckedMessageAt` timestamp; a collector
 restart therefore cannot mark newer catalogue messages as already checked. Its
 private session ID check admits string identities consistently across candidate
-selection. `ishiban/enrichment_sidecar.py` owns the legacy sidecar overlay used
-only to prioritize unknown candidates; other collector work does not reuse it.
-The storage enrichment writer shares envelope validation for persisted
-observations and a private projection guard for unknown-activity and recency
-commits. The guard rejects removed rows and execution watermarks that advanced
-while a read was in flight. Incomplete unavailable reads cannot stop other
-sweep members, and a targeted read without a latest turn cannot erase a stored
-failed outcome. A quiet execution change advances `lastActivityEventId` and
-makes confirmed recency provisional when it resolves activity. A persisted
+selection. The storage enrichment writer shares envelope validation for
+persisted observations and a private projection guard for unknown-activity and
+recency commits. The guard rejects removed rows and execution watermarks that
+advanced while a read was in flight. Incomplete unavailable reads cannot stop
+other sweep members, and a targeted read without a latest turn cannot erase a
+stored failed outcome. A quiet execution change advances `lastActivityEventId`
+and makes confirmed recency provisional when it resolves activity. A persisted
 `unknown` snapshot that changes turn evidence keeps the ADR 004 public
 watermark but advances the private `_enrichmentEvidenceEventId` fence and clears
 `recencyChecked`. `projection_evidence` validates this fence and falls back to
@@ -1511,65 +1554,48 @@ context serves collector-owned targeted observations only. Active observations
 use tuples in plans. The adapter keeps raw legacy values outside those typed
 decisions instead of decoding an entire saved projection.
 
-Injected `CollectorEnricher.enrich_once` readers use the same captured evidence
-as owned readers. `read_activity` accepts the session ID, public activity
-watermark and private enrichment fence. `read_show` accepts the session ID,
-public watermark and a `ShowReadEvidence` value containing message time,
-private fence and message revision. The adapter forwards these values unchanged
-so tests and alternate readers cannot bypass the production cache boundary.
+Injected `CollectorEnricher` readers use the same captured evidence as owned
+readers. `read_activity` accepts the session ID, public activity watermark and
+private enrichment fence. `read_show` accepts the session ID, public watermark
+and a `ShowReadEvidence` value containing message time, private fence and
+message revision. The adapter forwards these values unchanged so tests and
+alternate readers cannot bypass the production cache boundary.
 
-Candidate selection rotates through more than 64 stale sessions across sweeps,
-including when earlier reads stay unavailable. A newer catalogue revision
-revokes a targeted read's eligibility before commit. The guarded write
-preserves the latest committed title, machine and archive facts.
+A newer catalogue revision revokes a targeted read's eligibility before commit.
+The guarded write preserves the latest committed title, machine and archive
+facts.
 
 The reconciler keys its bounded `LazyActivity` cache by catalogue revision as
 well as session and execution watermark; a rejected read cannot be reused when
 a later catalogue restores eligibility. Ordinary API lazy reads keep their
-existing cache keys and TTLs. The worker passes its generation-owned reader into
-`_reconcile_once`, which binds the cache key to the same catalogue revision
-used for candidate selection after the storage snapshot. Public
-`reconcile_once` creates and closes a fresh reader for a standalone sweep. On
-disconnect, the collector reaps an in-flight targeted child before beginning
-another generation. `ishiban/storage/enrichment_writer.py` provides the store
-operation. It retains the store's write lock and transaction around the
-projection check and journal write, preserves the latest committed title,
-machine and archive facts, and keeps the collector generation fence. A synced
-targeted read without `latestTurn` is insufficient to replace a stored failed
-latest turn. The pure `reconcile_targeted_evidence` rule in
-`ishiban/runtime_evidence.py` returns `None` in that case and retains each
-non-`None` prior machine, title and archive value. The transaction declines
-that write and leaves the journal cursor and failed outcome intact. This guard
-applies only to stale-active reconciliation. Ordinary persisted observer events
-keep their existing merge policy. Active observations use tuples in plans. The
-adapter keeps raw legacy values outside those typed decisions instead of
-decoding an entire saved projection.
+existing cache keys and TTLs. `owned_reader` opens one reader for a generation.
+`reconcile_session` binds its cache key to the catalogue revision that it
+captured before the storage read. On disconnect, the collector reaps an
+in-flight targeted child before beginning another generation.
+`ishiban/storage/enrichment_writer.py` provides the store operation. It retains
+the store's write lock and transaction around the projection check and journal
+write, preserves the latest committed title, machine and archive facts, and
+keeps the collector generation fence. A synced targeted read without
+`latestTurn` is insufficient to replace a stored failed latest turn. The pure
+`reconcile_targeted_evidence` rule in `ishiban/runtime_evidence.py` returns
+`None` in that case and retains each non-`None` prior machine, title and
+archive value. The transaction declines that write and leaves the journal
+cursor and failed outcome intact. This guard applies only to stale-active
+reconciliation. Ordinary persisted observer events keep their existing merge
+policy. Active observations use tuples in plans. The adapter keeps raw legacy
+values outside those typed decisions instead of decoding an entire saved
+projection.
 
 `LazyActivityOptions` groups the reader's subprocess time limit and
 persisted-unknown policy. It is scoped to that reader's construction; the
 stale-active factory selects the policy before cache or process work begins.
 
-Each reconciler worker clears its catalogue readiness after closing its
-generation-scoped reader. The next worker waits for a catalogue published after
-the previous worker exits. A catalogue published before the new worker starts
-remains ready.
-
-`StaleActiveScheduler` in `ishiban/stale_active_scheduler.py` owns every wait
-and its `published` signal holds that readiness. The reconciler sets the signal
-in `note_catalogue`, passes its sweep to `run`, and clears the signal when the
-worker ends. `run` waits for the first catalogue and clears the signal as each
-sweep starts. A catalogue published during a sweep or a pause therefore starts
-the next sweep before the 60 seconds are up. A storage retry can also start
-early for this reason. Each publication ends at most one pause. A sweep itself
-never reads or changes the signal.
-
-`CollectorReaders` composes the scheduler and passes it as
-`StaleActiveOptions.scheduler`. Give each reconciler its own scheduler.
-`StaleActiveScheduler(sleep)` replaces the pause and so ignores publications.
+`CollectorPolls.run` clears the idle catalogue rows when its generation ends.
+The next generation can repair a session only after its own first catalogue.
 
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
-only for stale-active clearing. It accepts a persisted `unknown` observation,
+only for collector polls. It accepts a persisted `unknown` observation,
 whereas ordinary `LazyActivity` reads reject it. Pass `catalogue_revision` to
 `LazyActivity.read_outcome(session_id, revision, *, catalogue_revision=None)`
 only for reconciliation: that opt-in uses a three-part cache key and returns
@@ -1585,45 +1611,35 @@ event time.
 The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
 containing the sweeper's `publication_scope`. Catalogue publication updates the
 native and stale-active revisions under that one private lock before either
-worker can commit another result. The collector starts `run_forever` after the
-observer is ready, wrapping it in `observed_task` from
+worker can commit another result. The collector starts its polls after the
+observer is ready, wrapping them in `observed_task` from
 `ishiban/task_ownership.py`: that helper starts the task, and on an unexpected
 failure logs one fixed message naming the task label and exception class while
 skipping cancelled tasks, so `cancel_and_reap` cannot swallow the reason.
 `TargetedReader` is the protocol for a generation-owned typed reader, and
 `ReaderFactory` is its zero-argument factory alias. The protocol lives in
 `ishiban/stale_active_read.py` beside the outcomes that a reader returns. The
-reconciler depends on the protocol; tests inject a factory. Pass
-`StaleActiveScheduler(sleep)` for deterministic retry tests;
-`tests/test_stale_active_wake.py` covers the default pause. Each direct sweep
-creates and closes one reader; `run_forever` shares one reader only within its
-generation. A `SessionReader` returns typed evidence; unavailable and
-ineligible results have separate aggregate counts and neither commits a
-projection. The reconciler passes store calls through `storage_call`, so its
-scheduler catches only the neutral `StorageUnavailableError`. The two bounded
-workers share the semaphore with collector enrichment. They confirm
-catalogue-idle contradictions through `lody session status` before normalizing
-orphaned turns; an unavailable idle confirmation skips the write so a later
-sweep can retry. The store composes `StoreEnrichment` with its existing engine,
-write lock, and journal writer, and `Store.reconcile_stale_observation` returns
-typed `Committed` or `Rejected` results from
-`ishiban/storage/enrichment_writer.py`. The collaborator owns the targeted
-transaction while the store remains the public API and sole owner of those
-resources.
+reconciler depends on the protocol; tests inject a factory. A `SessionReader`
+returns typed evidence; unavailable and ineligible results have separate
+aggregate counts and neither commits a projection. The reconciler passes store
+calls through `storage_call`, so the poller catches only the neutral
+`StorageUnavailableError`. It confirms catalogue-idle contradictions through
+`lody session status` before normalizing orphaned turns; an unavailable idle
+confirmation skips the write so a later poll can retry. The store composes
+`StoreEnrichment` with its existing engine, write lock, and journal writer, and
+`Store.reconcile_stale_observation` returns typed `Committed` or `Rejected`
+results from `ishiban/storage/enrichment_writer.py`. The collaborator owns the
+targeted transaction while the store remains the public API and sole owner of
+those resources.
 
-Use `select_stale_active_candidates` for one bounded page of typed
-`CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
-`snapshot_candidate_projections` decodes a public snapshot's saved JSON into
-those typed inputs, and the Lody adapter `idle_catalogue_rows` in
-`ishiban/live_background_probe.py` translates wire catalogue rows into
-domain-shaped `IdleCatalogueRow` values before the collector passes them to
-`StaleActiveReconciler.note_catalogue`, so the wire shape stops at the adapter.
-`StaleActiveCandidate` records the expected execution watermark.
-`CandidatePlanner.advance_next_page` rotates later eligible rows into
-subsequent pages, then stably puts unarchived work first within each page.
-`ProjectionEvidence` and `is_stale_active_projection` decide stale runtime
-policy; the storage adapter `projection_evidence` validates saved JSON keys,
-including the legacy watermark through `projection_activity_watermark`.
+`stale_active_candidate` turns one typed `CandidateProjection` into a
+`StaleActiveCandidate`, which records the expected execution watermark and
+private fence. The Lody adapter `idle_session_ids` in
+`ishiban/live_background_probe.py` reduces wire catalogue rows to the IDs that
+`StaleActiveReconciler.note_catalogue` needs, so the wire shape stops at the
+adapter. `ProjectionEvidence` and `is_stale_active_projection` decide stale
+runtime policy; the storage adapter `projection_evidence` validates saved JSON
+keys, including the legacy watermark through `projection_activity_watermark`.
 `ReconcileStamp` captures the generation, expected watermark and time in
 `ishiban/enrichment_envelopes.py`; `build_reconcile_envelope` in
 `ishiban/storage/stale_reconciliation.py` reuses that value and delegates to
@@ -1632,31 +1648,29 @@ and quiet backfills share one deterministic stream-identity builder.
 `stale_active_read.py` classifies each typed read into an eligible observation
 or fixed rejection reason; `stale_active_diagnostics.py` counts rejections and
 logs without session identities. The reconciler retains the commit and
-publication fence. `StaleActiveScheduler` owns periodic pacing and retry while
-the reconciler owns the catalogue revision and commit fence. A sweep compares
-that revision before each read, so a new catalogue stops the remaining reads,
-and again inside the publication scope, so no older result is committed.
+publication fence. It compares the catalogue revision before the read and again
+inside the publication scope, so no result from an older catalogue is committed.
 
 The guarded store write returns a typed `ReconcileResult`: `Committed` carries
 the new journal cursor, while `Rejected` names one of `missing`, `not_stale`, or
 `refused_preserved_evidence`. Counting each write-rejection reason separately
 keeps the cause visible instead of folding it into an opaque no-op.
 
-Search `operation=stale_active_reconcile` for one aggregate diagnostic per
-sweep, including an empty or aborted pass. The fixed `unavailable`,
-`ineligible`, `not_synced`, `catalogue_changed`, `rejected`, `missing`,
-`not_stale`, `refused_preserved_evidence`, `committed` and `aborted` counters
-distinguish rejected reads from accepted commits. `rejected` totals every
-declined guarded write and is broken down by its three fixed reasons.
-`aborted=True` marks a pass that raised before it could finish. The scheduler
-re-raises the defect without logging it; the owning task's `observed_task`
-callback in `ishiban/task_ownership.py` records exactly one
-`operation=collector_aux_task outcome=aborted task=stale_active
+Search `operation=stale_active_reconcile` for one diagnostic per repair,
+including an ineligible or aborted one. The fixed `unavailable`, `ineligible`,
+`not_synced`, `catalogue_changed`, `rejected`, `missing`, `not_stale`,
+`refused_preserved_evidence`, `committed` and `aborted` counters distinguish
+rejected reads from accepted commits. `rejected` totals every declined guarded
+write and is broken down by its three fixed reasons. `aborted=True` marks a
+repair that raised before it could finish. The poller re-raises the defect
+without logging it; the owning task's `observed_task` callback in
+`ishiban/task_ownership.py` records exactly one
+`operation=collector_aux_task outcome=aborted task=quiet_polls
 error_class=<ClassName>`
 ERROR before the reaper collects the task. These bounded counts and elapsed
 milliseconds contain no session, workspace, generation, transcript, or
-exception identity. Storage outages retain one fixed warning and retry after
-the scheduled interval.
+exception identity. Storage outages retain one fixed warning and retry at the
+next slot.
 
 `ishiban/background_schedule_policy.py` owns pure, immutable `ScheduleScan`
 state, page continuation checks, retained match bounds and `ScheduleAdvance`
@@ -1689,40 +1703,34 @@ catalogue ID set also discards the pending verification. On collector restart,
 `storage/background_sources.py` validates saved rows before
 `BackgroundTaskTracker.hydrate_from_sources` restores automation, schedule and
 native memberships independently. The tracker retains each source until its
-next successful read. Native sweeps rotate through eligible sessions, with at
-most 64 status requests per sweep. The sweeper owns a private lock and its
+next successful read. The sweeper owns a private lock and its
 `publish_catalogue` method serializes catalogue and native publication. Load
 peer rows and retained catalogue facts under that lock so the schedule includes
 native commits made before publication. For complete pages,
 `BackgroundTaskTracker.sources_for` previews the proposed lookup while
 resolving rows. Only after all writes succeed does the tracker accept the new
 membership, availability and scan progress. Partial pages exclude touched
-sessions from both sweeps before loading facts and retain the last complete
-background lookup. A status read from an older catalogue revision is discarded
-before publication. If a complete page fails to load peers or facts, or a write
-fails after some rows have committed, `publish_catalogue` invalidates the
-cached entries and advances the native revision. Its `after_failure` callback
-advances the stale-active revision before the lock is released and the error
-propagates. Both readers discard in-flight decisions until a complete refresh
-supplies new candidates. On success, `after_publish(schedule)` runs under the
-same lock after the sweeper records the snapshot. The storage writer applies a
-native provenance change against the current nonremoved projection inside its
-write transaction, preserving newer observer title, machine and archive facts.
-Only confirmed persisted-idle status can establish native background work. Pure
-candidate selection, rotation and the domain-shaped `LiveStatusCandidate` live
-in `background_policy.py`; the Lody adapter translates wire sessions into those
-candidates. `native_status_reader.py` owns the single bounded typed status read,
-`read_native_status_outcome`, and never logs per-session failure detail;
-`native_sweep_batch.py` owns the probe workers and the aggregate warnings. It
-gives `run_bounded_workers` the page with `LIVE_STATUS_CONCURRENCY`, which is
-four, so only active probes queue for a permit. A whole page of waiting probes
-could use up the time limit of a metadata or activity read that arrives later.
+sessions from native and stale-active polls before loading facts and retain the
+last complete background lookup. A status read from an older catalogue revision
+is discarded before publication. If a complete page fails to load peers or
+facts, or a write fails after some rows have committed, `publish_catalogue`
+invalidates the cached entries and advances the native revision. Its
+`after_failure` callback advances the stale-active revision before the lock is
+released and the error propagates. Both readers discard in-flight decisions
+until a complete refresh supplies new candidates. On success,
+`after_publish(schedule)` runs under the same lock after the sweeper records
+the snapshot. The storage writer applies a native provenance change against the
+current nonremoved projection inside its write transaction, preserving newer
+observer title, machine and archive facts. Only confirmed persisted-idle status
+can establish native background work. `background_policy.py` classifies the
+decoded facts. `native_status_reader.py` owns the single bounded typed status
+read, `read_native_status_outcome`, and never logs per-session failure detail;
+`native_probe.py` runs one probe and logs its fixed failure category.
 `live_background_probe.py` retains the current catalogue and applies guarded
-membership changes. `collector_retry.py` owns storage retry and injected
-90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
-`sleep`, which owns refresh and storage retry pacing, so native sweeps cannot
-consume a retry clock or wait queue. Tests can inject a tracker, background
-reader, sweeper factory and native sweep sleep independently.
+membership changes. `CollectorOptions.poll_pacer` is independent of `sleep`,
+which owns refresh and storage retry pacing, so polls cannot consume a retry
+clock or wait queue. Tests can inject a tracker, background reader, sweeper
+factory and poll pacer independently.
 `LiveBackgroundSweeper.publish_native_status` checks a captured revision while
 holding the private publication lock. The collector enforces that revision
 fence before the storage writer applies native provenance.
@@ -1744,10 +1752,9 @@ persist that mirror.
 Background probe warnings use fixed `deadline`, `protocol`, `cli` and
 `unavailable` categories without exception text or identities. Schedule resets
 use `catalogue_changed` or `scan_changed`; standalone bounds use `capacity`.
-Tracker availability transitions warn once per unavailable interval. Native
-failures are summarized once per sweep with an unavailable count bounded by 64.
-Cancellation propagates without a warning. The local diagnostic scope is
-registered in
+Tracker availability transitions warn once per unavailable interval. Each
+failed native probe warns once with its category. Cancellation propagates
+without a warning. The local diagnostic scope is registered in
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md).
 
 Observer and catalogue subprocesses use fixed argument vectors without a shell.
@@ -2848,10 +2855,6 @@ never imports `studio_lody_decoders`, so the Lody wire format cannot reach SQL.
 
 ## Duplication review
 
-`ishiban/native_sweep_batch.py` and `ishiban/enrichment_sweep.py` share imports
-for `run_bounded_workers` and their annotations. The worker logic already has
-one owner in `ishiban/task_ownership.py`, so leave the import blocks alone.
-
 `tests/gist-structural-references.test.tsx` and
 `tests/gist-entry-tables.test.tsx` repeat the Bun and Testing Library imports
 and the `cleanup` call. Keep them visible in each suite. The footer spans in
@@ -3786,13 +3789,15 @@ transition warning.
 | `ishiban.background_schedule`           | A checkpoint or verification is invalidated                                       | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                                                                         |
 | `ishiban.background_schedule`           | A standalone scan exceeds retained match bounds                                   | `Background schedule scan discarded category=capacity`                                                                                                                                                |
 | `ishiban.background_state`              | A previously available source becomes unavailable                                 | `Background source unavailable category=<automation\|schedule>`                                                                                                                                       |
-| `ishiban.live_background_probe`         | A bounded sweep has failed or unusable status reads                               | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                                                                            |
+| `ishiban.live_background_probe`         | A native status read failed or was unusable                                       | `Native background probe unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                 |
 | `ishiban.observer_diagnostics`          | A Lody diagnostic record was absorbed                                             | `Lody observer error: <bounded headline>; still following the observer.`                                                                                                                              |
 | `ishiban.observer_diagnostics`          | A diagnostic health write raises `OperationalError`                               | `Observer diagnostic health unavailable; continuing.`                                                                                                                                                 |
 | `ishiban.observer_backoff`              | Lody refused the observer and a reconnect delay was chosen                        | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
-| `ishiban.stale_active_scheduler`        | A stale-active sweep could not reach storage                                      | `Stale-active reconciliation storage unavailable; retrying.`                                                                                                                                          |
-| `ishiban.stale_active_reconciler`       | A stale-active sweep completed (INFO, one per sweep)                              | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
-| `ishiban.activity_enrichment`           | A collector enrichment sweep completed (INFO, one per non-empty sweep)            | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
+| `ishiban.quiet_polls`                   | A quiet-session poll could not reach storage                                      | `Quiet session poll storage unavailable; retrying.`                                                                                                                                                   |
+| `ishiban.quiet_polls`                   | Lody reported a rate limit, so the queue paused                                   | `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>`                                                                                                                                  |
+| `ishiban.quiet_polls`                   | A quiet-session poll completed (INFO, one per poll)                               | `operation=quiet_poll kind=<activity\|background\|repair> outcome=<changed\|unchanged\|settled> sessions=<n> elapsed_ms=<n>`                                                                          |
+| `ishiban.stale_active_reconciler`       | A stale-active repair completed (INFO, one per repair)                            | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
+| `ishiban.activity_enrichment`           | An activity poll or non-empty recency sweep completed (INFO)                      | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
 | `ishiban.session_status`                | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
 | `ishiban.collector`                     | An auxiliary collector task ended with an unexpected exception                    | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                                                                                    |
 | `ishiban.storage.remote_cache`          | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                                                                                                                 |
@@ -3817,10 +3822,10 @@ transition warning.
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only the suppressed count, bounded native sweep count, `mapsplice` exit code,
-and capped GitHub GraphQL `elapsed_ms` vary. GitHub App batch timing is DEBUG
-for `ok`, INFO for `cancelled`, and WARNING for incomplete or failed batches,
-as checked by `tests/diagnostic_assertions.py`. It is emitted once at the shared
+Only the suppressed count, `pause_seconds`, the `mapsplice` exit code and the
+capped GitHub GraphQL `elapsed_ms` vary. GitHub App batch timing is DEBUG for
+`ok`, INFO for `cancelled`, and WARNING for incomplete or failed batches, as
+checked by `tests/diagnostic_assertions.py`. It is emitted once at the shared
 `GitHubAppTransport.read_pr_batch` boundary, which both `collect` and `serve`
 use. One absolute 45-second deadline covers installation discovery, token
 exchange, group reads, retries, and semaphore waits. A later group that
@@ -4153,19 +4158,17 @@ Collector callers package stored message time, private execution fence and
 message-evidence revision in `ShowReadEvidence`. Inspector callers omit it.
 
 `ishiban.activity_enrichment.CollectorEnricher` wires enrichment into the
-collector lifecycle. `EnrichmentCandidatePager` in
+collector lifecycle. `enrich_session` answers one activity poll, and
+`enrich_once` runs one page of family recency. `recency_page` in
 `ishiban.enrichment_selection` selects typed candidates from stored
-projections. Its `page` method is a pure selection step that takes explicit
-activity and recency start offsets and returns the next offsets;
-`CollectorEnricher` owns rotation and advances offsets after a selected sweep.
+projections. It takes an explicit start offset and returns the next one;
+`CollectorEnricher` owns rotation and advances the offset after a sweep.
 `catalogue_facts` in that module translates Lody wire catalogue rows into domain
-`CatalogueFacts` so selection never reads protocol structs. Pages are capped
-at 64 candidates per kind. Filter unknown activity by the worker's configured
-activity providers before checking sidecar priority or rotating the page. Rows
-without a provider field default to the legacy owner. Only a worker with
-`has_legacy_activity` can probe them. `CollectorOptions.sweep_readers` excludes
-instances whose independent observers own their reads. See
-`tests/test_source_enrichment_admission.py` for mixed pages, disabled sources
+`CatalogueFacts` so selection never reads protocol structs. A page is capped
+at 64 candidates. `PollRoutes` limits activity polls to the providers that the
+collector can read. `CollectorOptions.sweep_readers` excludes instances whose
+independent observers own their reads. See
+`tests/test_source_enrichment_admission.py` for mixed owners, disabled sources
 and the injected collector. Family recency uses the worker's catalogue
 independently of its activity capabilities. The registry still checks exact
 ownership at dispatch. `ishiban.enrichment_readers` makes reader ownership
@@ -4179,18 +4182,15 @@ caller-owned ports keep their caller's lifecycle. `resolve_sweep_readers` maps
 an injected or caller-owned source to `SweepReaders` without I/O.
 `closing_readers` and `close_readers` close both owners through
 `contextlib.AsyncExitStack` and continue past a failing close so the second
-reader is still closed. `EnrichmentSweepExecutor.create_readers` exposes reader
-construction for callers that own a pair, and `run_sweep` executes one page.
+reader is still closed. `EnrichmentSweepExecutor.run_recency` executes one page
+of family recency, and `enrich_activity` one activity read.
 
 `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` orchestrates the
-bounded workers and reselects recency candidates from the updated snapshot
-through `reselect_recency_candidates` in `ishiban.enrichment_selection`. Its
-private `_CountedWorker` binds one candidate processor and counts its quiet
-commits in this sweep only. `run_bounded_workers` limits enrichment and
-stale-active reconciliation to two tasks each, and native probes to four;
-enrichment, stale-active reconciliation and live-background probes share the
-four-slot Lody semaphore, while the long-lived observer and catalogue reads run
-outside it.
+bounded recency workers and the single activity read. Its private
+`_CountedWorker` binds one candidate processor and counts its quiet commits in
+this sweep only. `run_bounded_workers` limits recency to two tasks. Recency and
+the polls share the four-slot Lody semaphore, while the long-lived observer and
+catalogue reads run outside it.
 
 When a sweep is cancelled, `asyncio.gather` signals its children and may return
 while some readers are still closing database connections. `cancel_and_reap`
@@ -4201,18 +4201,17 @@ request. Reader cleanup must propagate cancellation once it finishes.
 idle-contradiction policy over the domain `IdleStatusOutcome` and calls
 `reconcile_idle_contradiction`, which marks contradictory activity as idle only
 when a confirmed idle outcome permits it; an unavailable status returns `None`
-so the candidate remains eligible for a later sweep.
+so the candidate remains eligible for a later poll.
 `EnrichmentCommitDispatcher` in `ishiban.enrichment_commits` builds targeted
 envelopes and dispatches guarded activity and recency writes through
 `write_unknown_activity_enrichment` and `write_session_recency` in
 `ishiban.storage.enrichment_writer`; projection updates use
 `apply_quiet_activity` and `apply_recency` in `ishiban.storage.projections`.
 `resolve_multi_session_families` in `ishiban.enrichment_families` resolves
-family groups, and `sidecar_active_ids` in `ishiban.enrichment_sidecar`
-prioritizes unknown rows from legacy sidecar activity. Store reads and guarded
-writes in this path cross `ishiban.storage.collector_boundary.storage_call`, so
-retryable database failures surface as `StorageUnavailableError` to
-`EnrichmentScheduler`. The writers return typed `EnrichmentCommitted`,
+family groups, while store reads and guarded writes in this path cross
+`ishiban.storage.collector_boundary.storage_call`, so retryable database
+failures surface as `StorageUnavailableError` to `EnrichmentScheduler` or
+`QuietPoller`. The writers return typed `EnrichmentCommitted`,
 `EnrichmentDuplicate` or `EnrichmentDeclined` outcomes, and only
 `EnrichmentCommitted` advances a sweep count. `SweepSummary` in
 `ishiban.enrichment_sweep_logging` emits one identity-free aggregate record.
@@ -4239,9 +4238,9 @@ present catalogue parent links deterministically and handles cycles. The
 selectors do not access storage, subprocesses, or clocks. Storage writers own
 transactional fences and quiet journal commits. The Hypothesis family-order
 property checks order independence and excludes singleton families.
-`tests/test_enrichment_candidates.py` also checks that rotating selectors
-eventually visit every eligible candidate and that the worker pool never
-exceeds its concurrency cap. The Hypothesis state machine in
+`tests/test_enrichment_candidates.py` also checks that the rotating recency
+selector eventually visits every eligible candidate and that the worker pool
+never exceeds its concurrency cap. The Hypothesis state machine in
 `tests/test_collector_enrichment_fences.py` changes message evidence, unknown
 turns, executions and generations around captured activity and show reads; an
 obsolete write must leave the projection and journal cursor unchanged.
@@ -4286,21 +4285,18 @@ skips each document over 300,000 bytes, which includes this guide, and stops
 after 2,000,000 bytes in total. Do not rely on that rescue. If a method that
 the code reaches is reported, add an exact entry point with its caller.
 
-Collector enrichment reaches `EnrichmentSweepExecutor.run_sweep` and
-`create_readers` through `CollectorEnricher._executor`; the sweep gives its
-counted workers to `run_bounded_workers`, and `opened_reader_ports` receives
-`create_readers` as a callback. `LazyActivity` gives its clock and loader to
+Collector enrichment reaches `EnrichmentSweepExecutor.run_recency` through
+`CollectorEnricher._executor`; the sweep gives its counted workers to
+`run_bounded_workers`. `LazyActivity` gives its clock and loader to
 `CachedLodyReads`. Skylos does not follow these factory, callback and async
 context-manager edges, so the exact live symbols are registered as entry points
 with their callers in `pyproject.toml`. The configuration does not accept other
 symbols by name. `EnrichmentSweepExecutor` also reaches the split per-candidate
-units `_enrich_activity_one`, `_enrich_recency_one`,
-`_read_activity_observation` and `_read_recency_metadata`,
-`IdleContradictionPolicy.resolve`, `EnrichmentCommitDispatcher.commit_activity`
-and `commit_recency`, and `SweepSummary.log` through those workers and scopes;
-register them with the same exact-symbol policy if Skylos reports them.
-`reselect_recency_candidates` lives in `ishiban.enrichment_selection`, so the
-sweep no longer registers a private reselection method.
+units `_enrich_recency_one`, `_read_activity_observation` and
+`_read_recency_metadata`, `IdleContradictionPolicy.resolve`,
+`EnrichmentCommitDispatcher.commit_activity` and `commit_recency`, and
+`SweepSummary.log` through those workers and scopes; register them with the
+same exact-symbol policy if Skylos reports them.
 
 The batch decoder and preference endpoint share
 `request_body.read_bounded_body`, which accumulates HTTP bodies only. Each

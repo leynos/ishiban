@@ -5,10 +5,9 @@ from unittest import mock
 
 import msgspec
 import pytest
-from stale_active_reader_support import idle_observation, idle_row, stub_reader_factory
+from stale_active_reader_support import idle_observation, stub_reader_factory
 from storage_support import as_snapshot, observed_session, opened_store
 from test_collector_enrichment import _catalogue_entry, _metadata_envelope
-from test_live_background_regressions import _recent_session
 
 from ishiban import lody_source
 from ishiban.background_tasks import BackgroundTaskTracker
@@ -24,14 +23,10 @@ def test_partial_native_sweep_retains_untouched_candidate_and_entry() -> None:
     """A partial page removes only its own rows and fences earlier decisions."""
     sweeper = LiveBackgroundSweeper("leynos", "lody", BackgroundTaskTracker())
     entries = {key: _catalogue_entry(key) for key in ("a", "b")}
-    sweeper.note_catalogue(
-        [_recent_session(key, 2_000_000_000_000) for key in entries], entries
-    )
+    sweeper.note_catalogue(entries)
     revision = sweeper.catalogue_revision
     sweeper.exclude_partial(frozenset({"a"}))
-    assert [row.session_id for row in sweeper._candidates] == ["b"], (
-        "Probe only the untouched candidate."
-    )
+    assert sweeper.published_ids == {"b"}, "Probe only the untouched candidate."
     assert not sweeper.is_current_metadata(entries["a"]), "Drop the touched entry."
     assert sweeper.is_current_metadata(entries["b"]), "Keep the untouched entry."
     assert sweeper.catalogue_revision > revision, "Fence in-flight probes."
@@ -60,12 +55,18 @@ async def test_stale_repair_after_catalogue_invalidation(
             "leynos",
             StaleActiveOptions(reader_factory=stub_reader_factory(read)),
         )
-        worker.note_catalogue([idle_row("a"), idle_row("b")])
+        worker.note_catalogue(frozenset({"a", "b"}))
         if partial:
             worker.invalidate_sessions(frozenset({"a"}))
         else:
             worker.invalidate_catalogue()
-        committed = await worker.reconcile_once(generation)
+        # Ask about both rows so that the service itself must refuse a fenced one.
+        async with worker.owned_reader() as reader:
+            outcomes = [
+                await worker.reconcile_session(key, generation, reader=reader)
+                for key in ("a", "b")
+            ]
+        committed = sum(outcomes)
         sessions = as_snapshot(await store.snapshot())["sessions"]
         states = {row["sessionId"]: row["state"] for row in sessions}
         if partial:

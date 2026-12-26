@@ -160,9 +160,13 @@ class Observation:
 
 @dc.dataclass(frozen=True, slots=True)
 class SourceDiagnostic:
-    """A bounded, sanitized headline outside the source sequence."""
+    """A bounded, sanitized headline outside the source sequence.
+
+    ``is_rate_limited`` asks the collector to pause its own optional reads.
+    """
 
     summary: str
+    is_rate_limited: bool = False
 
 
 class SessionCatalog(typ.Protocol):

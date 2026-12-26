@@ -1,0 +1,215 @@
+"""Run quiet polls from stored sessions to real ``lody`` processes."""
+
+import asyncio
+import typing as typ
+
+import msgspec
+import pytest
+import storage_support
+from lody_process_support import create_fake_lody
+from quiet_poll_support import VirtualTime
+from test_collector_upstream_backoff import _exiting_lody
+
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_polls import PollGeneration
+from ishiban.domain import CatalogueEntry
+from ishiban.live_background_probe import epoch_ms
+from ishiban.quiet_polls import RATE_LIMIT_PAUSE_SECONDS
+from ishiban.read_pacer import READ_INTERVAL_SECONDS
+from ishiban.storage import Store
+from ishiban.storage.quiet_rows import load_quiet_rows
+from ishiban.task_ownership import cancel_and_reap
+
+if typ.TYPE_CHECKING:
+    import pathlib
+
+    from ishiban.domain import NativeUpdate
+
+HOUR_MS = 3_600_000
+REFRESH_INTERVAL_SECONDS = 300
+# One status answer that shows background work for whichever session is asked.
+STATUS_RESPONSE = """
+import json
+payload = json.dumps({
+    "ok": True,
+    "sessionId": args[-1],
+    "status": {"type": "idle"},
+    "liveStatus": {"state": "running", "source": "machine"},
+    "activeTurn": None,
+})
+"""
+
+
+def _entry(session_id: str, *, archived: bool = False) -> CatalogueEntry:
+    """Build an unmerged session whose last message is an hour old.
+
+    Returns
+    -------
+    CatalogueEntry
+        A complete catalogue row.
+    """
+    return CatalogueEntry(
+        session_id=session_id,
+        machine_id="m1",
+        title=session_id,
+        archived=archived,
+        repo_full_name=None,
+        branch_name=None,
+        pull_requests=[],
+        stage="building",
+        stage_reason="No pull request",
+        last_message_at=epoch_ms() - HOUR_MS,
+    )
+
+
+async def _seed(store: Store, entries: dict[str, CatalogueEntry]) -> None:
+    """Store sessions that were last observed idle."""
+    for sequence, (session_id, entry) in enumerate(entries.items(), start=1):
+        session = msgspec.structs.replace(
+            storage_support.observed_session(state="idle"), session_id=session_id
+        )
+        event = msgspec.structs.replace(
+            storage_support.envelope(
+                sequence, options=storage_support.EventOptions(session=session)
+            ),
+            session_id=session_id,
+        )
+        await store.ingest(event, 1)
+        await store.catalogue(entry, 1)
+
+
+@pytest.mark.asyncio
+async def test_archived_and_removed_sessions_never_leave_storage(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The scan drops these rows before any rule or reader sees them."""
+    entries = {
+        key: _entry(key, archived=key == "old") for key in ("gone", "live", "old")
+    }
+    async with storage_support.opened_store(tmp_path) as store:
+        await store.begin_generation()
+        await _seed(store, entries)
+        removal = msgspec.structs.replace(
+            storage_support.envelope(
+                4,
+                options=storage_support.EventOptions(event_type="session.removed"),
+            ),
+            session_id="gone",
+        )
+        await store.ingest(removal, 1)
+        rows = await load_quiet_rows(store.registry.engine, "w1")
+    assert [row.session_id for row in rows] == ["live"], "Scan live sessions only."
+
+
+async def _poll_until_saved(
+    collector: Collector, expected: frozenset[str]
+) -> list[tuple[str, bool]]:
+    """Run the collector's queue until every expected session is committed.
+
+    Returns
+    -------
+    list of tuple
+        Each session offered to storage, and whether storage accepted it.
+    """
+    offered: list[tuple[str, bool]] = []
+    is_done = asyncio.Event()
+
+    async def persist(update: NativeUpdate) -> bool:
+        """Commit through the collector's own fence and record the order.
+
+        Returns
+        -------
+        bool
+            Whether the collector accepted the update.
+        """
+        has_saved = await collector._persist_catalogue_entry(update)
+        offered.append((update.entry.session_id, has_saved))
+        if expected <= {session_id for session_id, _ in offered}:
+            is_done.set()
+        return has_saved
+
+    generation = PollGeneration(
+        number=collector.generation,
+        persist_native=persist,
+        readers=collector._observer.readers,
+    )
+    polls = asyncio.create_task(collector.polls.run(generation))
+    try:
+        async with asyncio.timeout(20):
+            await is_done.wait()
+    finally:
+        await cancel_and_reap((polls,))
+    return offered
+
+
+@pytest.mark.asyncio
+async def test_a_collector_polls_live_sessions_one_at_a_time(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Quiet sessions reach the CLI in order and their answers reach storage."""
+    executable, calls = create_fake_lody(tmp_path / "bin", STATUS_RESPONSE)
+    entries = {
+        "a": _entry("a"),
+        "b": _entry("b"),
+        "old": _entry("old", archived=True),
+    }
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = Collector.primary(
+            store,
+            "w1",
+            options=CollectorOptions(
+                github=False,
+                executable=str(executable),
+                poll_pacer=VirtualTime().pacer(),
+            ),
+        )
+        collector.generation = await store.begin_generation()
+        await _seed(store, entries)
+        collector.live_background.note_catalogue(entries)
+        offered = await _poll_until_saved(collector, frozenset({"a", "b"}))
+        rows = await load_quiet_rows(store.registry.engine, "w1")
+    assert offered == [("a", True), ("b", True)], "Commit each answer once, in order."
+    assert all(row.has_background_work for row in rows), "The board shows the work."
+    assert "old" not in calls.read_text("utf-8"), "Never ask about archived work."
+
+
+@pytest.mark.asyncio
+async def test_a_refused_observer_pauses_the_collectors_queue(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Lody's HTTP 429 record stops optional reads across the reconnect."""
+    time = VirtualTime()
+    is_waiting = asyncio.Event()
+
+    async def hold(delay: float) -> None:
+        """Hold the collector at its reconnect wait, and at every refresh."""
+        if delay != REFRESH_INTERVAL_SECONDS:
+            is_waiting.set()
+        await asyncio.Event().wait()
+
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'refused.sqlite3'}", "workspace")
+    await store.initialize()
+    try:
+        collector = Collector.primary(
+            store,
+            "workspace",
+            options=CollectorOptions(
+                github=False,
+                executable=str(_exiting_lody(tmp_path, has_error=True)),
+                sleep=hold,
+                poll_pacer=time.pacer(),
+            ),
+        )
+        running = asyncio.create_task(collector.run())
+        try:
+            async with asyncio.timeout(20):
+                await is_waiting.wait()
+        finally:
+            await cancel_and_reap((running,))
+    finally:
+        await store.close()
+    pacer = collector.polls.poller.pacer
+    time.now += READ_INTERVAL_SECONDS
+    assert not pacer.try_start(), "The pause outlasts the normal interval."
+    time.now += RATE_LIMIT_PAUSE_SECONDS
+    assert pacer.try_start(), "The queue resumes after the pause."

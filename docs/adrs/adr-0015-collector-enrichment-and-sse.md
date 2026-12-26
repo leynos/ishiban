@@ -4,13 +4,14 @@
 
 Accepted on 2026-12-09. Amended on 2026-12-13 for typed selection evidence and
 idle-status confirmation, on 2026-12-19 for published recency state, explicit
-guarded-write outcomes and independent provider lifetimes, and on 2026-12-20
-for peer routing and supervision boundaries. It supersedes browser-driven
-viewport polling for unknown session activity and multi-session family recency
-in [ADR 004][adr-0004], [ADR 005][adr-0005], [ADR 007][adr-0007], and
-[ADR 009][adr-0009]. Inspector-only metadata lookups
-(`GET /api/v1/session-agent` and `GET /api/v1/session-pull-requests`) remain
-bounded on-demand API reads.
+guarded-write outcomes and independent provider lifetimes, on 2026-12-20 for
+peer routing and supervision boundaries, and on 2026-12-26 for the
+[paced queue](#2026-12-26-paced-queue-for-quiet-sessions) that replaces three
+of its sweeps. It supersedes browser-driven viewport polling for unknown
+session activity and multi-session family recency in [ADR 004][adr-0004],
+[ADR 005][adr-0005], [ADR 007][adr-0007], and [ADR 009][adr-0009].
+Inspector-only metadata lookups (`GET /api/v1/session-agent` and
+`GET /api/v1/session-pull-requests`) remain bounded on-demand API reads.
 
 ## Context
 
@@ -339,3 +340,51 @@ published, or after 60 seconds if none is. A new catalogue can show that a
 session is idle, and waiting for the interval kept the old label on the board.
 A sweep that a newer catalogue overtakes stops reading, because the publication
 fence would refuse those results anyway.
+
+## 2026-12-26 paced queue for quiet sessions
+
+The unknown-activity, native-status and stale-active sweeps started reads for
+up to 64 sessions at a time, whether or not anything had changed. Most of those
+reads could not help. A synced `unknown` answer stayed unknown, so the next
+sweep asked again. One queue in `ishiban collect` now replaces all three. See
+[issue #187](https://github.com/leynos/ishiban/issues/187).
+
+- **Order.** A session joins the queue when it has had no update and no poll
+  for ten minutes. The session that has waited longest goes first. Any update
+  starts its wait again. An update is a change of state, turn or message time,
+  not a replayed event, so a reconnect does not count as activity.
+- **Pace.** At most one read starts in any ten seconds. The interval runs from
+  the end of one read to the start of the next, because an admitted read can
+  still wait for a process permit. The first read also waits one interval, and
+  the queue survives observer generations, so neither a restart nor a reconnect
+  causes a burst. Slow reads and a longer queue lengthen the waits.
+- **Back-off.** The wait doubles after each poll that finds nothing new, up to
+  one hour. A failed read counts as finding nothing. A session that shows
+  background work stays at ten minutes, so that its label can clear.
+- **Final answers.** A synced, persisted `unknown` observation is final until
+  the session changes. It is not committed, because it adds no evidence.
+- **Finished turns.** A session is checked once, a minute after its turn ends,
+  ahead of quiet sessions. A stored active state that the catalogue contradicts
+  counts as a turn end that was missed.
+- **Eligibility.** Archived and removed sessions never join. Each session gets
+  the one read that can help: a stale-active repair, an activity read or a
+  native status. The former rules for native status still apply: an unmerged
+  session with a message in the last 24 hours. Visible background work or a
+  finished turn also admits an older session.
+- **Rate limits.** A Lody diagnostic that reports a rate limit pauses the queue
+  for five minutes. It then resumes at the same pace. A failed CLI read does
+  not say whether a rate limit caused it, so only the observer can report one.
+
+Each kind of read keeps its reader, revision checks and guarded write. The
+queue decides only when to call them, for one session at a time. The paragraphs
+above about activity pages, activity rotation, native probe workers and the
+60-second stale-active interval describe the former design.
+
+The queue does not limit the observer stream, the five-minute catalogue read,
+family recency or the on-demand API reads. Family recency keeps its page of 64
+members, its rotation and its two workers. Each attached provider has its own
+queue, because each has its own upstream limit.
+
+The cost is freshness. After a missed update, a label can stay wrong for ten
+minutes or more, and for up to an hour in a session that has been quiet for a
+long time. Live events are not delayed.

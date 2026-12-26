@@ -7,7 +7,9 @@ from unittest import mock
 import msgspec
 import pytest
 import storage_support as support
+from enrichment_boundary_support import sweep_both
 from falcon import testing
+from quiet_poll_support import reconcile_all
 from test_live_background_regressions import _recent_session
 from test_source_replay import _snapshot
 
@@ -21,7 +23,6 @@ from ishiban.lazy_activity import LazyActivity
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import ExternalSessionRef
-from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.storage.session_queries import session_queries
 
 if typ.TYPE_CHECKING:
@@ -202,13 +203,14 @@ async def test_legacy_workers_skip_remote_candidates(tmp_path: Path) -> None:
         generation = await store.begin_generation()
         sessions = [_recent_session(public, 2_000_000_000_000)]
         collector.activity_enrichment.replace_catalogue(sessions)
-        collector.live_background.note_catalogue(sessions, {})
+        collector.live_background.note_catalogue({})
         activity = mock.AsyncMock(return_value=None)
         status = mock.AsyncMock(return_value=True)
-        await collector.activity_enrichment.enrich_once(
-            generation, readers=InjectedReaderPorts(activity, mock.AsyncMock())
+        readers = InjectedReaderPorts(activity, mock.AsyncMock())
+        await sweep_both(collector.activity_enrichment, generation, readers=readers)
+        await collector.live_background.probe(
+            public, mock.AsyncMock(), read_status=status
         )
-        await collector.live_background.sweep_once(mock.AsyncMock(), read_status=status)
     activity.assert_not_awaited()
     status.assert_not_awaited()
 
@@ -230,14 +232,12 @@ async def test_stale_active_never_reconciles_another_owner(tmp_path: Path) -> No
         await store.begin_generation()
         generation = await store.begin_generation()
         worker = Collector.primary(store, "workspace", options=options).stale_active
-        worker.note_catalogue([
-            IdleCatalogueRow(ids.session_id, is_archived=False, last_message_at=1)
-        ])
-        candidates = await worker._advance_candidate_page(generation)
-        assert [item.session_id for item in candidates] == [ids.session_id], (
+        worker.note_catalogue(frozenset({ids.session_id}))
+        candidate = await worker._candidate(ids.session_id, generation)
+        assert candidate is not None, (
             "The remote projection must exercise the stale candidate path."
         )
-        assert await worker.reconcile_once(generation) == 0, "Reject a foreign owner."
+        assert await reconcile_all(worker, generation) == 0, "Reject a foreign owner."
     targeted.read_outcome.assert_not_awaited()
     targeted.close.assert_awaited_once()
 

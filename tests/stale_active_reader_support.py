@@ -8,7 +8,6 @@ import typing as typ
 
 from ishiban import diagnostics
 from ishiban.domain import Envelope, ObservedSession, Turn
-from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.stale_active_read import ObservedRead, ReadOutcome, UnavailableRead
 
 if typ.TYPE_CHECKING:
@@ -22,9 +21,8 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class _SeededSession:
-    """Optional catalogue and turn evidence for a stale-running fixture."""
+    """Optional turn evidence for a stale-running fixture."""
 
-    last_message_at: int | None = None
     latest_turn: Turn | None = None
 
 
@@ -86,21 +84,6 @@ def sweep_summaries(caplog: pytest.LogCaptureFixture) -> list[str]:
         for record in _captured_records(caplog)
         if "operation=stale_active_reconcile" in record.getMessage()
     ]
-
-
-def idle_row(session_id: str) -> IdleCatalogueRow:
-    """Build one typed idle catalogue row matching a stale session.
-
-    Returns
-    -------
-    IdleCatalogueRow
-        Domain-shaped catalogue identity reporting an idle status.
-    """
-    return IdleCatalogueRow(
-        session_id=session_id,
-        is_archived=False,
-        last_message_at=1_796_840_000_000.0,
-    )
 
 
 async def seed_stale_sessions(store: Store, session_ids: list[str]) -> int:

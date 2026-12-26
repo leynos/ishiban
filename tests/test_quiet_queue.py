@@ -1,0 +1,226 @@
+"""Prove the order, waits and final answers of the quiet-session queue."""
+
+import dataclasses as dc
+
+import hypothesis as hyp
+import pytest
+from hypothesis import strategies as st
+
+from ishiban.quiet_queue import (
+    BASE_WAIT_SECONDS,
+    MAX_WAIT_SECONDS,
+    PROMPT_WAIT_SECONDS,
+    PollKind,
+    PollOutcome,
+    QuietQueue,
+    QuietSession,
+    SessionActivity,
+    is_turn_end,
+)
+
+IDLE = SessionActivity(state="idle", turn="t1", last_message_at=1.0)
+RUNNING = dc.replace(IDLE, state="running", turn="t2")
+
+
+def _session(session_id: str = "s1", **changes: object) -> QuietSession:
+    """Build one idle session that a background check applies to.
+
+    Returns
+    -------
+    QuietSession
+        The session with any named field replaced.
+    """
+    base = QuietSession(session_id=session_id, activity=IDLE, kind=PollKind.BACKGROUND)
+    return dc.replace(base, **changes)
+
+
+def _scan(queue: QuietQueue, *sessions: QuietSession, now: float) -> None:
+    """Replace the queue with sessions whose last message has just arrived."""
+    queue.replace(sessions, now=now, quiet_for=lambda _: 0.0)
+
+
+def _wait_after(queue: QuietQueue, now: float) -> float:
+    """Measure the time from ``now`` until the only session is due.
+
+    Returns
+    -------
+    float
+        One of the waits that the queue can choose.
+    """
+    waits = (600.0, 1200.0, 2400.0, 3600.0)
+    return next(
+        wait
+        for wait in waits
+        if queue.next_due(now + wait) is not None
+        and queue.next_due(now + wait - 1) is None
+    )
+
+
+@hyp.given(st.dictionaries(st.text(min_size=1, max_size=4), st.integers(600, 90_000)))
+def test_the_session_that_has_waited_longest_goes_first(ages: dict[str, int]) -> None:
+    """Draining the queue visits every due session once, oldest first."""
+    queue = QuietQueue()
+    queue.replace(
+        [_session(key) for key in ages],
+        now=100_000.0,
+        quiet_for=lambda session: ages[session.session_id],
+    )
+    order = []
+    while (due := queue.next_due(100_000.0)) is not None:
+        order.append(due.session_id)
+        queue.finish(due.session_id, PollOutcome.UNCHANGED, now=100_000.0)
+    expected = sorted(ages, key=lambda key: (-ages[key], key))
+    assert order == expected, "Serve sessions first in, first out."
+
+
+@hyp.given(
+    outcomes=st.lists(st.sampled_from(["changed", "unchanged"]), max_size=12),
+    has_background_work=st.booleans(),
+)
+def test_the_wait_doubles_only_while_nothing_changes(
+    outcomes: list[str], *, has_background_work: bool
+) -> None:
+    """Compare every wait with a direct statement of the doubling rule."""
+    queue = QuietQueue()
+    session = _session(has_background_work=has_background_work)
+    now = 0.0
+    _scan(queue, session, now=now)
+    expected = BASE_WAIT_SECONDS
+    for outcome in outcomes:
+        now += expected
+        queue.finish(session.session_id, PollOutcome(outcome), now=now)
+        is_flat = has_background_work or outcome == "changed"
+        expected = BASE_WAIT_SECONDS if is_flat else min(expected * 2, MAX_WAIT_SECONDS)
+        assert _wait_after(queue, now) == pytest.approx(expected), (
+            "Double after an empty poll, up to an hour, unless background work shows."
+        )
+
+
+@hyp.given(st.floats(0, 1e7, allow_nan=False))
+def test_a_settled_answer_is_final_until_the_session_changes(elapsed: float) -> None:
+    """No amount of time makes a settled session due again."""
+    unknown = _session(
+        activity=dc.replace(IDLE, state="unknown"), kind=PollKind.ACTIVITY
+    )
+    queue = QuietQueue()
+    _scan(queue, unknown, now=0.0)
+    queue.finish("s1", PollOutcome.SETTLED, now=600.0)
+    later = 600.0 + elapsed
+    _scan(queue, unknown, now=later)
+    assert queue.next_due(later) is None, "Do not reread a settled session."
+
+    changed = dc.replace(
+        unknown, activity=dc.replace(unknown.activity, last_message_at=2.0)
+    )
+    _scan(queue, changed, now=later)
+    assert queue.next_due(later + BASE_WAIT_SECONDS) == changed, (
+        "A new message makes the question worth asking again."
+    )
+
+
+@hyp.given(
+    updates=st.lists(st.floats(1, 599, allow_nan=False), min_size=1, max_size=20)
+)
+def test_an_update_restarts_the_timer(updates: list[float]) -> None:
+    """A session that keeps changing is never quiet."""
+    queue = QuietQueue()
+    now = 0.0
+    _scan(queue, _session(), now=now)
+    for index, gap in enumerate(updates):
+        now += gap
+        assert queue.next_due(now) is None, "An active session needs no poll."
+        activity = dc.replace(IDLE, last_message_at=float(index + 2))
+        _scan(queue, _session(activity=activity), now=now)
+    assert _wait_after(queue, now) == pytest.approx(BASE_WAIT_SECONDS), (
+        "Count the wait from the last update."
+    )
+
+
+def test_a_finished_turn_is_checked_once_ahead_of_quiet_sessions() -> None:
+    """The early check runs first and does not repeat."""
+    queue = QuietQueue()
+    quiet = _session("a-quiet")
+    _scan(queue, quiet, _session("turn", activity=RUNNING, kind=None), now=0.0)
+    finished = _session("turn", activity=dc.replace(RUNNING, state="idle"))
+    _scan(queue, quiet, finished, now=1000.0)
+    assert queue.next_due(1000.0) == quiet, "The turn has not settled yet."
+
+    due_at = 1000.0 + PROMPT_WAIT_SECONDS
+    assert queue.next_due(due_at) == finished, "Check a finished turn first."
+    queue.finish("turn", PollOutcome.UNCHANGED, now=due_at)
+    assert queue.next_due(due_at) == quiet, "Check each finished turn only once."
+
+
+def test_a_new_turn_cancels_the_check_of_the_last_one() -> None:
+    """A session that is running again has no background answer to give."""
+    queue = QuietQueue()
+    _scan(queue, _session(activity=RUNNING, kind=None), now=0.0)
+    _scan(queue, _session(activity=dc.replace(RUNNING, state="idle")), now=10.0)
+    _scan(
+        queue,
+        _session(activity=dc.replace(RUNNING, turn="t3"), kind=None),
+        now=20.0,
+    )
+    _scan(
+        queue,
+        _session(activity=dc.replace(RUNNING, turn="t3", state="idle")),
+        now=65.0,
+    )
+    assert queue.next_due(70.0) is None, "Do not check the turn that was replaced."
+    assert queue.next_due(125.0) is not None, "Check the turn that finished last."
+
+
+def test_a_catalogue_contradiction_counts_as_an_unseen_turn_end() -> None:
+    """A stale active session is repaired promptly, now or after a restart."""
+    stale = _session(activity=RUNNING, kind=PollKind.REPAIR)
+    restarted = QuietQueue()
+    _scan(restarted, stale, now=0.0)
+    assert restarted.next_due(PROMPT_WAIT_SECONDS) == stale, "Repair after a restart."
+
+    reconnected = QuietQueue()
+    _scan(reconnected, dc.replace(stale, kind=None), now=0.0)
+    _scan(reconnected, stale, now=500.0)
+    assert reconnected.next_due(500.0 + PROMPT_WAIT_SECONDS) == stale, (
+        "Repair after a reconnect."
+    )
+
+
+def test_a_session_outside_the_window_is_read_only_after_a_turn() -> None:
+    """Old idle sessions cost nothing until somebody uses them again."""
+    queue = QuietQueue()
+    old = _session(is_recent=False)
+    _scan(queue, old, now=0.0)
+    assert queue.next_due(1e6) is None, "Leave an old idle session alone."
+
+    _scan(queue, _session(activity=RUNNING, kind=None), now=1e6)
+    resumed = _session(activity=dc.replace(RUNNING, state="idle"), is_recent=False)
+    _scan(queue, resumed, now=1e6 + 10)
+    assert queue.next_due(1e6 + 70) == resumed, "Check the turn that just finished."
+
+
+def test_a_session_that_leaves_the_scan_leaves_the_queue() -> None:
+    """Archiving a session removes it, even while its poll is running."""
+    queue = QuietQueue()
+    _scan(queue, _session(), now=0.0)
+    _scan(queue, now=600.0)
+    queue.finish("s1", PollOutcome.CHANGED, now=601.0)
+    assert len(queue) == 0, "Hold only sessions from the latest scan."
+    assert queue.next_due(1e6) is None, "Never poll an archived session."
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "expected"),
+    [
+        (RUNNING, dc.replace(RUNNING, state="idle"), True),
+        (dc.replace(IDLE, state="waiting"), IDLE, True),
+        (IDLE, dc.replace(IDLE, turn="t2"), True),
+        (IDLE, RUNNING, False),
+        (dc.replace(IDLE, state="unknown", turn=None), IDLE, False),
+        (IDLE, dc.replace(IDLE, last_message_at=9.0), False),
+    ],
+)
+def test_turn_ends_are_recognized(
+    before: SessionActivity, after: SessionActivity, *, expected: bool
+) -> None:
+    """Only a turn that stopped counts, including one too short to be seen."""
+    assert is_turn_end(before, after) is expected, f"{before} then {after}"

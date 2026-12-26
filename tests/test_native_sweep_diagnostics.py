@@ -1,11 +1,12 @@
-"""Check fixed aggregate diagnostics on the scheduled native sweep path."""
+"""Check fixed, identity-free diagnostics on the native probe path."""
 
 import asyncio
 import logging
 from unittest import mock
 
 import pytest
-from test_live_background_regressions import _recent_session
+from quiet_poll_support import probe_all
+from test_collector_enrichment import _catalogue_entry
 
 from ishiban import native_status_reader
 from ishiban.background_tasks import BackgroundTaskTracker
@@ -51,25 +52,22 @@ async def _read_failure(command: tuple[str, ...], _options: object) -> bytes:
 
 
 @pytest.mark.asyncio
-async def test_scheduled_native_sweep_reports_each_fixed_failure_category_once(
+async def test_native_probes_report_each_fixed_failure_category_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """One bounded sweep distinguishes failures without warning per session."""
-    now_ms = 2_000_000_000_000
-    sweeper = LiveBackgroundSweeper(
-        "workspace", "lody", BackgroundTaskTracker(), clock_ms=lambda: now_ms
-    )
-    sweeper.note_catalogue(
-        [_recent_session(f"private-{kind}", now_ms) for kind in FAILURE_CATEGORIES],
-        {},
-    )
+    """Each failed probe warns once with its category and no identity."""
+    sweeper = LiveBackgroundSweeper("workspace", "lody", BackgroundTaskTracker())
+    sweeper.note_catalogue({
+        f"private-{kind}": _catalogue_entry(f"private-{kind}")
+        for kind in FAILURE_CATEGORIES
+    })
     with (
         mock.patch.object(
             native_status_reader, "read_json_value", side_effect=_read_failure
         ),
         caplog.at_level(logging.WARNING, logger="ishiban.live_background_probe"),
     ):
-        changed = await sweeper.sweep_once(mock.AsyncMock())
+        changed = await probe_all(sweeper, mock.AsyncMock())
     assert changed == 0, "Failed reads cannot alter background membership."
     warnings = [
         record.getMessage()
@@ -77,9 +75,9 @@ async def test_scheduled_native_sweep_reports_each_fixed_failure_category_once(
         if record.name == "ishiban.live_background_probe"
     ]
     assert sorted(warnings) == sorted(
-        f"Native background sweep probes unavailable category={kind} count=1"
+        f"Native background probe unavailable category={kind}"
         for kind in FAILURE_CATEGORIES
-    ), "Each category needs one bounded aggregate warning."
+    ), "Each category needs one bounded warning."
     assert all("private-" not in message for message in warnings), (
         "Sweep diagnostics cannot include session identifiers."
     )
@@ -89,12 +87,9 @@ async def test_scheduled_native_sweep_reports_each_fixed_failure_category_once(
 async def test_native_failure_categories_survive_later_persistence_error(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Report failed probes before a sibling's storage fault escapes the sweep."""
-    now_ms = 2_000_000_000_000
+    """Report a failed probe before a later probe's storage fault escapes."""
     failed_probe = asyncio.Event()
-    sweeper = LiveBackgroundSweeper(
-        "workspace", "lody", BackgroundTaskTracker(), clock_ms=lambda: now_ms
-    )
+    sweeper = LiveBackgroundSweeper("workspace", "lody", BackgroundTaskTracker())
     entry = CatalogueEntry(
         session_id="private-persist",
         machine_id="m1",
@@ -106,13 +101,10 @@ async def test_native_failure_categories_survive_later_persistence_error(
         stage="planning",
         stage_reason="No PR.",
     )
-    sweeper.note_catalogue(
-        [
-            _recent_session("private-deadline", now_ms),
-            _recent_session("private-persist", now_ms),
-        ],
-        {entry.session_id: entry},
-    )
+    sweeper.note_catalogue({
+        "private-deadline": _catalogue_entry("private-deadline"),
+        entry.session_id: entry,
+    })
 
     async def read(command: tuple[str, ...], options: object) -> bytes:
         """Finish the failed probe before permitting the persistence fault.
@@ -149,12 +141,11 @@ async def test_native_failure_categories_survive_later_persistence_error(
         caplog.at_level(logging.WARNING, logger="ishiban.live_background_probe"),
         pytest.raises(StorageUnavailableError),
     ):
-        await sweeper.sweep_once(fail_persist)
+        await probe_all(sweeper, fail_persist)
     warnings = [record.getMessage() for record in caplog.records]
-    assert (
-        "Native background sweep probes unavailable category=deadline count=1"
-        in warnings
-    ), "The aggregate warning must count deadline failures without IDs."
+    assert "Native background probe unavailable category=deadline" in warnings, (
+        "The warning must report the deadline failure without IDs."
+    )
     assert all("private-" not in message for message in warnings), (
         "A probe warning cannot expose session IDs or exception text."
     )

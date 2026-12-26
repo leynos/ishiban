@@ -1,4 +1,4 @@
-"""Regressions for fair and consistent native background observation."""
+"""Regressions for consistent native background observation."""
 
 import asyncio
 import json
@@ -7,19 +7,15 @@ from unittest import mock
 
 import pytest
 import sqlalchemy as sa
+from quiet_poll_support import probe_all
 from storage_support import as_snapshot, opened_store
 
 from ishiban import collector_enrichment
-from ishiban.background_tasks import BackgroundTaskTracker
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_publication import CataloguePublication, sweep_publication
 from ishiban.domain import Envelope, NativeUpdate, ObservedSession
-from ishiban.live_background_probe import (
-    MAX_LIVE_STATUS_PROBES,
-    LiveBackgroundSweeper,
-    decode_native_background_status,
-)
-from ishiban.native_sweep_batch import NativePublication
+from ishiban.live_background_probe import decode_native_background_status
+from ishiban.native_probe import NativePublication
 from ishiban.observation import CataloguePage as Catalogue
 from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.observation import SessionStatus as RawSessionStatus
@@ -91,7 +87,8 @@ async def _sweep_confirmed_native_status(collector: Collector) -> int:
     int
         Number of accepted native status changes.
     """
-    return await collector.live_background.sweep_once(
+    return await probe_all(
+        collector.live_background,
         collector._persist_catalogue_entry,
         read_status=mock.AsyncMock(return_value=True),
     )
@@ -105,38 +102,6 @@ def test_native_background_requires_confirmed_persisted_idle() -> None:
     )
     assert decode_native_background_status(raw, expected_session_id="s1") is None, (
         "A missing persisted status must remain unverified."
-    )
-
-
-@pytest.mark.asyncio
-async def test_live_sweeps_rotate_beyond_first_bounded_page() -> None:
-    """Repeated sweeps eventually probe every eligible recent session."""
-    now_ms = 2_000_000_000_000
-    tracker = BackgroundTaskTracker()
-    sweeper = LiveBackgroundSweeper(
-        "workspace", "lody", tracker, clock_ms=lambda: now_ms
-    )
-    sessions = [
-        _recent_session(f"s-{index:03d}", now_ms)
-        for index in range(MAX_LIVE_STATUS_PROBES + 1)
-    ]
-    sweeper.note_catalogue(sessions, {})
-    read_status = mock.AsyncMock(return_value=None)
-    assert await sweeper.sweep_once(mock.AsyncMock(), read_status=read_status) == 0, (
-        "Unknown status must leave tracker and storage untouched."
-    )
-    first_ids = {call.args[1] for call in read_status.await_args_list}
-    assert len(first_ids) == MAX_LIVE_STATUS_PROBES, (
-        "One sweep must retain the per-sweep probe bound."
-    )
-    read_status.reset_mock()
-    await sweeper.sweep_once(mock.AsyncMock(), read_status=read_status)
-    second_ids = {call.args[1] for call in read_status.await_args_list}
-    assert len(second_ids) <= MAX_LIVE_STATUS_PROBES, (
-        "Rotation must not increase per-sweep probe volume."
-    )
-    assert len(first_ids | second_ids) == len(sessions), (
-        "The next sweep must reach the session skipped by the first bounded page."
     )
 
 
@@ -165,7 +130,8 @@ async def test_sweeper_cannot_restore_stale_catalogue_metadata(
             return await collector._persist_catalogue_entry(entry)
 
         sweep = asyncio.create_task(
-            collector.live_background.sweep_once(
+            probe_all(
+                collector.live_background,
                 _delayed_persist,
                 read_status=mock.AsyncMock(return_value=True),
             )

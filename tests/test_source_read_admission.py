@@ -1,4 +1,4 @@
-"""Exercise source admission through native sweeps and routed provider reads."""
+"""Exercise source admission through native probes and routed provider reads."""
 
 import asyncio
 import contextlib
@@ -16,11 +16,10 @@ from test_source_replay import _snapshot
 from test_source_supervision import _Source
 
 from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
-from ishiban.background_policy import MAX_LIVE_STATUS_PROBES
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_health import SourceHealth
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.native_sweep_batch import NativeSweepBatch
+from ishiban.quiet_queue import PollKind
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_supervision import AdditionalSource, SourceSupervision
@@ -81,7 +80,7 @@ def _reads(worker: Collector) -> SessionReads:
 async def _check_released(
     budget: asyncio.Semaphore, capacity: int = COLLECTOR_LODY_CONCURRENCY
 ) -> None:
-    """Acquire all expected slots to detect leaks after a cancelled sweep."""
+    """Acquire all expected slots to detect leaks after a cancelled read."""
     async with asyncio.timeout(2), contextlib.AsyncExitStack() as stack:
         for _ in range(capacity):
             await stack.enter_async_context(budget)
@@ -89,14 +88,14 @@ async def _check_released(
 
 
 async def _native_page(store: Store) -> list[str]:
-    """Seed a full page with durable execution evidence for admission tests.
+    """Seed many sessions with durable execution evidence for admission tests.
 
     Returns
     -------
     list[str]
         Distinct primary IDs eligible for the native probe.
     """
-    page = [str(index) for index in range(MAX_LIVE_STATUS_PROBES)]
+    page = [str(index) for index in range(64)]
     generation = await store.begin_generation()
     for session_id in page:
         await store.catalogue(_catalogue_entry(session_id), generation)
@@ -104,7 +103,7 @@ async def _native_page(store: Store) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_full_native_page_cannot_block_a_healthy_peer(tmp_path: Path) -> None:
+async def test_many_native_probes_cannot_block_a_healthy_peer(tmp_path: Path) -> None:
     """A peer reaches its reader while all admitted primary probes are blocked."""
     source = _source("local")
     healthy = mock.AsyncMock(return_value=True)
@@ -127,11 +126,12 @@ async def test_full_native_page_cannot_block_a_healthy_peer(tmp_path: Path) -> N
             ),
         )
         gate = _Barrier(2)
-        task = asyncio.create_task(
-            NativeSweepBatch(native, mock.AsyncMock(), gate.read, 0).run(
-                await _native_page(store)
+        tasks = [
+            asyncio.create_task(
+                native.probe(key, mock.AsyncMock(), read_status=gate.read)
             )
-        )
+            for key in await _native_page(store)
+        ]
         try:
             await asyncio.wait_for(gate.ready.wait(), timeout=2)
             assert await _background(_reads(peer), public), (
@@ -140,7 +140,7 @@ async def test_full_native_page_cannot_block_a_healthy_peer(tmp_path: Path) -> N
             healthy.assert_awaited_once_with("s1", mock.ANY)
             assert gate.started == 2, "Only two primary reads can reach the barrier."
         finally:
-            await cancel_and_reap([task])
+            await cancel_and_reap(tasks)
         assert gate.stopped == gate.started, "Reap every admitted native read."
         await _check_released(budget)
 
@@ -287,12 +287,27 @@ async def test_catalogue_only_sources_leave_all_slots_to_primary(
         await _check_released(primary.lody_semaphore)
 
 
+async def _enrich_selected(
+    worker: Collector, generation: int, legacy: mock.AsyncMock
+) -> None:
+    """Read every session whose activity this worker's own routes select."""
+    enricher = worker.activity_enrichment
+    scan = await worker.polls.scan(generation)
+    ports = InjectedReaderPorts(legacy, mock.AsyncMock())
+    async with enricher.opened_readers(ports) as readers:
+        for session in scan.sessions:
+            if session.kind is PollKind.ACTIVITY:
+                await enricher.enrich_session(
+                    session.session_id, generation, readers=readers
+                )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("worker", ["primary", "peer", "retained"])
 async def test_only_responsible_worker_enriches_each_owner(
     tmp_path: Path, worker: str
 ) -> None:
-    """The same mixed catalogue must yield disjoint sweeps while attached."""
+    """The same mixed catalogue must yield disjoint reads while attached."""
     source = _source("local")
     activity = mock.AsyncMock(return_value=None)
     legacy = mock.AsyncMock(return_value=None)
@@ -312,9 +327,7 @@ async def test_only_responsible_worker_enriches_each_owner(
         enricher.replace_catalogue([
             _recent_session(key, 2_000_000_000_000) for key in ("s1", public)
         ])
-        await enricher.enrich_once(
-            generation, readers=InjectedReaderPorts(legacy, mock.AsyncMock())
-        )
+        await _enrich_selected(selected, generation, legacy)
         if worker == "primary":
             activity.assert_not_awaited()
         else:

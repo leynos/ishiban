@@ -1,0 +1,258 @@
+"""Decide which quiet session the collector may read next, without any I/O.
+
+The observer reports most changes, so a read is useful only for a session that
+has gone quiet. ``QuietQueue`` holds one entry for each live session and
+applies these rules to an injected monotonic time:
+
+- A session is due after ``BASE_WAIT_SECONDS`` with no update and no poll. The
+  session that has waited longest goes first. An update resets its timer.
+- The wait doubles after a poll that finds nothing new, up to
+  ``MAX_WAIT_SECONDS``. A session that shows background work keeps the base
+  wait, so its label cannot long outlive the work.
+- A finished turn earns one prompt check, ahead of the quiet sessions.
+- A settled answer is final until the session changes.
+
+``ishiban.quiet_selection`` builds the ``QuietSession`` values from stored rows.
+``ishiban.quiet_polls`` owns the clock, the pace and the reads. Reuse this
+module only for one-at-a-time polling of sessions that also report updates.
+"""
+
+import dataclasses as dc
+import enum
+import typing as typ
+
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+BASE_WAIT_SECONDS = 600.0
+MAX_WAIT_SECONDS = 3600.0
+PROMPT_WAIT_SECONDS = 60.0
+
+
+class PollKind(enum.StrEnum):
+    """Name the single read that could tell us something about a session."""
+
+    REPAIR = "repair"
+    ACTIVITY = "activity"
+    BACKGROUND = "background"
+
+
+class PollOutcome(enum.StrEnum):
+    """Say what one read contributed, independently of its transport."""
+
+    CHANGED = "changed"
+    UNCHANGED = "unchanged"
+    SETTLED = "settled"
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SessionActivity:
+    """The facts whose change counts as an update.
+
+    Event numbers are absent on purpose: a reconnect replays unchanged facts
+    under new numbers, and a replay must not look like activity.
+    """
+
+    state: str | None
+    turn: str | None
+    last_message_at: float | None
+
+    @property
+    def is_active(self) -> bool:
+        """Whether a turn is still in progress.
+
+        Returns
+        -------
+        bool
+            True for running, pending and waiting sessions.
+        """
+        return self.state in STALE_ACTIVE_STATES
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class QuietSession:
+    """One live session with the read that applies to it now, if any.
+
+    ``is_recent`` is false for a session outside the activity window. Such a
+    session is read only for the prompt check after a turn.
+    """
+
+    session_id: str
+    activity: SessionActivity
+    kind: PollKind | None
+    has_background_work: bool = False
+    is_recent: bool = True
+
+
+def is_turn_end(before: SessionActivity, after: SessionActivity) -> bool:
+    """Recognize a turn that finished between two observations.
+
+    A short turn can start and finish unseen, so a new turn on a session that
+    stayed idle also counts. Learning the state of an unknown session does not.
+
+    Returns
+    -------
+    bool
+        For example, running to idle is a turn end; unknown to idle is not.
+    """
+    if after.is_active:
+        return False
+    return before.is_active or (
+        before.state == after.state == "idle" and before.turn != after.turn
+    )
+
+
+@dc.dataclass(slots=True)
+class _Entry:
+    """Waiting state for one session between two scans."""
+
+    session: QuietSession
+    waiting_since: float
+    wait: float = BASE_WAIT_SECONDS
+    prompt_at: float | None = None
+    is_settled: bool = False
+
+    def update(self, session: QuietSession, now: float) -> None:
+        """Take the newest facts, restarting the timer only for a real change."""
+        previous, self.session = self.session, session
+        if session.activity != previous.activity:
+            self.waiting_since = now
+            self.wait = BASE_WAIT_SECONDS
+            self.is_settled = False
+        # A contradiction with the catalogue is a turn end that we did not see.
+        is_new_repair = (
+            session.kind is PollKind.REPAIR and previous.kind is not PollKind.REPAIR
+        )
+        if is_turn_end(previous.activity, session.activity) or is_new_repair:
+            self.prompt_at = now + PROMPT_WAIT_SECONDS
+        elif session.activity.is_active and session.kind is None:
+            self.prompt_at = None
+
+    def is_prompt_due(self, now: float) -> bool:
+        """Whether a finished turn still needs its one early check.
+
+        Returns
+        -------
+        bool
+            False when no read applies to the session.
+        """
+        return (
+            self.session.kind is not None
+            and self.prompt_at is not None
+            and self.prompt_at <= now
+        )
+
+    def is_quiet_due(self, now: float) -> bool:
+        """Whether the session has been quiet for its whole wait.
+
+        Returns
+        -------
+        bool
+            False for a settled session, or one outside the activity window.
+        """
+        return (
+            self.session.kind is not None
+            and self.session.is_recent
+            and not self.is_settled
+            and self.waiting_since + self.wait <= now
+        )
+
+
+class QuietQueue:
+    """Order quiet sessions by waiting time and remember what each poll found.
+
+    >>> idle = SessionActivity(state="idle", turn=None, last_message_at=None)
+    >>> queue = QuietQueue()
+    >>> queue.replace(
+    ...     [
+    ...         QuietSession(
+    ...             session_id="s1", activity=idle, kind=PollKind.BACKGROUND
+    ...         )
+    ...     ],
+    ...     now=0.0,
+    ...     quiet_for=lambda _: 0.0,
+    ... )
+    >>> queue.next_due(599.0) is None
+    True
+    >>> queue.next_due(600.0).session_id
+    's1'
+    """
+
+    def __init__(self) -> None:
+        """Start with no sessions; the first scan supplies them."""
+        self._entries: dict[str, _Entry] = {}
+
+    def __len__(self) -> int:
+        """Return the number of live sessions held, whether or not one is due.
+
+        Returns
+        -------
+        int
+            The membership after the last scan.
+        """
+        return len(self._entries)
+
+    def replace(
+        self,
+        sessions: cabc.Iterable[QuietSession],
+        *,
+        now: float,
+        quiet_for: cabc.Callable[[QuietSession], float],
+    ) -> None:
+        """Adopt one complete scan, dropping every session it omits.
+
+        ``quiet_for`` gives the age in seconds of a session's last message. It
+        seeds only a session seen for the first time, so that a restart does
+        not make an already quiet session wait again.
+        """
+        entries: dict[str, _Entry] = {}
+        for session in sessions:
+            entry = self._entries.get(session.session_id)
+            if entry is None:
+                entry = _Entry(session, now - max(0.0, quiet_for(session)))
+                if session.kind is PollKind.REPAIR:
+                    entry.prompt_at = now + PROMPT_WAIT_SECONDS
+            else:
+                entry.update(session, now)
+            entries[session.session_id] = entry
+        self._entries = entries
+
+    def next_due(self, now: float) -> QuietSession | None:
+        """Choose the next session to read without removing it.
+
+        Returns
+        -------
+        QuietSession or None
+            The earliest finished turn, else the session that has waited
+            longest, else None.
+        """
+        prompt = [
+            (entry.prompt_at, key)
+            for key, entry in self._entries.items()
+            if entry.prompt_at is not None and entry.is_prompt_due(now)
+        ]
+        quiet = [
+            (entry.waiting_since, key)
+            for key, entry in self._entries.items()
+            if entry.is_quiet_due(now)
+        ]
+        chosen = prompt or quiet
+        return self._entries[min(chosen)[1]].session if chosen else None
+
+    def finish(self, session_id: str, outcome: PollOutcome, *, now: float) -> None:
+        """Record one completed poll and set the session's next wait.
+
+        A session that left the queue during its poll is ignored.
+        """
+        entry = self._entries.get(session_id)
+        if entry is None:
+            return
+        entry.waiting_since = now
+        entry.prompt_at = None
+        entry.is_settled = outcome is PollOutcome.SETTLED
+        is_flat = outcome is PollOutcome.CHANGED or entry.session.has_background_work
+        entry.wait = (
+            BASE_WAIT_SECONDS if is_flat else min(entry.wait * 2, MAX_WAIT_SECONDS)
+        )

@@ -8,6 +8,7 @@ Legacy idle checks and collector logging remain outside this unit.
 import dataclasses as dc
 import typing as typ
 
+from ishiban.quiet_queue import PollOutcome
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.session_read_results import ReadStatus
 
@@ -33,14 +34,15 @@ class ProviderEnrichment:
 
     async def activity(
         self, candidate: enrichment_candidates.UnknownActivityCandidate
-    ) -> int | None:
+    ) -> int | PollOutcome | None:
         """Check provider status before considering a quiet activity commit.
 
         Returns
         -------
-        int or None
-            One for a commit, zero for ineligible evidence and None for an
-            ownership refusal. For example, stale data cannot authorize a write.
+        int, PollOutcome or None
+            One for a commit, zero for ineligible evidence, ``SETTLED`` for a
+            synced ``unknown`` and None for an ownership refusal. For example,
+            stale data cannot authorize a write.
         """
         scope = self.scope
         result = await scope.reads.activity_result(
@@ -56,6 +58,8 @@ class ProviderEnrichment:
             return 0
         if observed.source != "persisted" or observed.freshness != "synced":
             return 0
+        if observed.state == "unknown":
+            return PollOutcome.SETTLED
         if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
             return 0
         return await self.commits.commit_activity(candidate, observed, scope.generation)

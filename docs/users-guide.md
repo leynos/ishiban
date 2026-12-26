@@ -1020,7 +1020,7 @@ If a session's original provider is offline, its saved projection remains
 visible. Live details may be unavailable. Ishiban never looks up the same
 session ID on a different provider to fill a gap. If the provider reconnects
 during a collector read, Ishiban discards the old result and can refresh the
-session on a later sweep.
+session in a later read.
 
 In live mode a signed cookie saves density and presentation. New windows in the
 same browser profile restore the last saved choices; the footer explains the
@@ -1123,21 +1123,37 @@ A selected tab carried in the web link's query keeps its exact ID. Resolved
 on-demand activity survives metadata-only collector refreshes and reconnect
 snapshots; newer execution evidence still replaces it.
 
-Each attached observer checks at most 64 unknown-activity candidates and 64
-family recency candidates per sweep, rotating through candidates across sweeps.
-A busy provider cannot fill another observer's activity page. Each observer
-runs at most two enrichment workers at once. All observers share four slots for
-enrichment, stale-active and live-background probes. One provider can use all
-four slots when it is the only reader. With two providers, each has two slots
-so a stalled status check cannot block the other provider. A sweep for
-background work queues at most four status checks at a time, so other reads
-wait behind a few checks instead of a full page of them. The long-lived streams
-and catalogue reads run outside that budget. A rotation advances only after the
-selected sweep succeeds, so a failed sweep retries the same page. Each
-candidate can complete independently, so one unavailable result does not
-discard successful siblings. The installed Lody CLI still requires an
-individual observation for each uncached session, so a cold workspace can take
-time to resolve.
+The collector asks Lody about a session on its own only when the session has
+been quiet. For this it keeps one queue for each attached provider:
+
+- A session joins after ten minutes without an update or a check. The session
+  that has waited longest goes first.
+- At most one check starts in any ten seconds, including after a restart or a
+  reconnect.
+- After each check that finds nothing new, the next wait doubles, up to one
+  hour. A session that shows **Awaiting background** stays at ten minutes.
+- If Lody confirms that a session's state is unknown, the collector does not
+  ask again until the session changes.
+- A session is also checked about a minute after a turn finishes.
+- Archived sessions are never checked.
+- If Lody reports a rate limit, checks pause for five minutes. The log records
+  `operation=quiet_poll_pause category=rate_limited`.
+
+Live updates are not affected. They appear as soon as Lody sends them. If an
+update is missed, a label such as **Awaiting background** can stay on the board
+for ten minutes or more, and for up to an hour on a session that has been quiet
+for a long time. The wait is also longer when many sessions are quiet.
+
+For family recency, each observer checks at most 64 members per sweep with two
+workers, and rotates through the rest in later sweeps. All observers share four
+slots for these reads and the checks above. One provider can use all four slots
+when it is the only reader. With two providers, each has two slots so a stalled
+read cannot block the other provider. The long-lived streams and catalogue
+reads run outside that budget. A rotation advances only after the selected
+sweep succeeds, so a failed sweep retries the same page. Each candidate can
+complete independently, so one unavailable result does not discard successful
+siblings. The installed Lody CLI still requires an individual observation for
+each uncached session, so a cold workspace can take time to resolve.
 
 A tab that changes execution while the collector's history lookup is in flight
 does not delay other family lookups. Its stale result is discarded and that tab

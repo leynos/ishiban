@@ -5,6 +5,7 @@ from unittest import mock
 
 import msgspec
 import pytest
+from quiet_poll_support import probe_all
 from storage_support import EventOptions, envelope, opened_store, rejected_source
 from test_collector_enrichment import _catalogue_entry
 
@@ -52,20 +53,20 @@ async def _collector(store: Store, probe: mock.AsyncMock | None) -> Collector:
     return worker
 
 
-async def _publish(store: Store, sources: list[str], *, recent: bool = True) -> str:
+async def _publish(store: Store, sources: list[str]) -> str:
     """Bind a peer and publish its current metadata.
 
     Returns
     -------
     str
-        The public ID used by the scheduler.
+        The public ID used by the poller.
     """
     journal = store.journal("peer", upstream_workspace="remote")
     generation = await journal.current_generation() or await journal.begin_generation()
     ids = await store.registry.bind(ExternalSessionRef("peer", "remote", "s1"))
     entry = msgspec.structs.replace(
         _catalogue_entry(ids.session_id),
-        last_message_at=2_000_000_000_000 if recent else 1,
+        last_message_at=2_000_000_000_000,
         has_background_task=bool(sources),
         background_task_sources=sources,
     )
@@ -82,7 +83,7 @@ async def _sweep(worker: Collector) -> int:
         The number of changed projections.
     """
     legacy = mock.AsyncMock()
-    changed = await worker.live_background.sweep_once(legacy, read_status=legacy)
+    changed = await probe_all(worker.live_background, legacy, read_status=legacy)
     legacy.assert_not_awaited()
     return changed
 
@@ -122,14 +123,13 @@ async def test_peer_native_changes_preserve_current_sources(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recent", [True, False])
 async def test_late_peer_retained_native_is_probed_and_cleared(
-    tmp_path: Path, *, recent: bool
+    tmp_path: Path,
 ) -> None:
-    """Retained membership makes even an old peer eligible after hydration."""
+    """A probe clears retained membership of a peer bound after hydration."""
     async with opened_store(tmp_path) as store:
         worker = await _collector(store, mock.AsyncMock(return_value=False))
-        public = await _publish(store, ["schedule", _NATIVE], recent=recent)
+        public = await _publish(store, ["schedule", _NATIVE])
         await worker.reconcile(_PAGE, background_tasks=_EMPTY)
         assert await _sweep(worker) == 1, "Clear retained peer activity."
         await _assert_sources(store, public, ["schedule"])
@@ -227,7 +227,7 @@ async def test_peer_fence_counts_only_publication_commands(tmp_path: Path) -> No
 async def test_refresh_observes_native_commit_before_publication(
     tmp_path: Path,
 ) -> None:
-    """A probe committing just before publication keeps an old peer eligible."""
+    """A probe committing just before publication survives the refresh."""
     async with opened_store(tmp_path) as store:
         probe = mock.AsyncMock(side_effect=[True, False])
         worker = await _collector(store, probe)
@@ -259,10 +259,7 @@ async def test_refresh_observes_native_commit_before_publication(
         assert public in worker.background_tasks.native_background_sessions, (
             "Publishing peer metadata must retain the committed activation."
         )
-        with mock.patch.object(sweeper, "clock_ms", return_value=3_000_000_000_000):
-            assert await _sweep(worker) == 1, (
-                "Probe active peers after recency expires."
-            )
+        assert await _sweep(worker) == 1, "Probe the active peer again."
         await _assert_sources(store, public, ["schedule"])
 
 
@@ -323,9 +320,9 @@ async def test_peer_probe_records_only_outages(
         for record in caplog.records
         if record.name == "ishiban.live_background_probe"
     ]
-    outage = "Native background sweep probes unavailable category=unavailable count=1"
+    outage = "Native background probe unavailable category=unavailable"
     assert warnings == ([outage] if status == ReadStatus.UNAVAILABLE else []), (
-        "Only an actual provider outage contributes to the aggregate."
+        "Only an actual provider outage is reported."
     )
 
 
@@ -349,6 +346,6 @@ async def test_peer_probe_preserves_failure_category(
         record.getMessage()
         for record in caplog.records
         if record.name == "ishiban.live_background_probe"
-    ] == [f"Native background sweep probes unavailable category={category} count=1"], (
-        "Preserve the peer failure category in the aggregate."
+    ] == [f"Native background probe unavailable category={category}"], (
+        "Preserve the peer failure category in the warning."
     )

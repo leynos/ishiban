@@ -1,4 +1,4 @@
-"""Retry transient collector faults and pace refreshes and live sweeps.
+"""Retry transient collector faults and pace periodic work.
 
 Callers supply operations, sleep hooks and the refresh failure callback.
 Only storage unavailability triggers backoff in the collector loops. A
@@ -6,7 +6,6 @@ RetryingSweep names its own transient exception. Cancellation and unrelated
 errors propagate to the owner.
 """
 
-import asyncio
 import dataclasses as dc
 import typing as typ
 
@@ -15,14 +14,11 @@ from ishiban.storage.collector_boundary import StorageUnavailableError, storage_
 
 CATALOGUE_INTERVAL_SECONDS = 300
 LOGGER = diagnostics.get_logger("ishiban.collector")
-LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban import observation, session_reads
-    from ishiban.live_background_probe import LiveBackgroundSweeper
-    from ishiban.native_sweep_batch import NativePublisher
+    from ishiban import observation
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -76,25 +72,6 @@ async def retry_lifecycle_write[Result](
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
-
-
-async def run_live_sweeps(
-    sweeper: LiveBackgroundSweeper,
-    persist_entry: NativePublisher,
-    *,
-    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep,
-    scope: session_reads.GenerationReads | None = None,
-) -> None:
-    """Retry native sweep storage faults on the collector's periodic cadence."""
-    await sweeper.wait_for_catalogue()
-    while True:
-        try:
-            await sweeper.sweep_once(
-                persist_entry, owner_reads=scope.reads if scope else None
-            )
-        except StorageUnavailableError:
-            LOGGER.warning("Live background sweep storage unavailable; retrying later.")
-        await sleep(LIVE_STATUS_SWEEP_INTERVAL_SECONDS)
 
 
 async def ingest_with_retry(

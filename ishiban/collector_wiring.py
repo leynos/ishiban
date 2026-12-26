@@ -10,40 +10,41 @@ For example, ``CollectorOptions(github=False)`` omits GitHub enrichment, and
 ``collector_lock`` excludes a second collector from one state directory.
 """
 
-import asyncio
 import contextlib
 import dataclasses as dc
 import fcntl
 import functools
 import typing as typ
 
-from ishiban.activity_enrichment import (
-    COLLECTOR_LODY_CONCURRENCY,
-    CollectorEnricher,
-    make_lody_semaphore,
-)
+from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_state import BackgroundTaskTracker
+from ishiban.collector_polls import CollectorPolls, paced_idle_reader, poll_routes
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
-from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
+from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting, epoch_ms
 from ishiban.lody_source import LodySource
 from ishiban.observer_diagnostics import ObserverKind
+from ishiban.quiet_polls import QuietPoller
+from ishiban.read_pacer import ReadPacer
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ProviderReaders, SessionReads, scoped_provider_reads
 from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
+from ishiban.session_status import read_confirmed_idle_status
+from ishiban.source_budgets import source_budgets
 from ishiban.source_supervision import SourceSupervision
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
-from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
+    import asyncio
     import collections.abc as cabc
     import pathlib
 
     from ishiban.background_schedule_policy import ScheduleScan
     from ishiban.background_state import BackgroundTaskLookup
     from ishiban.default_branch_cache import DefaultBranchCache
+    from ishiban.domain import IdleStatusReader
     from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
     from ishiban.observation import SourcePorts
@@ -93,7 +94,6 @@ class ObserverPolicy:
     ports: SourcePorts
     kind: ObserverKind
     has_targeted_reads: bool
-    repair_stale_activity: bool
     readers: EnrichmentReaderPorts
 
 
@@ -105,11 +105,11 @@ class CollectorOptions:
     while an injected ``default_branches`` cache is shared with the caller.
 
     Catalogue refresh always runs after readiness. Set ``auxiliary_tasks=False``
-    to disable the native sweep, stale-active repair and activity enrichment
-    loops together. With the default source all three are eligible. Injected
-    ``source_ports`` never start Lody loops or use its background reader.
-    Registered provider readers can run native sweeps and activity
-    enrichment without Lody. Stale-active repair remains Lody-only.
+    to disable the quiet-session polls and recency enrichment together.
+    Injected ``source_ports`` never start Lody reads or use its background
+    reader. Registered provider readers can still answer polls for activity
+    and native status. Stale-active repair remains Lody-only.
+    ``poll_pacer`` controls time in tests; each collector owns its own pacer.
 
     ``cli.collect_workspace`` enters each of ``companions`` once, with the open
     store and the workspace selector, around the whole supervisor run. A
@@ -126,7 +126,7 @@ class CollectorOptions:
     default_branches: DefaultBranchCache | None = None
     github_transport: GitHubTransport | None = None
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
-    live_sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
+    poll_pacer: ReadPacer | None = None
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
     live_sweeper_factory: LiveSweeperFactory | None = None
@@ -177,14 +177,12 @@ def bind_observer(options: CollectorOptions, workspace: str) -> ObserverPolicy:
             ports=options.source_ports,
             kind=ObserverKind.INJECTED,
             has_targeted_reads=options.auxiliary_tasks and bool(options.sweep_readers),
-            repair_stale_activity=False,
             readers=provider_only_readers(),
         )
     return ObserverPolicy(
         ports=LodySource(workspace, options.executable).ports(),
         kind=ObserverKind.LODY,
         has_targeted_reads=options.auxiliary_tasks,
-        repair_stale_activity=True,
         readers=ExecutorOwnedReaderPorts(),
     )
 
@@ -198,84 +196,6 @@ class CollectorBinding:
     observer: ObserverPolicy
 
 
-class _SourceAdmission(asyncio.BoundedSemaphore):
-    """Enter a source's reserved share before joining the global read queue."""
-
-    def __init__(self, capacity: int, shared: asyncio.Semaphore) -> None:
-        """Use one permit lifetime for both limits, including shielded loads."""
-        super().__init__(capacity)
-        self._shared = shared
-
-    async def acquire(self) -> typ.Literal[True]:
-        """Return local capacity if a deadline interrupts the shared wait.
-
-        Returns
-        -------
-        bool
-            True once both permits belong to the caller.
-        """
-        await super().acquire()
-        try:
-            await self._shared.acquire()
-        except BaseException:
-            super().release()
-            raise
-        return True
-
-    def release(self) -> None:
-        """Return both slots together after the final reader has stopped."""
-        super().release()
-        self._shared.release()
-
-
-def _targeted_instances(options: CollectorOptions) -> tuple[str, ...]:
-    """Count attached and retained readers that can use targeted slots.
-
-    Returns
-    -------
-    tuple of str
-        For example, a catalogue-only source needs no reserved capacity.
-    """
-    instances = {} if options.source_ports is not None else {LEGACY_PROVIDER: None}
-    attached = {
-        item.instance: item.upstream_workspace
-        for item in options.supervision.additional_sources
-    }
-    for (instance, workspace), ports in options.provider_readers.items():
-        if (
-            instance == LEGACY_PROVIDER
-            or attached.get(instance, workspace) != workspace
-        ):
-            continue
-        if any(
-            read is not None
-            for read in (ports.activity, ports.recency, ports.background)
-        ):
-            instances[instance] = None
-    return tuple(instances)
-
-
-def _source_budgets(
-    options: CollectorOptions, shared: asyncio.Semaphore
-) -> dict[str, asyncio.Semaphore]:
-    """Reserve a fair share without making an individual reader queue globally.
-
-    Returns
-    -------
-    dict of str to asyncio.Semaphore
-        For example, two observers each reserve two of four slots. More
-        retained owners than slots each admit one request to the shared queue.
-    """
-    instances = _targeted_instances(options)
-    if len(instances) <= 1:
-        return dict.fromkeys(instances, shared)
-    quota, extra = divmod(COLLECTOR_LODY_CONCURRENCY, len(instances))
-    return {
-        instance: _SourceAdmission(max(1, quota + int(index < extra)), shared)
-        for index, instance in enumerate(instances)
-    }
-
-
 class CollectorResources:
     """Own the process budget and background state for one collector."""
 
@@ -287,7 +207,7 @@ class CollectorResources:
     ) -> None:
         """Allocate once per collector, even when two collectors reuse options."""
         shared = selected.supervision.read_budget or make_lody_semaphore()
-        self.source_budgets = _source_budgets(selected, shared)
+        self.source_budgets = source_budgets(selected, shared)
         self.lody_semaphore = self.source_budgets.get(LEGACY_PROVIDER, shared)
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
         # All sources share publication fences. Only the default composition
@@ -301,6 +221,83 @@ class CollectorResources:
             if selected.source_ports is None
             else None
         )
+
+
+def _native_routing(
+    store: Store, owner_reads: SessionReads, *, has_lody: bool
+) -> SweepRouting:
+    """Route native status through recorded owners and scoped commits.
+
+    Returns
+    -------
+    SweepRouting
+        For example, an injected source never probes a retained legacy row.
+    """
+
+    async def owns_native(session_id: str) -> bool:
+        """Restrict CLI probes to the source with the default reader.
+
+        Returns
+        -------
+        bool
+            False for injected sources, even with retained legacy rows.
+        """
+        return has_lody and await belongs_to_legacy(
+            owner_reads.queries.owner, owner_reads.queries.workspace_id, session_id
+        )
+
+    return SweepRouting(
+        owner_reads=owner_reads,
+        owns_session=owns_native,
+        publish_native=native_publisher(store),
+    )
+
+
+def _confirm_idle(
+    workspace: str,
+    selected: CollectorOptions,
+    resources: CollectorResources,
+    pacer: ReadPacer,
+) -> IdleStatusReader:
+    """Bind the idle confirmation to the collector's permits and poll pace.
+
+    Returns
+    -------
+    IdleStatusReader
+        A reader that waits for its own slot before it starts a process.
+    """
+    read = functools.partial(
+        read_confirmed_idle_status,
+        workspace,
+        executable=selected.executable,
+        semaphore=resources.lody_semaphore,
+    )
+    return paced_idle_reader(read, pacer)
+
+
+def _stale_active_options(
+    selected: CollectorOptions,
+    sweeper: LiveBackgroundSweeper,
+    semaphore: asyncio.Semaphore,
+    confirm_idle: IdleStatusReader,
+) -> StaleActiveOptions:
+    """Share the sweeper's publication fence with stale-active repair.
+
+    Returns
+    -------
+    StaleActiveOptions
+        For example, an injected clock replaces the default monotonic one.
+    """
+    options = StaleActiveOptions(
+        executable=selected.executable,
+        publication_scope=sweeper.publication_scope,
+        reader_factory=selected.stale_active_reader_factory,
+        semaphore=semaphore,
+        read_idle_status=confirm_idle,
+    )
+    if selected.stale_active_clock is None:
+        return options
+    return dc.replace(options, clock_monotonic=selected.stale_active_clock)
 
 
 class CollectorReaders:
@@ -336,40 +333,19 @@ class CollectorReaders:
 
         self.read_scope = functools.partial(scoped_provider_reads, owner_reads)
 
-        async def owns_native(session_id: str) -> bool:
-            """Restrict CLI probes to the source with the default reader.
-
-            Returns
-            -------
-            bool
-                False for injected sources, even with retained legacy rows.
-            """
-            return resources.read_background is not None and await belongs_to_legacy(
-                owner_reads.queries.owner, owner_reads.queries.workspace_id, session_id
-            )
-
+        has_lody = resources.read_background is not None
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
             workspace=workspace,
             executable=selected.executable,
             tracker=resources.background_tasks,
-            routing=SweepRouting(
-                owner_reads=owner_reads,
-                owns_session=owns_native,
-                publish_native=native_publisher(store),
-            ),
+            routing=_native_routing(store, owner_reads, has_lody=has_lody),
         )
-        stale_options = StaleActiveOptions(
-            executable=selected.executable,
-            publication_scope=self.live_background.publication_scope,
-            reader_factory=selected.stale_active_reader_factory,
-            semaphore=resources.lody_semaphore,
-            scheduler=StaleActiveScheduler(),
+        pacer = selected.poll_pacer or ReadPacer()
+        confirm_idle = _confirm_idle(workspace, selected, resources, pacer)
+        stale_options = _stale_active_options(
+            selected, self.live_background, resources.lody_semaphore, confirm_idle
         )
-        if selected.stale_active_clock is not None:
-            stale_options = dc.replace(
-                stale_options, clock_monotonic=selected.stale_active_clock
-            )
         self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
         self.activity_enrichment = CollectorEnricher(
             store,
@@ -377,7 +353,16 @@ class CollectorReaders:
             selected.executable,
             semaphore=resources.lody_semaphore,
             owner_reads=owner_reads,
-            has_legacy_activity=resources.read_background is not None,
+            idle_status_reader=confirm_idle,
+        )
+        self.polls = CollectorPolls(
+            store=store,
+            routes=poll_routes(selected.sweep_readers, has_lody=has_lody),
+            poller=QuietPoller(pacer),
+            live_background=self.live_background,
+            stale_active=self.stale_active,
+            enrichment=self.activity_enrichment,
+            clock_ms=epoch_ms,
         )
 
 

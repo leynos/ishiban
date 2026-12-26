@@ -1,20 +1,18 @@
-"""Schedule bounded collector sweeps for unknown activity and family recency.
+"""Enrich unknown activity on request and family recency on a schedule.
 
-``ishiban.collector`` owns this loop and the shared Lody semaphore. Candidate
-selection lives in ``ishiban.enrichment_candidates`` and its paging adapter;
-this module translates catalogue rows into domain ``CatalogueFacts``, owns
-per-sweep rotation offsets and passes explicit pages and reader ports to
-``ishiban.enrichment_sweep.EnrichmentSweepExecutor``. The sweep executor owns
-guarded commits, idle reconciliation and bounded workers.
+``ishiban.collector`` owns this service and the shared Lody semaphore.
+``enrich_session`` reads the one unknown session that ``ishiban.quiet_polls``
+chose. ``run_forever`` waits for the first catalogue and then sweeps bounded
+pages of family members whose recency is missing or stale. Candidate selection
+lives in ``ishiban.enrichment_candidates`` and its paging adapter;
+``ishiban.enrichment_sweep.EnrichmentSweepExecutor`` owns the guarded commits,
+idle reconciliation and bounded workers.
 
-``CollectorEnricher.run_forever`` waits for the first catalogue, opens the
-requested reader ports once through
-``ishiban.enrichment_readers.opened_reader_ports`` when it owns their lifetime,
-and passes the resolved ports to each periodic sweep. ``EnrichmentScheduler``
-owns the interval and retries transient ``StorageUnavailableError`` faults from
-the collector storage boundary. ``CollectorEnricher`` advances rotation offsets
-only after the selected sweep completes, so a failed sweep retries the same
-page. The ``make_lody_semaphore`` budget is shared with other collector readers.
+Each caller opens its reader ports once for its own lifetime through
+``opened_readers``. ``EnrichmentScheduler`` owns the interval and retries
+transient ``StorageUnavailableError`` faults from the collector storage
+boundary. The rotation offset advances only after the selected sweep completes,
+so a failed sweep retries the same page.
 """
 
 import asyncio
@@ -24,31 +22,27 @@ import typing as typ
 
 from ishiban import diagnostics
 from ishiban.collector_retry import RetryingSweep
+from ishiban.enrichment_candidates import unknown_activity_candidate
 from ishiban.enrichment_readers import (
     EnrichmentReaderPorts,
     create_owned_readers,
     opened_reader_ports,
 )
-from ishiban.enrichment_selection import (
-    EnrichmentCandidatePager,
-    catalogue_facts,
-)
-from ishiban.enrichment_sweep import (
-    EnrichmentCounts,
-    EnrichmentSweepExecutor,
-    SweepInputs,
-    SweepRequest,
-)
+from ishiban.enrichment_selection import catalogue_facts, recency_page
+from ishiban.enrichment_sweep import EnrichmentSweepExecutor, SweepInputs
 from ishiban.live_background_probe import epoch_ms
-from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.quiet_queue import PollOutcome
 from ishiban.session_status import read_confirmed_idle_status
-from ishiban.storage.collector_boundary import StorageUnavailableError
+from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
+from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import contextlib
 
     from ishiban import observation, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader
+    from ishiban.enrichment_readers import SweepReaderSource
     from ishiban.session_reads import GenerationReads, SessionReads
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
@@ -70,7 +64,7 @@ def make_lody_semaphore() -> asyncio.Semaphore:
 
 @dc.dataclass(eq=False, repr=False)
 class CollectorEnricher:
-    """Own rotation state and the periodic collector enrichment schedule."""
+    """Own catalogue facts, recency rotation and the enrichment schedule."""
 
     store: storage.Store
     workspace: str
@@ -81,7 +75,6 @@ class CollectorEnricher:
         default_factory=make_lody_semaphore, kw_only=True
     )
     owner_reads: SessionReads | None = dc.field(default=None, kw_only=True)
-    has_legacy_activity: bool = dc.field(default=True, kw_only=True)
     sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] = dc.field(
         default=asyncio.sleep, kw_only=True
     )
@@ -99,17 +92,7 @@ class CollectorEnricher:
         )
         self._catalogue_sessions: tuple[CatalogueFacts, ...] = ()
         self._has_catalogue = asyncio.Event()
-        self._activity_offset = 0
         self._recency_offset = 0
-        providers = self.owner_reads.providers if self.owner_reads else {}
-        activity = {
-            instance
-            for (instance, _), ports in providers.items()
-            if ports.activity is not None and instance != LEGACY_PROVIDER
-        }
-        if self.has_legacy_activity:
-            activity.add(LEGACY_PROVIDER)
-        self._selector = EnrichmentCandidatePager(self.store, frozenset(activity))
 
     def replace_catalogue(
         self, sessions: cabc.Sequence[observation.DiscoveredSession]
@@ -131,66 +114,100 @@ class CollectorEnricher:
         )
 
     def _executor(
-        self, *, recency_start: int, scope: GenerationReads | None
+        self,
+        generation: int,
+        readers: SweepReaderSource,
+        scope: GenerationReads | None,
     ) -> EnrichmentSweepExecutor:
-        """Bind the current catalogue and recency rotation offset to an executor.
+        """Bind one generation's readers to an executor.
 
         Returns
         -------
         EnrichmentSweepExecutor
-            Sweep owner for the current catalogue page and reader budget.
+            Owner of the guarded reads and commits.
         """
         return EnrichmentSweepExecutor(
             SweepInputs(
                 store=self.store,
-                workspace=self.workspace,
-                executable=self.executable,
                 clock_ms=self.clock_ms,
-                semaphore=self.semaphore,
                 idle_status_reader=self._idle_reader,
-                catalogue_sessions=self._catalogue_sessions,
-                recency_start=recency_start,
+                generation=generation,
+                readers=readers,
             ),
             owner_reads=scope.reads if scope else self.owner_reads,
         )
+
+    def opened_readers(
+        self, readers: EnrichmentReaderPorts, scope: GenerationReads | None = None
+    ) -> contextlib.AbstractAsyncContextManager[SweepReaderSource]:
+        """Open the requested ports for one caller's lifetime.
+
+        Returns
+        -------
+        contextlib.AbstractAsyncContextManager
+            Injected ports unchanged, or a new pair that closes on exit.
+        """
+        create = functools.partial(
+            create_owned_readers,
+            self.store.workspace_id,
+            self.workspace,
+            self.executable,
+            semaphore=self.semaphore,
+        )
+        return opened_reader_ports(
+            readers, create_owned=create, group=scope.group if scope else None
+        )
+
+    async def enrich_session(
+        self,
+        session_id: str,
+        generation: int,
+        *,
+        readers: SweepReaderSource,
+        scope: GenerationReads | None = None,
+    ) -> PollOutcome:
+        """Read one session's activity if it is still unknown.
+
+        Returns
+        -------
+        PollOutcome
+            ``UNCHANGED`` when the observer resolved the session first.
+        """
+        row = await storage_call(self.store.session_projection(session_id))
+        projections = typed_enrichment_projections([] if row is None else [row])
+        facts = {fact.session_id: fact for fact in self._catalogue_sessions}
+        for projection in projections:
+            candidate = unknown_activity_candidate(projection, facts.get(session_id))
+            if candidate is not None:
+                executor = self._executor(generation, readers, scope)
+                return await executor.enrich_activity(candidate)
+        return PollOutcome.UNCHANGED
 
     async def enrich_once(
         self,
         generation: int,
         *,
-        readers: EnrichmentReaderPorts,
+        readers: SweepReaderSource,
         scope: GenerationReads | None = None,
-    ) -> EnrichmentCounts:
-        """Run one bounded unknown-activity and family-recency sweep.
+    ) -> int:
+        """Run one bounded family-recency sweep.
 
         Returns
         -------
-        EnrichmentCounts
-            Counts of quiet activity and recency projections committed.
+        int
+            Count of quiet recency projections committed.
         """
-        activity_start = self._activity_offset
-        recency_start = self._recency_offset
-        page = await self._selector.page(
-            self._catalogue_sessions,
-            activity_start=activity_start,
-            recency_start=recency_start,
+        page = await recency_page(
+            self.store, self._catalogue_sessions, start_at=self._recency_offset
         )
-        if not page.activity_candidates and not page.recency_candidates:
-            return EnrichmentCounts(0, 0)
-        counts = await self._executor(
-            recency_start=recency_start, scope=scope
-        ).run_sweep(
-            SweepRequest(
-                generation=generation,
-                activity_candidates=page.activity_candidates,
-                recency_candidates=page.recency_candidates,
-                readers=readers,
-            )
+        if not page.candidates:
+            return 0
+        committed = await self._executor(generation, readers, scope).run_recency(
+            page.candidates
         )
         # Retry the same page after a failed sweep; rotate only completed work.
-        self._activity_offset = page.next_activity_offset
-        self._recency_offset = page.next_recency_offset
-        return counts
+        self._recency_offset = page.next_offset
+        return committed
 
     async def run_forever(
         self,
@@ -199,24 +216,13 @@ class CollectorEnricher:
         readers: EnrichmentReaderPorts,
         scope: GenerationReads | None = None,
     ) -> None:
-        """Run periodic unknown-activity and family-recency sweeps until cancelled.
+        """Run periodic family-recency sweeps until cancelled.
 
         When ``readers`` requests executor-owned ports, the pair is opened once
         for the loop lifetime and closed when the loop exits or is cancelled.
         """
         await self._has_catalogue.wait()
-        create_readers = functools.partial(
-            create_owned_readers,
-            self.store.workspace_id,
-            self.workspace,
-            self.executable,
-            semaphore=self.semaphore,
-        )
-        async with opened_reader_ports(
-            readers,
-            create_owned=create_readers,
-            group=scope.group if scope else None,
-        ) as source:
+        async with self.opened_readers(readers, scope) as source:
             scheduler = EnrichmentScheduler(
                 lambda: self.enrich_once(
                     generation_supplier(), readers=source, scope=scope
@@ -234,7 +240,7 @@ class EnrichmentScheduler:
     ``StorageUnavailableError`` from the collector storage boundary.
     """
 
-    sweep: cabc.Callable[[], cabc.Awaitable[EnrichmentCounts]]
+    sweep: cabc.Callable[[], cabc.Awaitable[int]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
     interval_seconds: float = ENRICHMENT_SWEEP_INTERVAL_SECONDS
 

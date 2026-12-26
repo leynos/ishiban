@@ -1,11 +1,14 @@
 """Exercise catalogue publication outcomes without the refresh scheduler."""
 
 import dataclasses as dc
+import typing as typ
 from unittest import mock
 
 import pytest
+from storage_support import opened_store
 from test_source_supervision import _Source
 
+from ishiban.collector import Collector
 from ishiban.collector_health import (
     ENRICHMENT_WARNING,
     ReconciliationOutcome,
@@ -15,6 +18,9 @@ from ishiban.collector_health import (
 from ishiban.collector_wiring import CollectorOptions, bind_observer
 from ishiban.observer_diagnostics import ObserverKind
 from ishiban.source_workers import reconcile_catalogue
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
 
 
 @pytest.mark.asyncio
@@ -67,15 +73,27 @@ async def test_refused_page_does_not_change_the_discovery_result() -> None:
     )
 
 
-def test_bind_observer_matches_reader_ownership_to_the_ports() -> None:
+@pytest.mark.asyncio
+async def test_bind_observer_matches_reader_ownership_to_the_ports(
+    tmp_path: Path,
+) -> None:
     """Compose the injected and executable observers without starting either."""
     ports = _Source("remote").ports()
     injected = bind_observer(CollectorOptions(source_ports=ports), "remote")
     assert injected.kind is ObserverKind.INJECTED, "The primary can use injected ports."
     assert injected.ports is ports, "Keep the injected observer."
     assert not injected.has_targeted_reads, "A catalogue port has no implicit readers."
-    assert not injected.repair_stale_activity, "Stale repair requires Lody."
     default = bind_observer(CollectorOptions(auxiliary_tasks=False), "remote")
     assert default.kind is ObserverKind.LODY, "Reader opt-out preserves adapter kind."
     assert not default.has_targeted_reads, "Respect the auxiliary opt-out."
-    assert default.repair_stale_activity, "The Lody adapter supports stale repair."
+    async with opened_store(tmp_path) as store:
+        imported = Collector.primary(
+            store, "remote", CollectorOptions(source_ports=ports)
+        )
+        assert not imported.polls.routes.repairs_legacy, "Stale repair requires Lody."
+        lody = Collector.primary(
+            store, "remote", CollectorOptions(auxiliary_tasks=False)
+        )
+        assert lody.polls.routes.repairs_legacy, (
+            "The Lody adapter supports stale repair."
+        )

@@ -3,18 +3,18 @@
 import asyncio
 import contextlib
 import dataclasses as dc
+import functools
 import logging
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
+from quiet_poll_support import probe_all, reconcile_all
 from stale_active_reader_support import (
     assert_rejected_commit,
     blocking_reader_factory,
     idle_observation,
-    idle_row,
-    seed_stale_sessions,
     store_evidence,
     stub_reader_factory,
 )
@@ -91,34 +91,8 @@ def _collector_for(
         ),
     )
     collector.generation = generation
-    collector.stale_active.note_catalogue([idle_row("s1")])
+    collector.stale_active.note_catalogue(frozenset({"s1"}))
     return collector
-
-
-@pytest.mark.asyncio
-async def test_the_composed_collector_sweeps_again_on_publication(
-    tmp_path: pathlib.Path,
-) -> None:
-    """The collector's own wiring wakes the worker before its interval ends."""
-    reads: asyncio.Queue[str] = asyncio.Queue()
-
-    async def record(session_id: str, _revision: int) -> None:
-        """Report the read and leave the session stale."""
-        await reads.put(session_id)
-
-    async with storage_support.opened_store(tmp_path) as store:
-        generation = await seed_stale_sessions(store, ["s1"])
-        collector = _collector_for(store, generation, stub_reader_factory(record))
-        worker = asyncio.create_task(
-            collector.stale_active.run_forever(lambda: generation)
-        )
-        try:
-            async with asyncio.timeout(5):
-                assert await reads.get() == "s1", "Sweep the first catalogue."
-                collector.stale_active.note_catalogue([idle_row("s1")])
-                assert await reads.get() == "s1", "Sweep the new catalogue."
-        finally:
-            await cancel_and_reap((worker,))
 
 
 @contextlib.asynccontextmanager
@@ -142,7 +116,7 @@ async def _held_in_flight_sweep(
         blocking_reader_factory(read_started, release_read),
     )
     with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-        sweep = asyncio.create_task(collector.stale_active.reconcile_once(generation))
+        sweep = asyncio.create_task(reconcile_all(collector.stale_active, generation))
         try:
             await asyncio.wait_for(read_started.wait(), 2)
             yield collector, release_read, sweep
@@ -300,7 +274,7 @@ async def test_rediscovery_supersedes_a_targeted_read(tmp_path: pathlib.Path) ->
             return idle_observation()
 
         worker = _collector_for(store, generation, stub_reader_factory(observe))
-        sweep = worker.stale_active.reconcile_once
+        sweep = functools.partial(reconcile_all, worker.stale_active)
         assert await sweep(generation) == 0, "Reject the pre-removal result."
         current = await store.session_projection("s1")
         assert current, "The session returned before the reader completed."
@@ -338,7 +312,7 @@ async def test_refresh_failure_fences_both_in_flight_reads(
         ):
             native = collector.live_background
             row = _idle_row("s1")
-            native.note_catalogue([row], {"s1": collector._resolved_entry(row, None)})
+            native.note_catalogue({"s1": collector._resolved_entry(row, None)})
             before = await store_evidence(store)
 
             async def refresh_during_probe(
@@ -371,8 +345,7 @@ async def test_refresh_failure_fences_both_in_flight_reads(
 
             persist = mock.AsyncMock(return_value=True)
             probe = mock.AsyncMock(side_effect=refresh_during_probe)
-            with mock.patch.object(native, "clock_ms", return_value=1_796_840_000_000):
-                changed = await native.sweep_once(persist, read_status=probe)
+            changed = await probe_all(native, persist, read_status=probe)
             probe.assert_awaited_once()
             release_read.set()
             repaired = await asyncio.wait_for(sweep, 2)

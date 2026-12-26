@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 import storage_support
+from quiet_poll_support import VirtualTime
 from stale_active_reader_support import error_records
 from test_collector_startup import _ready_observer_stream
 from test_stale_active_reconciler import _seed_stale_running_session
@@ -91,7 +92,9 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
             store,
             "leynos",
             options=CollectorOptions(
-                github=False, stale_active_reader_factory=reader_factory
+                github=False,
+                stale_active_reader_factory=reader_factory,
+                poll_pacer=VirtualTime().pacer(),
             ),
         )
         assert factory_calls == 0, "The collector must not create a reader eagerly."

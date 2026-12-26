@@ -9,6 +9,7 @@ from unittest import mock
 
 import pytest
 import storage_support
+from quiet_poll_support import VirtualTime
 from storage_support import as_snapshot
 
 from ishiban.collector import Collector, CollectorOptions
@@ -311,6 +312,8 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
                     executable=str(executable),
                     github=False,
                     sleep=clock.sleep,
+                    # The refusal also pauses the queue for five minutes.
+                    poll_pacer=VirtualTime().pacer(),
                 ),
             ).run()
         )

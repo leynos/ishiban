@@ -109,21 +109,25 @@ This page locates the proof of concept's runtime components and verification.
   while `ishiban/background_schedule_policy.py` owns pure continuation,
   verification and checkpoint policy. `ishiban/background_state.py` owns
   retained source memberships, availability transitions and commits the
-  proposed schedule checkpoint. `ishiban/background_policy.py` selects native
-  sweep candidates from domain-shaped `LiveStatusCandidate` values without
-  process or storage effects. `ishiban/background_diagnostics.py` owns probe
-  warnings; `ishiban/read_failure.py` shares fixed read-failure categories with
-  GitHub. `ishiban/storage/background_sources.py` translates saved projection
-  rows into validated source facts before tracker hydration.
+  proposed schedule checkpoint. `ishiban/background_policy.py` classifies
+  native status facts without process or storage effects.
+  `ishiban/background_diagnostics.py` owns probe warnings;
+  `ishiban/read_failure.py` shares fixed read-failure categories with GitHub.
+  `ishiban/storage/background_sources.py` translates saved projection rows into
+  validated source facts before tracker hydration.
 - `ishiban/native_status_reader.py` owns the single typed, bounded native
   status read through the shared identity-bound status decoder.
-  `ishiban/native_sweep_batch.py` owns up to four concurrent status probes and
-  the aggregate warnings. `ishiban/live_background_probe.py` translates wire
-  sessions into domain candidates and owns guarded native publication, and
-  `ishiban/collector_publication.py` commits catalogue rows before exposing
-  them to the sweeper.
-- `ishiban/live_background_probe.py` owns one native status sweep.
-  `ishiban/collector_retry.py` owns its periodic storage retry and pacing.
+  `ishiban/native_probe.py` runs one status probe and logs its failure category.
+  `ishiban/live_background_probe.py` holds the published catalogue and owns
+  guarded native publication, and `ishiban/collector_publication.py` commits
+  catalogue rows before exposing them to the sweeper.
+- `ishiban/quiet_queue.py` owns the pure order and waits of quiet-session
+  polls, and `ishiban/quiet_selection.py` the pure choice of read.
+  `ishiban/storage/quiet_rows.py` loads the live sessions,
+  `ishiban/read_pacer.py` spaces the reads, and `ishiban/quiet_polls.py` runs
+  the loop. `ishiban/collector_polls.py` connects them to one collector.
+- `ishiban/source_budgets.py` divides the Lody process permits between a
+  collector's sources.
 - `ishiban/session_status.py` owns shared bounded status transport and
   confirmed-idle reads, returning typed `IdleStatusOutcome` values with fixed
   failure categories. `ishiban/session_status_decode.py` decodes
@@ -135,16 +139,14 @@ This page locates the proof of concept's runtime components and verification.
   `lody session observe` refreshes for stale active projections from earlier
   generations whose latest catalogue row reports `idle`, requiring synced
   persisted evidence and guarding each commit against a newer catalogue;
-  `ishiban/stale_active_candidates.py` owns typed candidate selection and
-  rotating pages; `ishiban/stale_active_read.py` owns the targeted reader port,
-  typed read outcomes and pure classification;
-  `ishiban/stale_active_diagnostics.py` owns aggregate sweep counters and
-  `log_sweep`; `ishiban/stale_active_scheduler.py` owns periodic pacing, the
-  catalogue signal that shortens it, and retry after neutral storage
-  unavailability. The Lody adapter in `ishiban/live_background_probe.py`
-  translates discovered session rows into `IdleCatalogueRow` values before
-  reconciliation, and `ishiban/storage/projection_evidence.py` decodes snapshot
-  rows into typed candidates.
+  `ishiban/stale_active_candidates.py` owns the typed candidate rule;
+  `ishiban/stale_active_read.py` owns the targeted reader port, typed read
+  outcomes and pure classification; `ishiban/stale_active_diagnostics.py` owns
+  the outcome counters and `log_sweep`. The Lody adapter in
+  `ishiban/live_background_probe.py` reduces discovered session rows to idle
+  session IDs before reconciliation, and
+  `ishiban/storage/projection_evidence.py` decodes a stored row into a typed
+  candidate.
 - `ishiban/enrichment_candidates.py` owns pure candidate selection for
   unknown-activity backfills and multi-session `parentSessionId` family
   recency, including explicit `recencyState` publication and the
@@ -153,8 +155,6 @@ This page locates the proof of concept's runtime components and verification.
   targeted collector reads deterministic journal stream identities. Unknown
   activity streams include the private execution fence so a fresh read after
   changed evidence is not deduplicated against an earlier result.
-- `ishiban/enrichment_sidecar.py` reads legacy sidecar overlays only to rank
-  unknown sessions for collector enrichment. It does not write sidecar facts.
 - `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
   commits for stale-active reconciliation, quiet unknown-activity backfills,
   and persisted family recency. `ishiban/storage/enrichment_commit.py` owns the
@@ -241,15 +241,15 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/enrichment_commits.py` dispatches guarded quiet commits; and
   `ishiban/enrichment_sweep_logging.py` emits the aggregate sweep summary.
 - `ishiban/enrichment_selection.py` selects stateless, caller-rotated pages
-  over typed candidate sets and translates discovered session rows into domain
-  `CatalogueFacts`.
+  of family-recency candidates and translates discovered session rows into
+  domain `CatalogueFacts`.
 - `ishiban/enrichment_sweep.py` orchestrates bounded readers and guarded
   journal writes through those units.
 - `ishiban/activity_enrichment.py` wires collector enrichment to the shared
-  four-slot Lody semaphore and a two-worker executor. Enrichment, stale-active
-  and live-background probes share that budget; the long-lived observer and
-  catalogue reads run outside it. Each sweep pages at most 64 candidates of
-  each kind, and rotation offsets advance only after a sweep succeeds.
+  four-slot Lody semaphore and a two-worker executor. Recency reads and
+  quiet-session polls share that budget; the long-lived observer and catalogue
+  reads run outside it. Each recency sweep pages at most 64 members, and its
+  rotation offset advances only after a sweep succeeds.
 - `ishiban/session_history.py` reads bounded visible history for one selected
   session revision through its registered owner, with its own slots and
   deadline. `ishiban/history_cache.py` holds a few recent replies until they

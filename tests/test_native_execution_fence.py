@@ -22,7 +22,7 @@ from ishiban.storage.projection_evidence import (
 if typ.TYPE_CHECKING:
     import pathlib
 
-    from ishiban import collector, native_sweep_batch, storage
+    from ishiban import collector, native_probe, storage
 
 
 async def _advance(store: storage.Store, change: str) -> None:
@@ -71,8 +71,8 @@ def _pause_publication(
     publish = worker.live_background.publish_native_status
 
     async def signal_publication(
-        decision: native_sweep_batch.NativePublication,
-        persist_entry: native_sweep_batch.NativePublisher,
+        decision: native_probe.NativePublication,
+        persist_entry: native_probe.NativePublisher,
     ) -> bool:
         """Resume through the real publication under the caller's lock.
 

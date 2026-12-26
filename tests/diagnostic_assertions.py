@@ -9,11 +9,8 @@ from diagnostic_patterns import (
     GITHUB_APP_EVENTS,
     GITHUB_APP_MAX_ELAPSED_MS,
     GITHUB_APP_TIMING,
-    NATIVE_SWEEP_FAILURE,
     WARNING_PATTERNS,
 )
-
-from ishiban.background_policy import MAX_LIVE_STATUS_PROBES
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -31,6 +28,15 @@ FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.observer_diagnostics": frozenset({
         "Observer diagnostic health unavailable; continuing.",
+    }),
+    "ishiban.live_background_probe": frozenset({
+        "Native background probe unavailable category=deadline",
+        "Native background probe unavailable category=protocol",
+        "Native background probe unavailable category=cli",
+        "Native background probe unavailable category=unavailable",
+    }),
+    "ishiban.quiet_polls": frozenset({
+        "Quiet session poll storage unavailable; retrying.",
     }),
     "ishiban.cached_lody_reads": frozenset({
         "Lody metadata unavailable category=capacity",
@@ -84,7 +90,6 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Background schedule scan reset category=scan_changed",
         "Background schedule scan discarded category=capacity",
     }),
-    "ishiban.live_background_probe": frozenset(),
     "ishiban.storage.remote_cache": frozenset({
         "Remote cache reset category=storage",
     }),
@@ -193,23 +198,22 @@ def _matches_warning_pattern(logger_name: str, message: str) -> bool:
 
 
 def _is_background_warning(logger_name: str, message: str) -> bool:
-    """Check fixed probe labels and the 64-member sweep count bound.
+    """Check the fixed source and category labels of a background probe.
 
     Returns
     -------
     bool
         Whether the background warning uses an allowed bounded form.
     """
-    if logger_name in {
-        "ishiban.background_tasks",
-        "ishiban.background_schedule",
-        "ishiban.live_background_probe",
-    } and BACKGROUND_PROBE_FAILURE.fullmatch(message):
-        return True
-    if logger_name != "ishiban.live_background_probe":
-        return False
-    sweep = NATIVE_SWEEP_FAILURE.fullmatch(message)
-    return sweep is not None and int(sweep["count"]) <= MAX_LIVE_STATUS_PROBES
+    return (
+        logger_name
+        in {
+            "ishiban.background_tasks",
+            "ishiban.background_schedule",
+            "ishiban.live_background_probe",
+        }
+        and BACKGROUND_PROBE_FAILURE.fullmatch(message) is not None
+    )
 
 
 def _assert_record_safety(records: cabc.Sequence[logging.LogRecord]) -> None:

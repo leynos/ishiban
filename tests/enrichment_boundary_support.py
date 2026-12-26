@@ -10,6 +10,7 @@ from unittest import mock
 import msgspec
 from board_replay_support import replay_events
 from falcon import testing
+from quiet_poll_support import enrich_unknown
 
 from ishiban.api import create_app
 from ishiban.api_routes import AppConfig
@@ -20,6 +21,8 @@ if typ.TYPE_CHECKING:
 
     from cmd_mox import CmdMox, SpyCommand
 
+    from ishiban.activity_enrichment import CollectorEnricher
+    from ishiban.enrichment_readers import SweepReaderSource
     from ishiban.storage import Store
 
 CACHED_ID = "cached-session"
@@ -41,6 +44,23 @@ class RetainedState:
     events: list[dict[str, object]]
     cursor: int
     sidecar_rows: tuple[tuple[object, ...], ...]
+
+
+async def sweep_both(
+    enricher: CollectorEnricher,
+    generation: int,
+    *,
+    readers: SweepReaderSource,
+) -> tuple[int, int]:
+    """Read every unknown session, then one family-recency page.
+
+    Returns
+    -------
+    tuple[int, int]
+        Committed activity and recency updates.
+    """
+    activity = await enrich_unknown(enricher, generation, readers=readers)
+    return activity, await enricher.enrich_once(generation, readers=readers)
 
 
 def sidecar_rows(
