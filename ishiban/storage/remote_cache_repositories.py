@@ -164,7 +164,7 @@ async def record_graphql_quota(
     """Share remaining points with repositories on the same installation."""
     if quota.remaining is None:
         return
-    async with contextlib.AsyncExitStack() as purges, store.write() as conn:
+    async with store.write() as conn:
         await conn.execute(
             sa.text(
                 "UPDATE github_app_installations SET graphql_remaining=:remaining, "
