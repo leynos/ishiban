@@ -247,3 +247,15 @@ def test_public_session_publishes_explicit_recency_state(
     assert session["recencyState"] == expected, (
         "Published recency state must match persisted evidence."
     )
+
+
+def test_public_views_drop_the_private_log_identifiers() -> None:
+    """The event log's evidence keys stay in storage."""
+    view = public_session({
+        "sessionId": "s1",
+        "state": "idle",
+        "_agentConfigId": "cfg-secret",
+        "_latestUserMsgId": "msg-secret",
+    })
+    assert not {"_agentConfigId", "_latestUserMsgId"} & set(view), "Keep keys private."
+    assert "secret" not in json.dumps(view, default=str), "Keep values private."

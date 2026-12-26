@@ -87,6 +87,8 @@ class _WireSession(msgspec.Struct, rename="camel", kw_only=True):
     created_at: str | None = None
     last_message_at: int | float | None = None
     status: _WireSessionStatus | None = None
+    agent_config_id: str | None = None
+    latest_user_msg_id: str | None = None
 
 
 class _WireCatalogue(msgspec.Struct, rename="camel", kw_only=True):

@@ -67,7 +67,9 @@ class SidecarRetryDiagnostics:
         return dict(self._counts)
 
 
-def create_engine(database_url: str | URL) -> AsyncEngine:
+def create_engine(
+    database_url: str | URL, *, is_read_only: bool = False
+) -> AsyncEngine:
     """Create an async SQLite engine with explicit transaction semantics.
 
     Accepting a URL object as well as a string keeps a decoded database path
@@ -88,7 +90,8 @@ def create_engine(database_url: str | URL) -> AsyncEngine:
     if url.drivername != "sqlite+aiosqlite":
         raise ValueError
 
-    engine = create_async_engine(url, connect_args={"timeout": 5.0})
+    pool = sa.StaticPool if url.query.get("mode") == "memory" else None
+    engine = create_async_engine(url, connect_args={"timeout": 5.0}, poolclass=pool)
 
     @sa_event.listens_for(engine.sync_engine, "connect")
     def configure_connection(dbapi_connection: object, _: object) -> None:
@@ -96,9 +99,10 @@ def create_engine(database_url: str | URL) -> AsyncEngine:
         connection = typ.cast("sqlite3.Connection", dbapi_connection)
         connection.isolation_level = None
         cursor = connection.cursor()
-        cursor.execute("PRAGMA journal_mode=WAL")
         cursor.execute("PRAGMA busy_timeout=5000")
-        cursor.execute("PRAGMA foreign_keys=ON")
+        if not is_read_only:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
     @sa_event.listens_for(engine.sync_engine, "invalidate")
@@ -125,6 +129,24 @@ def create_engine(database_url: str | URL) -> AsyncEngine:
         connection.exec_driver_sql("BEGIN IMMEDIATE" if reserve else "BEGIN")
 
     return engine
+
+
+def create_read_only_engine(database_url: str | URL) -> AsyncEngine:
+    """Open a SQLite file that the caller must neither create nor change.
+
+    The event log reader uses this, so a read before the first index leaves
+    the state directory untouched. In-memory URLs are left as they are.
+
+    Returns
+    -------
+    AsyncEngine
+        An engine whose connections fail when the file is absent.
+    """
+    url = make_url(database_url)
+    if url.database not in {None, "", ":memory:"} and url.query.get("mode") != "memory":
+        uri = Path(url.database or "").absolute().as_uri()
+        url = url.set(database=uri, query={**url.query, "mode": "ro", "uri": "true"})
+    return create_engine(url, is_read_only=True)
 
 
 def health_transaction(

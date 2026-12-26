@@ -95,6 +95,8 @@ class CatalogueBuilder:
             machine_id=session.machine_id,
             title=session.title,
             archived=session.is_archived,
+            agent_config_id=session.agent_config_id,
+            latest_user_msg_id=session.latest_user_msg_id,
             repo_full_name=session.repo_full_name,
             branch_name=session.branch_name,
             pull_requests=prs,

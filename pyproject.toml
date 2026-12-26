@@ -25,6 +25,7 @@ dependencies = [
     "joserfc>=1.8,<2",
     "msgspec>=0.22.0",
     "sqlalchemy[asyncio]>=2,<3",
+    "sqlitefts>=1.0.1,<2",
     "uvicorn>=0.54.0",
 ]
 
@@ -344,6 +345,21 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.storage.event_log.LogWriter.collect_batch", "ishiban.storage.event_log.LogWriter._prepare", "ishiban.storage.event_log.LogWriter._advance", "ishiban.storage.event_log.LogWriter._project", "ishiban.storage.event_log.LogWriter._fold", "ishiban.storage.event_log._Batch.save", "ishiban.storage.event_log._Batch.relabelled", "ishiban.storage.event_log._Batch._documents"]
+reason = "The collector's log_worker calls collect_batch through the LogIndexer protocol, which hides its _prepare, _advance, _project and every call below them from Skylos. The offline event log scenario exercises the real worker before opening a reader."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ishiban.storage.event_log._Projection", "ishiban.storage.event_log._Batch"]
+reason = "The protocol-dispatched collector indexer creates _Batch in _project and decodes _Projection with msgspec in _Batch.add. The offline event log scenario verifies the persisted result."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.event_log_api._frame", "ishiban.event_log_api._entry", "ishiban.storage.event_log._body", "ishiban.storage.event_log._relabel"]
+reason = "Skylos follows neither Falcon to EventLogResource.on_get, which renders pages with _frame and _entry, nor the LogIndexer protocol to _body and _relabel. tests/test_event_log.py and tests/test_event_log_sidecar.py assert the results."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.roadmap_prompt_api.RoadmapPrompts._respond", "ishiban.roadmap_prompt_api.RoadmapPrompts._save", "ishiban.roadmap_prompt_api.RoadmapPrompts._submit"]
 reason = "Falcon dispatches the local prompt GET, POST and PUT handlers dynamically. They share bounded decoding and response handling."
 
@@ -518,6 +534,18 @@ reason = "The match is one early-return guard in Python and another in TypeScrip
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/models.py", "migrations/versions/0004_session_bindings.py"]
 reason = "The immutable 0004 session_bindings table declaration must survive changes to live SQLAlchemy metadata. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/event_log.py::LogEntry", "ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions", "tests/test_dashboard_dump_decisions.py::_ActivityCase"]
+reason = "These field declarations describe independent log entries, cached agent configurations and test inputs. Sharing a base would couple unrelated contracts. Recheck when their fields change. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/board-interface-state.browser.test.ts", "tests/event-log.browser.test.ts"]
+reason = "Each Chromium suite owns its loopback server, browser session and teardown around different fixtures. Recheck when the browser harness changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/api_routes.py::AppBundle", "ishiban/enrichment_sweep.py::SweepInputs"]
+reason = "The API resource bundle and collector sweep inputs share only the shape of typed field declarations. Keep the two composition boundaries independent. Recheck when either changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
@@ -1298,10 +1326,6 @@ reason = "Read a single issue and its ordered child comments with separate proje
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "ishiban/stale_active_reconciler.py", "tests/test_collector_enrichment_cache_fences.py"]
 reason = "Keep this observed five-member TYPE_CHECKING import fragment at its independent store, route, enrichment-writer, stale-active reconciler and cache-regression test boundaries. It contains no executable shared policy. Recheck the exact family if imports change; see https://github.com/leynos/ishiban/pull/108 and docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]
-reason = "These unrelated typed declarations describe a persistent agent-configuration row and optional fake-response fields; sharing either would couple cache storage to test fixtures. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "src/ui/issue-studio/issue-composer.tsx::fieldset"

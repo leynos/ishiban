@@ -279,6 +279,8 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     has_coderabbit_review: bool = False
     has_background_task: bool = False
     background_task_sources: list[str] = ms.field(default_factory=list)
+    agent_config_id: str | None = None
+    latest_user_msg_id: str | None = None
 
     def __post_init__(self) -> None:
         """Reject contradictory background evidence before it reaches storage.
@@ -318,9 +320,7 @@ class NativeCommit:
     changed: bool
 
 
-def uses_default_branch_fallback(
-    entries: cabc.Iterable[CatalogueEntry],
-) -> bool:
+def uses_default_branch_fallback(entries: cabc.Iterable[CatalogueEntry]) -> bool:
     """Report whether any entry classified a base ref without a default branch.
 
     Returns

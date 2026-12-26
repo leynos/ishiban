@@ -1009,6 +1009,69 @@ share `tests/gist-roadmap-fixtures.ts` to decode small task sets through the
 production Effect schema; the fixture is intended for graph and branch-link
 tests with a single phase and step.
 
+## Session event log
+
+[ADR 0020](adrs/adr-0020-session-event-log.md) records the decision. The log is
+a disposable mirror of the journal. Its parts are these.
+
+- `ishiban/event_log.py` is the domain. It holds the classification rules
+  (`Observation`), the `LogEntry` and `LogPage` records, the `LogQuery`
+  filters, and the `LogIndexer` and `EventLog` ports. It imports no SQL, HTTP
+  or serialization library. It belongs to the `domain` group in
+  `architecture.toml`.
+- `ishiban/log_wording.py` turns each `Change` into the detail text of an entry.
+  It belongs to the `policy` group.
+- `ishiban/collector_log.py` runs the indexer for `ishiban collect`.
+  `LogPacing` sets the ten-second retry and one-second idle waits.
+- `ishiban/storage/event_log.py` holds `LogWriter`, the `LogIndexer`. It
+  translates journal event types and turn states into domain terms and commits
+  256 rows at a time with the checkpoint. An entry without its own repository
+  or configuration shows the session's. The writer rewrites that entry's search
+  document when the session's label changes. `open_log` builds both sides for
+  `Store.log`, and `Store.close` releases them.
+- `ishiban/storage/event_log_reader.py` holds `LogReader`, the `EventLog`. Its
+  engine comes from `create_read_only_engine`, so a query cannot create or
+  change the sidecar. Keep all writes in the writer.
+- `ishiban/storage/log_search.py` tokenizes documents and queries for FTS5, and
+  defines the table that holds them. Raise `_VERSION` in `event_log.py` when
+  any index table changes. The collector then rebuilds an older index.
+- `ishiban/event_log_api.py` serves `GET /api/v1/event-log`. It accepts
+  `before`, `repository`, `config` and `q`, with text bounded at 256
+  characters. A page holds at most 80 entries. It returns HTTP 503 with
+  `Retry-After` while the index is missing or corrupt. The JSON field names
+  exist only here. `ishiban/collector_log.py` and `ishiban/event_log_api.py`
+  belong to the `studio` group.
+- `src/ui/event-log.tsx` renders `/log`. `validate` rejects foreign, unordered
+  or inconsistent frames.
+
+The `ishiban.collector_log` logger, governed at INFO, reports
+`operation=event_log.index`. An `outcome=unavailable` warning gives the error
+class, the last indexed journal ID (`after`), the unreadable journal row
+(`journal_id`, when one row is to blame), the consecutive attempt and the total
+failures. A row that cannot be decoded is retried and never skipped.
+`outcome=recovered` and `outcome=caught_up` report `indexed_through`, batches
+and failures. The records never carry exception text or session identities. The
+API has no metrics exporter, so these counts are the measure of retries. The
+`indexedThrough` field of a page shows index progress.
+
+The feature adds two dependencies. `sqlitefts` is a Python runtime dependency,
+locked in `uv.lock`, and only `storage/log_search.py` uses it.
+`@tanstack/react-virtual` is a browser dependency, locked in `bun.lock`, and
+only `src/ui/event-log.tsx` uses it.
+
+`tests/test_event_log.py` covers the journal-to-API path.
+`tests/test_event_log_sidecar.py` covers the read-only boundary and the
+worker's records. `tests/test_event_log_properties.py` generates search text,
+pages and histories. `tests/event-log.test.tsx` covers the React page and frame
+checks, and `tests/event-log.browser.test.ts` runs it in Chromium when
+`ISHIBAN_BROWSER_TESTS=1`.
+
+Skylos cannot follow two indirect calls here. `pyproject.toml` lists the
+`LogWriter` batch methods, `_Projection` and `_Batch`, which `log_worker`
+reaches through the `LogIndexer` protocol. It also lists the `_frame` and
+`_entry` serializers, which Falcon reaches through `on_get`, and the `_body` and
+`_relabel` helpers of the writer.
+
 ## Observation runtime
 
 The [repository layout](repository-layout.md) locates the Python runtime,
@@ -1144,9 +1207,10 @@ Modules in the `composition` architecture group, including
 modules still receive it through the title reader.
 
 Two more groups cover the Studio. `studio` holds its routes, service, provider
-syncs and prompt extraction. `studio_rows` holds only the typed catalogue rows
-and their decoders. `storage` may import `studio_rows` to persist those rows,
-but not `studio`, so the cache cannot reach a provider.
+syncs and prompt extraction. It also holds the event log's route and worker,
+`event_log_api` and `collector_log`. `studio_rows` holds only the typed
+catalogue rows and their decoders. `storage` may import `studio_rows` to
+persist those rows, but not `studio`, so the cache cannot reach a provider.
 
 `tests/test_app_composition.py` checks these contracts and the values that
 `ishiban serve` supplies.
@@ -3236,6 +3300,21 @@ The session viewer has three allowances:
   other activity for a second provider. Recheck the pair when either changes
   its imports.
 
+`LogEntry` in `ishiban/event_log.py`, `CachedAgentConfigRow` in
+`ishiban/studio_lody_rows.py`, `LazyActivityResponseOptions` in
+`tests/lody_reader_fixtures.py` and `_ActivityCase` in
+`tests/test_dashboard_dump_decisions.py` are similar only as lists of typed
+fields. They describe unrelated records. Recheck them when fields change.
+
+`AppBundle` in `ishiban/api_routes.py` and `SweepInputs` in
+`ishiban/enrichment_sweep.py` share only the shape of typed field declarations.
+Keep the two composition boundaries independent.
+
+`tests/board-interface-state.browser.test.ts` and
+`tests/event-log.browser.test.ts` repeat the Chromium harness steps. Each suite
+owns its loopback server, browser session and teardown around different
+fixtures. Recheck that pair when the harness changes.
+
 ## Formatted task tooltips
 
 `@radix-ui/react-tooltip` 1.4.1 owns passive mark facts alongside the Radix
@@ -3661,6 +3740,8 @@ transition warning.
 | `ishiban.studio_github_readers`         | A stored roadmap export does not decode, so the picker has no totals for it       | `Roadmap summary unavailable category=malformed_export`                                                                                                                                               |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
 | `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
+| `ishiban.collector_log`                 | An event log batch fails; the same batch is retried                               | `operation=event_log.index outcome=unavailable error_class=<ClassName> after=<id\|None> journal_id=<id\|None> attempt=<n> failures=<n> retry_seconds=<s>`                                             |
+| `ishiban.event_log_api`                 | The event log index becomes unreadable; repeats are not logged                    | `operation=event_log.read outcome=unavailable error_class=<ClassName>`                                                                                                                                |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
@@ -4798,11 +4879,12 @@ discovery service before the CLI releases the borrowed GitHub transport.
 `CollectorOptions.companions` lists the workers that live as long as one
 workspace. `cli.collect_workspace` calls each with the open store and the
 selector, enters the returned context once around the supervisor run, and exits
-it before closing the store. A `Collector` built directly starts none of them.
-Add a worker here only if it must survive source reconnects; work that belongs
-to one observer generation stays with that generation. Start its task with
-`observed_task` so that an unexpected exit is logged.
-`tests/test_collector_composition.py` covers this path through the CLI.
+it before closing the store. The event log's `log_worker` has the same lifetime
+but needs no option, because it runs even with `--no-github`. A `Collector`
+built directly starts none of them. Add a worker here only if it must survive
+source reconnects; work that belongs to one observer generation stays with that
+generation. Start its task with `observed_task` so that an unexpected exit is
+logged. `tests/test_collector_composition.py` covers this path through the CLI.
 
 `StudioServiceConfig.borrowed_transport` lends an existing GitHub client.
 `studio_github_binding.py` then neither builds nor closes one.

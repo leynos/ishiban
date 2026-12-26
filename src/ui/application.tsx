@@ -5,6 +5,7 @@ import type {TaskAnnotation} from '../contracts';
 import {createDemoSnapshot} from '../demo';
 import {Board} from './board';
 import {type ComposerMemory, useComposerMemory} from './issue-studio/composer-memory';
+import {EventLog} from './event-log';
 import {IssueStudio} from './issue-studio/issue-studio';
 import {SessionViewer} from './session-viewer/viewer';
 import {createLiveWrites} from '../interface-state-http';
@@ -22,8 +23,20 @@ export function initialBoardMode(search: string): Mode {
   return new URLSearchParams(search).get('demo') === '1' ? 'demo' : 'live';
 }
 
-/** Select a Studio page, none of which depends on the live board snapshot. */
-function StudioPage({path, isDemo, memory}: {path: string; isDemo: boolean; memory: ComposerMemory}) {
+/** Select a page that does not depend on the live board snapshot. */
+function DetachedPage({
+  path,
+  isDemo,
+  memory,
+  workspace
+}: {
+  path: string;
+  isDemo: boolean;
+  memory: ComposerMemory;
+  workspace: string | undefined;
+}) {
+  if (path === '/log')
+    return <EventLog key={String(isDemo)} isDemo={isDemo} workspace={isDemo ? undefined : workspace} />;
   if (path === '/studio/sessions')
     return <SessionViewer key={String(isDemo)} demo={isDemo ? createDemoSnapshot() : undefined} />;
   return (
@@ -51,7 +64,7 @@ interface ApplicationProps {
  */
 export function Application({feeds, initialMode}: ApplicationProps) {
   const [path, setPath] = useState(globalThis.location.pathname);
-  const onBoard = !['/studio/issues', '/studio/roadmap', '/studio/sessions'].includes(path);
+  const onBoard = !['/studio/issues', '/studio/roadmap', '/studio/sessions', '/log'].includes(path);
   useEffect(() => {
     const sync = () => setPath(globalThis.location.pathname);
     globalThis.addEventListener('popstate', sync);
@@ -96,9 +109,9 @@ export function Application({feeds, initialMode}: ApplicationProps) {
     : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
         if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
       };
-  /** Select a Studio page, the loaded board, or its connection status. */
+  /** Select a detached page, the loaded board, or its connection status. */
   function page() {
-    if (!onBoard) return <StudioPage path={path} isDemo={isDemo} memory={memory} />;
+    if (!onBoard) return <DetachedPage path={path} isDemo={isDemo} memory={memory} workspace={snapshot?.workspaceId} />;
     if (snapshot)
       return (
         <Board
@@ -123,7 +136,8 @@ export function Application({feeds, initialMode}: ApplicationProps) {
         <span className="data-mode-brand">Ishiban</span>
         <div className="data-mode-pages">
           {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
-          {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}
+          {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}{' '}
+          {link('/log', 'Event log')}
         </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setMode('live')}>

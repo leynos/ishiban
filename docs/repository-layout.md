@@ -44,6 +44,11 @@ This page locates the proof of concept's runtime components and verification.
   exporter port and runs `mapsplice`, and `storage/remote_cache_roadmaps.py`
   stores the result. `src/ui/gist/` owns the version 2 schema, progress
   calculations, phase catalogue, structured ledger, graph and anchor inspector.
+- `ishiban/collector_log.py` runs the event log indexer. `event_log.py`
+  classifies journal transitions, `log_wording.py` words them,
+  `storage/event_log.py` writes the SQLite sidecar,
+  `storage/event_log_reader.py` reads it, `storage/log_search.py` tokenizes
+  both sides, and `event_log_api.py` serves the pages to `src/ui/event-log.tsx`.
 - `src/ui/application.tsx` renders the shared header: the brand bar,
   data-source buttons and page tabs, including **Sessions**. `src/styles.css`
   imports its styles from `src/ui/app-header.css`. `src/ui/page-heading.tsx` is

@@ -23,6 +23,8 @@ reference material.
   scheduling, publication and event boundaries for linked repositories.
 - [Local roadmap prompt bank](adrs/adr-0019-roadmap-prompt-bank.md) defines
   portable profiles, reusable templates and source-owned prompt facts.
+- [Session event log](adrs/adr-0020-session-event-log.md) describes the
+  collector-owned mirror, search and limits of observation.
 
 - [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   records the fixed redacted warning allowlist, the operational questions the
