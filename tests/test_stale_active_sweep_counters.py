@@ -1,4 +1,7 @@
-"""Check exact aggregate sweep counters for each stale-active outcome."""
+"""Check exact aggregate counters for each stale-active poll outcome.
+
+The counters also show that a catalogue change during a read refuses its commit.
+"""
 
 import asyncio
 import logging
@@ -8,23 +11,37 @@ from unittest import mock
 
 import pytest
 import storage_support
+from quiet_poll_support import reconcile_all
 from stale_active_reader_support import (
     _SeededReconcilerSetup,
     _SeededSession,
     idle_observation,
+    seed_stale_sessions,
     stub_reader_factory,
     sweep_summaries,
 )
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import ObservedSession, Turn
-from ishiban.stale_active_candidates import IdleCatalogueRow
+from ishiban.stale_active_reconciler import (
+    StaleActiveOptions,
+    StaleActiveReconciler,
+)
 from ishiban.storage.stale_reconciliation import Rejected
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
-    from ishiban.stale_active_reconciler import StaleActiveReconciler
+    from ishiban.storage.enrichment_writer import WatermarkObservation
+
+
+_SESSIONS = [f"s-{index}" for index in range(3)]
+_CHANGES: dict[str, cabc.Callable[[StaleActiveReconciler], None]] = {
+    "published": lambda active: active.note_catalogue(frozenset(_SESSIONS)),
+    "invalidated": lambda active: active.invalidate_catalogue(),
+    "touched": lambda active: active.invalidate_sessions(frozenset({_SESSIONS[-1]})),
+}
 
 
 def _expected_summary(**overrides: str) -> dict[str, str]:
@@ -91,7 +108,7 @@ async def test_sweep_summary_counts_one_committed_observation(
         ),
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            count = await reconciler.reconcile_once(generation)
+            count = await reconcile_all(reconciler, generation)
     assert count == 1, "A synced idle observation must commit once."
     _assert_summary(caplog, committed="1")
 
@@ -113,9 +130,7 @@ async def test_sweep_summary_counts_one_catalogue_change(
         """
         await asyncio.sleep(0)
         assert reconciler is not None, "The reconciler must be bound before reading."
-        reconciler.note_catalogue([
-            IdleCatalogueRow("s1", is_archived=False, last_message_at=0.0)
-        ])
+        reconciler.note_catalogue(frozenset({"s1"}))
         return idle_observation()
 
     async with (
@@ -128,7 +143,7 @@ async def test_sweep_summary_counts_one_catalogue_change(
     ):
         reconciler = active
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            count = await active.reconcile_once(generation)
+            count = await reconcile_all(active, generation)
     assert count == 0, "A changed catalogue revision must refuse the commit."
     _assert_summary(caplog, catalogue_changed="1")
 
@@ -155,7 +170,7 @@ async def test_sweep_summary_counts_one_missing_projection(
             ),
             caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
         ):
-            count = await reconciler.reconcile_once(generation)
+            count = await reconcile_all(reconciler, generation)
     assert count == 0, "A missing projection cannot commit."
     _assert_summary(caplog, rejected="1", missing="1")
 
@@ -176,6 +191,56 @@ async def test_sweep_summary_counts_one_preserved_evidence_refusal(
         ) as (reconciler, generation, _watermark),
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            count = await reconciler.reconcile_once(generation)
+            count = await reconcile_all(reconciler, generation)
     assert count == 0, "Preserved failed evidence must refuse the idle commit."
     _assert_summary(caplog, rejected="1", refused_preserved_evidence="1")
+
+
+@pytest.mark.parametrize("change", _CHANGES.values(), ids=_CHANGES)
+@pytest.mark.asyncio
+async def test_a_superseded_read_never_commits(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    change: cabc.Callable[[StaleActiveReconciler], None],
+) -> None:
+    """Change the catalogue during a read: nothing may reach the store."""
+    reads: list[str] = []
+
+    async def observe(session_id: str, _revision: int) -> ObservedSession:
+        """Change the catalogue during the read, then report the session idle.
+
+        Returns
+        -------
+        ObservedSession
+            A result that only the original catalogue may publish.
+        """
+        reads.append(session_id)
+        await asyncio.sleep(0)
+        change(reconciler)
+        return idle_observation(session_id)
+
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await seed_stale_sessions(store, _SESSIONS)
+        reconciler = StaleActiveReconciler(
+            store,
+            "leynos",
+            StaleActiveOptions(reader_factory=stub_reader_factory(observe)),
+        )
+        reconciler.note_catalogue(frozenset(_SESSIONS))
+        commits: list[WatermarkObservation] = []
+        with (
+            mock.patch.object(
+                store,
+                "reconcile_stale_observation",
+                new=mock.AsyncMock(side_effect=commits.append),
+            ),
+            caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
+        ):
+            async with reconciler.owned_reader() as reader:
+                has_committed = await reconciler.reconcile_session(
+                    _SESSIONS[0], generation, reader=reader
+                )
+    assert reads == [_SESSIONS[0]], "The chosen read must happen."
+    assert not has_committed, "A superseded read must not commit."
+    assert not commits, "Commit nothing from the superseded catalogue."
+    _assert_summary(caplog, catalogue_changed="1")

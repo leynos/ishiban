@@ -1,4 +1,4 @@
-"""Report bounded stale-active sweep outcomes without retaining identities."""
+"""Report stale-active repair outcomes without retaining identities."""
 
 import dataclasses as dc
 import typing as typ
@@ -16,7 +16,7 @@ LOGGER = diagnostics.get_logger("ishiban.stale_active_reconciler")
 
 @dc.dataclass(slots=True)
 class SweepOutcomes:
-    """Fixed aggregate counts for one completed stale-active sweep."""
+    """Fixed counts for one completed stale-active repair."""
 
     unavailable: int = 0
     ineligible: int = 0
@@ -77,16 +77,16 @@ def log_sweep(
     """Emit one identity-free summary using the injected monotonic clock.
 
     ``SweepOutcomes.aborted`` marks a pass that raised before it could finish,
-    so an incomplete summary is distinguishable from a clean empty sweep.
+    so an incomplete summary is distinguishable from a clean empty one.
 
     Parameters
     ----------
     candidates : int
-        The number of candidates selected for this sweep.
+        The number of candidates selected for this repair.
     outcomes : SweepOutcomes
-        The fixed aggregate counters accumulated during the sweep.
+        The fixed aggregate counters accumulated during the repair.
     started_at : float
-        The monotonic time, in seconds, when the sweep started. It must come
+        The monotonic time, in seconds, when the repair started. It must come
         from the same clock as ``clock`` so the elapsed interval is meaningful.
     clock : collections.abc.Callable
         A zero-argument monotonic clock, in seconds, matching ``started_at``.

@@ -8,6 +8,8 @@ from unittest import mock
 
 import pytest
 import test_collector_enrichment_unknown_fence as fence_support
+from enrichment_boundary_support import sweep_both
+from quiet_poll_support import enrich_unknown
 from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
@@ -195,8 +197,9 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
     """The next sweep must bypass both pre-fence cached Lody results."""
     async with _opened_case(tmp_path) as case:
         await _prime_show_cache(case.store, case.show_reader, case.basis)
-        first_sweep = asyncio.create_task(
-            case.enricher.enrich_once(case.generation, readers=case.readers)
+        await case.enricher.enrich_once(case.generation, readers=case.readers)
+        first_poll = asyncio.create_task(
+            enrich_unknown(case.enricher, case.generation, readers=case.readers)
         )
         try:
             await case.reads.activity_started.wait()
@@ -205,7 +208,7 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
             )
         finally:
             case.reads.release_activity.set()
-            await first_sweep
+            await first_poll
         before = await case.store.session_projection("child")
         assert before is not None, "The unknown turn must remain present."
         assert before.get("lastActivityEventId", 0) == case.basis, (
@@ -214,7 +217,7 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
         assert case.reads.show_calls == 1, (
             "The first sweep must reuse the old show result."
         )
-        await case.enricher.enrich_once(case.generation, readers=case.readers)
+        await sweep_both(case.enricher, case.generation, readers=case.readers)
 
         child = await case.store.session_projection("child")
         assert child is not None, "The child must survive both sweeps."

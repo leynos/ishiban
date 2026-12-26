@@ -4,12 +4,12 @@ import typing as typ
 from unittest import mock
 
 import pytest
-from enrichment_boundary_support import retained_state
+from enrichment_boundary_support import retained_state, sweep_both
 from storage_support import opened_store
 from test_collector_enrichment import _seed_family_and_solo
 from test_collector_enrichment_review import _family_catalogue
 
-from ishiban.activity_enrichment import CollectorEnricher, EnrichmentCounts
+from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import ObservedSession
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.session_show import SessionShowMetadata
@@ -57,9 +57,9 @@ async def test_sweep_rejects_another_family_members_evidence(
             if isinstance(reply, ObservedSession)
             else InjectedReaderPorts(unavailable, crossed)
         )
-        counts = await enricher.enrich_once(generation, readers=readers)
+        counts = await sweep_both(enricher, generation, readers=readers)
         crossed.assert_any_await("root", mock.ANY, mock.ANY)
-        assert counts == EnrichmentCounts(0, 0), "Reject the crossed reply."
+        assert counts == (0, 0), "Reject the crossed reply."
         assert await store.snapshot() == before, "Preserve every projection."
         assert await retained_state(store, tmp_path) == retained, (
             "Leave the journal, cursor and activity sidecar unchanged."

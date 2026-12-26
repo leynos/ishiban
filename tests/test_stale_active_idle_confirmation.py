@@ -6,7 +6,8 @@ from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import idle_row, stub_reader_factory
+from quiet_poll_support import reconcile_all
+from stale_active_reader_support import stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban.domain import IdleStatusOutcome, ObservedSession, Turn
@@ -60,11 +61,11 @@ async def test_unavailable_idle_confirmation_skips_write_for_later_sweep(
                 read_idle_status=idle_status,
             ),
         )
-        reconciler.note_catalogue([idle_row("s1")])
+        reconciler.note_catalogue(frozenset({"s1"}))
         before = await store.snapshot()
         events_before = await store.events(after=0)
 
-        assert await reconciler.reconcile_once(generation) == 0, (
+        assert await reconcile_all(reconciler, generation) == 0, (
             "An unavailable idle confirmation must not commit active evidence."
         )
         assert await store.snapshot() == before, (
@@ -74,7 +75,7 @@ async def test_unavailable_idle_confirmation_skips_write_for_later_sweep(
             "No journal event may be appended while idle status is unavailable."
         )
 
-        assert await reconciler.reconcile_once(generation) == 1, (
+        assert await reconcile_all(reconciler, generation) == 1, (
             "A later sweep in the same generation must confirm the idle session."
         )
         session = storage_support.as_snapshot(await store.snapshot())["sessions"][0]

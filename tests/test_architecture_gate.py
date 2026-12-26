@@ -145,7 +145,7 @@ def _assert_allowed(
         ("provider_enrichment", "storage.store"),
         ("session_read_fence", "storage.store"),
         ("provider_sweep", "storage.store"),
-        ("native_sweep_batch", "storage.store"),
+        ("native_probe", "storage.store"),
         ("board_queries", "api_readers"),
         ("studio_api", "studio_roadmap_github"),
     ],

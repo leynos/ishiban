@@ -7,6 +7,7 @@ from unittest import mock
 import msgspec
 import pytest
 import storage_support
+from quiet_poll_support import reconcile_all
 from stale_active_reader_support import targeted_envelope
 from test_stale_active_reconciler import _seeded_reconciler
 
@@ -127,35 +128,17 @@ async def test_ineligible_targeted_read_has_distinct_aggregate_counter(
         ) as (reconciler, generation, _watermark),
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            count = await reconciler.reconcile_once(generation)
+            count = await reconcile_all(reconciler, generation)
     assert count == 0, "An ineligible read cannot commit a reconciliation."
     summaries = [
         record.getMessage()
         for record in caplog.records
         if record.name == "ishiban.stale_active_reconciler"
     ]
-    assert len(summaries) == 1, "One sweep emits one aggregate summary."
+    assert len(summaries) == 1, "One poll emits one aggregate summary."
     assert "ineligible=1" in summaries[0], (
         "Ineligible evidence must be distinct from an unavailable read."
     )
     assert "unavailable=0" in summaries[0], (
         "A valid but ineligible result did not fail the CLI transport."
     )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("sessions", [None, {}, "invalid"], ids=["null", "map", "text"])
-async def test_malformed_snapshot_sessions_raise_explicit_error(
-    sessions: object,
-) -> None:
-    """A broken store snapshot must surface as an error, not an empty sweep."""
-    store = mock.Mock(
-        workspace_id="w1", snapshot=mock.AsyncMock(return_value={"sessions": sessions})
-    )
-    reader = mock.Mock(close=mock.AsyncMock())
-    reconciler = StaleActiveReconciler(
-        store, "leynos", StaleActiveOptions(reader_factory=lambda: reader)
-    )
-    with pytest.raises(TypeError, match="sessions"):
-        await reconciler.reconcile_once(2)
-    reader.close.assert_awaited_once()

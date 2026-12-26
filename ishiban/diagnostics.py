@@ -94,6 +94,7 @@ _INFO_LOGGERS = (
     "ishiban.collector_log",
     "ishiban.collector_roadmaps",
     "ishiban.event_log_api",
+    "ishiban.quiet_polls",
     "ishiban.stale_active_reconciler",
 )
 _WARNING_LOGGERS = (
@@ -116,7 +117,6 @@ _WARNING_LOGGERS = (
     "ishiban.session_recency_api",
     "ishiban.session_show",
     "ishiban.session_status",
-    "ishiban.stale_active_scheduler",
     "ishiban.storage.activity_cache",
     "ishiban.storage.annotations",
     "ishiban.storage.database",

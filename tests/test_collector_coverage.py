@@ -230,9 +230,8 @@ async def test_empty_partial_page_preserves_sweep_members_and_revisions(
         await collector.reconcile(Catalogue(workspace_id="w1", sessions=[session]))
         live = collector.live_background
         stale = collector.stale_active
-        (candidate,) = live._candidates
-        (row,) = stale._catalogue_sessions
-        assert candidate.session_id == row.session_id == "known", "Seed both sweeps."
+        published, idle = live.published_ids, stale.idle_ids
+        assert published == idle == {"known"}, "Seed both services."
         live_revision = live.catalogue_revision
         stale_revision = stale.catalogue_revision
         cursor = await store.current_cursor()
@@ -241,8 +240,8 @@ async def test_empty_partial_page_preserves_sweep_members_and_revisions(
             Catalogue(workspace_id="w1", sessions=[], complete=False)
         )
 
-        assert live._candidates == (candidate,), "Retain the native sweep candidate."
-        assert stale._catalogue_sessions == (row,), "Retain the stale-active row."
+        assert live.published_ids == published, "Retain the native candidate."
+        assert stale.idle_ids == idle, "Retain the stale-active row."
         assert live.catalogue_revision == live_revision, "Keep native reads valid."
         assert stale.catalogue_revision == stale_revision, "Keep stale reads valid."
         assert not await store.events(cursor), "Do not write a catalogue entry."

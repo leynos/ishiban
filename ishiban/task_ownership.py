@@ -34,24 +34,6 @@ def cancellation_pending() -> bool:
     return task is not None and bool(task.cancelling())
 
 
-def source_tasks(
-    refresh: cabc.Coroutine[object, object, None],
-    native: cabc.Coroutine[object, object, None],
-) -> list[asyncio.Task[None]]:
-    """Start the refresh and live-sweep tasks one observer generation owns.
-
-    The caller keeps ownership: every returned task must be reaped with
-    ``cancel_and_reap`` when the generation ends. Starting them only after
-    ``ready`` is the collector's decision, not this helper's.
-
-    Returns
-    -------
-    list[asyncio.Task[None]]
-        The refresh task, then the live-sweep task.
-    """
-    return [asyncio.create_task(refresh), asyncio.create_task(native)]
-
-
 def observed_task(
     coroutine: cabc.Coroutine[object, object, None], name: str
 ) -> asyncio.Task[None]:

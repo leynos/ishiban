@@ -62,11 +62,16 @@ async def _auxiliary_tasks(
 
 @dc.dataclass(frozen=True, slots=True)
 class ObserverGeneration:
-    """Pin all ingestion, readiness and diagnostics to one attachment."""
+    """Pin all ingestion, readiness and diagnostics to one attachment.
+
+    ``on_rate_limit`` runs before the diagnostic is stored, so a slow health
+    write cannot delay the pause of optional reads.
+    """
 
     scope: SourceScope
     generation: int
     kind: ObserverKind
+    on_rate_limit: cabc.Callable[[], None] | None = None
 
     async def follow(self, observe: SessionObservation, start: StartTasks) -> None:
         """Drive the stream until EOF or failure, preserving teardown order.
@@ -100,6 +105,8 @@ class ObserverGeneration:
         async with observe(self.scope.workspace_id) as records:
             async for record in records:
                 if isinstance(record, SourceDiagnostic):
+                    if record.is_rate_limited and self.on_rate_limit is not None:
+                        self.on_rate_limit()
                     await recorder.record_summary(
                         record.summary, state=health.report().state
                     )

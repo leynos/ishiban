@@ -6,17 +6,17 @@ from unittest import mock
 
 import pytest
 import test_collector_enrichment as support
+from enrichment_boundary_support import sweep_both
+from quiet_poll_support import enrich_unknown
 from storage_support import as_snapshot, legacy_registry, opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import (
     CatalogueEntry,
-    CatalogueFacts,
     Envelope,
     ObservedSession,
     Turn,
 )
-from ishiban.enrichment_candidates import select_unknown_activity_candidates
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.session_show import (
@@ -24,7 +24,6 @@ from ishiban.session_show import (
     SessionShowReader,
     ShowReadEvidence,
 )
-from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -123,9 +122,9 @@ async def test_message_advance_bypasses_stale_show_cache(
                     read_activity,
                     show_with_evidence,
                 )
-                await enricher.enrich_once(generation, readers=readers)
+                await sweep_both(enricher, generation, readers=readers)
                 enricher.replace_catalogue(_family_catalogue(child_message_at=3_000))
-                await enricher.enrich_once(generation, readers=readers)
+                await sweep_both(enricher, generation, readers=readers)
             finally:
                 await reader.close()
         snapshot = as_snapshot(await store.snapshot())
@@ -136,17 +135,14 @@ async def test_message_advance_bypasses_stale_show_cache(
         )
 
 
-@pytest.mark.parametrize("mode", ["activity", "recency"])
 @pytest.mark.asyncio
-async def test_unavailable_first_page_does_not_starve_later_candidates(
-    mode: str,
-) -> None:
+async def test_unavailable_first_page_does_not_starve_later_candidates() -> None:
     """Repeated failed reads must rotate bounded candidates across sweeps."""
     count = 66
     projections = [
         {
             "sessionId": f"s-{index:03d}",
-            "state": "unknown" if mode == "activity" else "idle",
+            "state": "idle",
             "removed": False,
             "lastActivityEventId": 1,
             "recencyChecked": False,
@@ -156,7 +152,7 @@ async def test_unavailable_first_page_does_not_starve_later_candidates(
     catalogue = [
         RawSession(
             id=f"s-{index:03d}",
-            parent_session_id="s-000" if mode == "recency" and index else None,
+            parent_session_id="s-000" if index else None,
             last_message_at=count - index,
         )
         for index in range(count)
@@ -169,43 +165,14 @@ async def test_unavailable_first_page_does_not_starve_later_candidates(
     )
     enricher = CollectorEnricher(store, "leynos")
     enricher.replace_catalogue(catalogue)
-    activity = mock.AsyncMock(return_value=None)
     show = mock.AsyncMock(return_value=None)
+    readers = InjectedReaderPorts(mock.AsyncMock(), show)
 
     for _ in range(2):
-        await enricher.enrich_once(1, readers=InjectedReaderPorts(activity, show))
+        await enricher.enrich_once(1, readers=readers)
 
-    calls = activity.await_args_list if mode == "activity" else show.await_args_list
-    assert any(call.args[0] == "s-065" for call in calls), (
+    assert any(call.args[0] == "s-065" for call in show.await_args_list), (
         "A later eligible session must be reached after the first bounded page fails."
-    )
-
-
-def test_unarchived_unknown_outranks_archived_sidecar_priority() -> None:
-    """Legacy sidecar evidence cannot put archived sessions ahead of live work."""
-    projections = [
-        {"sessionId": f"arch-{index}", "state": "unknown", "archived": True}
-        for index in range(64)
-    ]
-    projections.append({"sessionId": "live", "state": "unknown", "archived": False})
-    catalogue = [
-        CatalogueFacts(
-            session_id=str(row["sessionId"]),
-            is_archived=bool(row["archived"]),
-            last_message_at=None,
-            catalogue_idle=False,
-        )
-        for row in projections
-    ]
-
-    selected = select_unknown_activity_candidates(
-        typed_enrichment_projections(projections),
-        catalogue,
-        prioritized_ids=frozenset(str(row["sessionId"]) for row in projections[:-1]),
-    )
-
-    assert selected[0].session_id == "live", (
-        "Unarchived sessions must precede archived sidecar candidates."
     )
 
 
@@ -255,7 +222,8 @@ async def test_quiet_activity_keeps_newer_catalogue_metadata(
                 freshness="synced",
             )
 
-        await enricher.enrich_once(
+        await enrich_unknown(
+            enricher,
             generation,
             readers=InjectedReaderPorts(observe, mock.AsyncMock(return_value=None)),
         )

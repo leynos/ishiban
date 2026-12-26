@@ -11,8 +11,7 @@ from ishiban import activity_enrichment, diagnostics, enrichment_readers
 from ishiban.activity_enrichment import CollectorEnricher, EnrichmentScheduler
 from ishiban.enrichment_candidates import RecencyCandidate
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, OwnedReaderPorts
-from ishiban.enrichment_selection import EnrichmentPage
-from ishiban.enrichment_sweep import EnrichmentCounts
+from ishiban.enrichment_selection import RecencyPage
 from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
@@ -39,7 +38,7 @@ async def test_scheduler_retries_transient_storage_fault_at_fixed_interval(
     calls: list[int] = []
     sleeps: list[float] = []
 
-    async def sweep() -> EnrichmentCounts:
+    async def sweep() -> int:
         """Fail once as an unavailable store would, then stop the loop.
 
         Raises
@@ -92,21 +91,19 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> Non
     release_sweep = asyncio.Event()
     enrich_calls: list[tuple[int, object]] = []
 
-    async def fake_enrich(
-        generation: int, *, readers: object, scope: object
-    ) -> EnrichmentCounts:
+    async def fake_enrich(generation: int, *, readers: object, scope: object) -> int:
         """Block inside the first sweep so cancellation exercises cleanup.
 
         Returns
         -------
-        EnrichmentCounts
-            Zero counts once the test releases the blocked sweep.
+        int
+            Zero once the test releases the blocked sweep.
         """
         assert scope is None, "Standalone enrichment has no attached generation."
         enrich_calls.append((generation, readers))
         sweep_started.set()
         await release_sweep.wait()
-        return EnrichmentCounts(0, 0)
+        return 0
 
     enricher = CollectorEnricher(_fake_store(), "leynos")
     with (
@@ -150,9 +147,8 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> Non
 @pytest.mark.asyncio
 async def test_failed_sweep_keeps_rotation_offsets_for_the_retry() -> None:
     """Offsets advance only after the selected sweep completes successfully."""
-    page = EnrichmentPage(
-        activity_candidates=(),
-        recency_candidates=(
+    page = RecencyPage(
+        candidates=(
             RecencyCandidate(
                 session_id="child",
                 expected_activity_event_id=1,
@@ -160,18 +156,11 @@ async def test_failed_sweep_keeps_rotation_offsets_for_the_retry() -> None:
                 last_message_at=2_000.0,
             ),
         ),
-        next_activity_offset=64,
-        next_recency_offset=64,
+        next_offset=64,
     )
-    selector = mock.Mock(page=mock.AsyncMock(return_value=page))
+    selector = mock.AsyncMock(return_value=page)
     executor = mock.Mock(
-        run_sweep=mock.AsyncMock(
-            side_effect=[
-                StorageUnavailableError(),
-                EnrichmentCounts(0, 1),
-                EnrichmentCounts(0, 0),
-            ]
-        )
+        run_recency=mock.AsyncMock(side_effect=[StorageUnavailableError(), 1, 0])
     )
     enricher = CollectorEnricher(_fake_store(), "leynos")
     enricher.replace_catalogue([RawSession(id="child")])
@@ -179,7 +168,7 @@ async def test_failed_sweep_keeps_rotation_offsets_for_the_retry() -> None:
         typ.cast("enrichment_readers.OwnedReaders", (mock.Mock(), mock.Mock()))
     )
     with (
-        mock.patch.object(enricher, "_selector", selector),
+        mock.patch.object(activity_enrichment, "recency_page", selector),
         mock.patch.object(enricher, "_executor", return_value=executor),
     ):
         with pytest.raises(StorageUnavailableError):
@@ -187,11 +176,8 @@ async def test_failed_sweep_keeps_rotation_offsets_for_the_retry() -> None:
         retried = await enricher.enrich_once(3, readers=readers)
         await enricher.enrich_once(3, readers=readers)
 
-    assert retried == EnrichmentCounts(0, 1), "The retry must report its commit."
-    starts = [
-        (call.kwargs["activity_start"], call.kwargs["recency_start"])
-        for call in selector.page.await_args_list
-    ]
-    assert starts == [(0, 0), (0, 0), (64, 64)], (
+    assert retried == 1, "The retry must report its commit."
+    starts = [call.kwargs["start_at"] for call in selector.await_args_list]
+    assert starts == [0, 0, 64], (
         "A failed sweep must retry the same page, then advance after success."
     )

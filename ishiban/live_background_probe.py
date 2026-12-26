@@ -1,18 +1,15 @@
-"""Probe native Lody status for confirmed idle sessions and machine work.
+"""Fence native background status against catalogue publication.
 
-This module owns the adapter side of native background detection:
+``LiveBackgroundSweeper`` keeps the entries of the last complete catalogue and
+the lock that serializes every catalogue and targeted write. ``probe`` reads
+one session through ``ishiban.native_probe`` and commits its status only while
+the captured catalogue revision is current. ``ishiban.quiet_polls`` decides
+when to call it. Membership updates go through ``BackgroundTaskTracker`` in
+``ishiban.background_state``.
 
-- ``LiveBackgroundSweeper`` fences status publication against catalogue revisions.
-- ``ishiban.background_policy`` receives ``LiveStatusCandidate`` values translated
-  here from ``DiscoveredSession`` rows.
-- ``ishiban.native_status_reader`` performs the bounded typed status read, and
-  ``ishiban.native_sweep_batch`` runs the bounded probes and aggregate warning.
-- Membership updates go through ``BackgroundTaskTracker`` in
-  ``ishiban.background_state``.
-
-For example, a partial catalogue publication invalidates the sweeper's cached
-revision, so a status decision captured before that failure is rejected until a
-complete publication refreshes the cache.
+For example, a partial catalogue publication invalidates the cached revision,
+so a status decision captured before that failure is rejected until a complete
+publication refreshes the cache.
 """
 
 import asyncio
@@ -23,38 +20,28 @@ import typing as typ
 
 import msgspec
 
-from ishiban.background_policy import (
-    LIVE_STATUS_RECENCY_WINDOW_MS,
-    MAX_LIVE_STATUS_PROBES,
-    LiveStatusCandidate,
-    finite_timestamp,
-    ordered_live_status_candidates,
-    rotating_live_candidates,
-    select_live_status_candidates,
-)
 from ishiban.background_state import (
     BackgroundTaskTracker,
     background_sources_for,
 )
 from ishiban.domain import NativeCommit, NativeUpdate
+from ishiban.native_probe import (
+    LIVE_STATUS_CONCURRENCY,
+    NativeProbe,
+    NativePublication,
+    NativePublisher,
+)
 from ishiban.native_status_reader import (
-    NativeStatusOutcome,
     decode_native_background_status,
     read_native_status_outcome,
 )
-from ishiban.native_sweep_batch import (
-    LIVE_STATUS_CONCURRENCY,
-    NativePublication,
-    NativePublisher,
-    NativeSweepBatch,
-)
-from ishiban.stale_active_candidates import IdleCatalogueRow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.collector_publication import SweepPublication
     from ishiban.domain import CatalogueEntry
+    from ishiban.native_probe import StatusReader
     from ishiban.observation import DiscoveredSession
     from ishiban.session_read_ports import PublishNative
     from ishiban.session_reads import SessionReads
@@ -62,16 +49,12 @@ if typ.TYPE_CHECKING:
     type SweepLoader = cabc.Callable[[], cabc.Awaitable[SweepPublication]]
 
 __all__ = [
-    "LIVE_STATUS_RECENCY_WINDOW_MS",
-    "MAX_LIVE_STATUS_PROBES",
     "LiveBackgroundSweeper",
     "SweepRouting",
     "decode_native_background_status",
     "epoch_ms",
-    "idle_catalogue_rows",
-    "live_status_candidates",
+    "idle_session_ids",
     "read_native_status_outcome",
-    "select_live_status_candidates",
 ]
 
 
@@ -86,58 +69,21 @@ def epoch_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _live_status_candidate(session: DiscoveredSession) -> LiveStatusCandidate:
-    """Translate one wire session into its pure candidate facts.
+def idle_session_ids(sessions: cabc.Iterable[DiscoveredSession]) -> frozenset[str]:
+    """Collect the sessions that the catalogue explicitly reports idle.
+
+    For example, a session without a status is omitted.
 
     Returns
     -------
-    LiveStatusCandidate
-        Domain-shaped eligibility facts for native status probing.
+    frozenset[str]
+        IDs whose stored active state would contradict the catalogue.
     """
-    status = session.status
-    return LiveStatusCandidate(
-        session_id=session.id,
-        is_archived=session.is_archived,
-        persisted_idle=status is None or status.type == "idle",
-        last_activity_ms=finite_timestamp(session.last_message_at),
-    )
-
-
-def live_status_candidates(
-    sessions: cabc.Sequence[DiscoveredSession],
-) -> list[LiveStatusCandidate]:
-    """Translate wire sessions into the domain-shaped candidate sequence.
-
-    Returns
-    -------
-    list[LiveStatusCandidate]
-        One candidate per session, preserving input order.
-    """
-    return [_live_status_candidate(session) for session in sessions]
-
-
-def idle_catalogue_rows(
-    sessions: cabc.Sequence[DiscoveredSession],
-) -> list[IdleCatalogueRow]:
-    """Translate wire sessions into domain-shaped idle selection rows.
-
-    For example, a session whose catalogue status is ``running`` is omitted,
-    and a non-finite recency collapses to zero.
-
-    Returns
-    -------
-    list[IdleCatalogueRow]
-        Idle identities with finite recency and archive facts.
-    """
-    return [
-        IdleCatalogueRow(
-            session_id=session.id,
-            is_archived=session.is_archived,
-            last_message_at=finite_timestamp(session.last_message_at) or 0.0,
-        )
+    return frozenset(
+        session.id
         for session in sessions
         if session.status is not None and session.status.type == "idle"
-    ]
+    )
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -156,18 +102,16 @@ class SweepRouting:
 
 @dc.dataclass(eq=False, repr=False)
 class LiveBackgroundSweeper:
-    """Run bounded periodic live-status sweeps without blocking observation.
+    """Probe one session at a time without letting it cross a publication.
 
-    For example, after each catalogue reconciliation, the sweeper probes recent
-    idle sessions concurrently and persists only sessions whose background-work
-    membership changed.
+    For example, a status read that started before a catalogue refresh cannot
+    commit after it.
     """
 
     workspace: str
     executable: str
     tracker: BackgroundTaskTracker
     _: dc.KW_ONLY
-    clock_ms: cabc.Callable[[], int] = epoch_ms
     routing: typ.Final[SweepRouting | None] = None
 
     @property
@@ -178,10 +122,8 @@ class LiveBackgroundSweeper:
     def __post_init__(self) -> None:
         """Use a private budget for standalone probes without a durable basis."""
         self._publication_lock = asyncio.Lock()
-        self._candidates: tuple[LiveStatusCandidate, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
         self._catalogue_revision = 0
-        self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
         self.semaphore = (
             self.owner_reads.semaphore
@@ -194,13 +136,20 @@ class LiveBackgroundSweeper:
         """Fence native decisions across complete, partial and failed publications."""
         return self._catalogue_revision
 
-    def note_catalogue(
-        self,
-        sessions: cabc.Sequence[DiscoveredSession],
-        entries: cabc.Mapping[str, CatalogueEntry],
-    ) -> None:
-        """Record the latest reconciled catalogue snapshot and wake sweeping."""
-        self._candidates = tuple(live_status_candidates(sessions))
+    @property
+    def published_ids(self) -> frozenset[str]:
+        """Sessions whose current catalogue entry can accept a native status.
+
+        Returns
+        -------
+        frozenset[str]
+            For example, a row touched by a partial page is absent until the
+            next complete refresh.
+        """
+        return frozenset(self._entries)
+
+    def note_catalogue(self, entries: cabc.Mapping[str, CatalogueEntry]) -> None:
+        """Record the latest reconciled catalogue snapshot and wake polling."""
         self.tracker.reconcile_native(entries)
         self._entries = dict(entries)
         self._catalogue_revision += 1
@@ -244,7 +193,7 @@ class LiveBackgroundSweeper:
                 if after_failure is not None:
                     after_failure()
                 raise
-            self.note_catalogue(schedule.sessions, entries)
+            self.note_catalogue(entries)
             self.tracker.update(schedule.publication.proposed)
             if after_publish is not None:
                 after_publish(schedule)
@@ -253,18 +202,14 @@ class LiveBackgroundSweeper:
         """Fence native decisions before publishing a partial page under lock.
 
         For example, a partial update for A retains the last complete entry
-        for B. Only a complete refresh can readmit A to native sweeps.
+        for B. Only a complete refresh can readmit A to native probes.
         """
         self._catalogue_revision += 1
-        self._candidates = tuple(
-            row for row in self._candidates if row.session_id not in touched
-        )
         for session_id in touched:
             self._entries.pop(session_id, None)
 
     def _invalidate_catalogue(self) -> None:
-        """Reject cached candidates until a complete publication refreshes them."""
-        self._candidates = ()
+        """Reject cached entries until a complete publication refreshes them."""
         self._entries = {}
         self._catalogue_revision += 1
 
@@ -305,46 +250,30 @@ class LiveBackgroundSweeper:
                 return False
             return await self._apply_status(decision, persist_entry)
 
-    async def sweep_once(
+    async def probe(
         self,
+        session_id: str,
         persist_entry: NativePublisher,
         *,
         owner_reads: SessionReads | None = None,
-        read_status: cabc.Callable[
-            [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
-        ] = read_native_status_outcome,
-    ) -> int:
-        """Probe current candidates with bounded concurrency and persist diffs.
+        read_status: StatusReader = read_native_status_outcome,
+    ) -> bool:
+        """Read one session's native status and commit a changed membership.
 
         Use this generation's owner reads or the standalone sweeper routing.
-        Legacy readers can still supply bool or None in place of typed outcomes.
 
         Returns
         -------
-        int
-            Number of session projections updated during this sweep.
+        bool
+            Whether the session's stored membership changed.
         """
-        stages = {
-            session_id: entry.stage for session_id, entry in self._entries.items()
-        }
-        ordered_candidates = ordered_live_status_candidates(
-            self._candidates,
-            stages=stages,
-            tracked_active=self.tracker.native_background_sessions,
-            now_ms=self.clock_ms(),
-        )
-        candidates, self._rotation_index = rotating_live_candidates(
-            ordered_candidates, self._rotation_index
-        )
-        if not candidates:
-            return 0
-        return await NativeSweepBatch(
+        return await NativeProbe(
             self,
             persist_entry,
             read_status,
             self._catalogue_revision,
-            owner_reads=owner_reads,
-        ).run(candidates)
+            owner_reads=owner_reads or self.owner_reads,
+        ).run(session_id)
 
     async def _apply_status(
         self,
@@ -396,5 +325,5 @@ class LiveBackgroundSweeper:
         return True
 
     async def wait_for_catalogue(self) -> None:
-        """Wait until a reconciled catalogue makes a sweep meaningful."""
+        """Wait until a reconciled catalogue makes a poll meaningful."""
         await self._has_catalogue.wait()

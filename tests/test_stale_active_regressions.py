@@ -7,12 +7,11 @@ from unittest import mock
 
 import pytest
 import storage_support
+from quiet_poll_support import reconcile_all
 from stale_active_reader_support import (
     blocking_reader_factory,
     idle_observation,
-    idle_row,
     owned_blocked_reconcile,
-    seed_stale_sessions,
     stub_reader_factory,
 )
 from test_stale_active_reconciler import _seeded_reconciler
@@ -20,16 +19,12 @@ from test_stale_active_reconciler import _seeded_reconciler
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
 from ishiban.stale_active_read import ObservedRead
-from ishiban.stale_active_reconciler import (
-    MAX_STALE_ACTIVE_RECONCILES,
-    StaleActiveOptions,
-    StaleActiveReconciler,
-)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.stale_active_reconciler import StaleActiveReconciler
     from ishiban.storage import Store
 
 
@@ -55,20 +50,23 @@ class _SequencedReader(LazyActivity):
 
 
 @pytest.mark.asyncio
-async def test_invalidated_catalogue_clears_held_rows_for_the_next_sweep(
+async def test_invalidated_catalogue_clears_membership_for_the_next_poll(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Invalidation must clear held idle rows so a later sweep reads nothing."""
+    """Invalidation must clear idle membership so a later poll reads nothing."""
     observations = mock.AsyncMock(return_value=idle_observation())
     async with storage_support.opened_store(tmp_path) as store:
         async with _seeded_reconciler(
             store, reader_factory=stub_reader_factory(observations)
         ) as (reconciler, generation, _watermark):
             reconciler.invalidate_catalogue()
-            count = await reconciler.reconcile_once(generation)
-        assert count == 0, "An invalidated catalogue must select no candidates."
+            async with reconciler.owned_reader() as reader:
+                has_committed = await reconciler.reconcile_session(
+                    "s1", generation, reader=reader
+                )
+        assert not has_committed, "An invalidated catalogue must admit no session."
         assert observations.await_count == 0, (
-            "A sweep after invalidation must not start a targeted read."
+            "A poll after invalidation must not start a targeted read."
         )
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
         assert current["state"] == "running", (
@@ -77,16 +75,21 @@ async def test_invalidated_catalogue_clears_held_rows_for_the_next_sweep(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "result",
+    [None, idle_observation(freshness="unavailable")],
+    ids=["no-observation", "unavailable-freshness"],
+)
 async def test_unavailable_persisted_read_does_not_replace_active_evidence(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, result: ObservedSession | None
 ) -> None:
-    """Persisted source with unavailable freshness cannot advance evidence."""
-    unavailable = mock.AsyncMock(return_value=idle_observation(freshness="unavailable"))
+    """Neither a missing nor an unsynced observation can advance evidence."""
+    unavailable = mock.AsyncMock(return_value=result)
     async with storage_support.opened_store(tmp_path) as store:
         async with _seeded_reconciler(
             store, reader_factory=stub_reader_factory(unavailable)
         ) as (reconciler, generation, watermark):
-            assert await reconciler.reconcile_once(generation) == 0, (
+            assert await reconcile_all(reconciler, generation) == 0, (
                 "Unavailable freshness must not commit an idle outcome."
             )
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
@@ -98,43 +101,6 @@ async def test_unavailable_persisted_read_does_not_replace_active_evidence(
         )
         assert current["lastEvidenceGeneration"] == 1, (
             "Unavailable result must not claim current-generation evidence."
-        )
-
-
-@pytest.mark.asyncio
-async def test_unavailable_front_page_rotates_to_later_stale_candidates(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Repeated bounded sweeps eventually probe a later eligible session."""
-    count = MAX_STALE_ACTIVE_RECONCILES + 1
-    async with storage_support.opened_store(tmp_path) as store:
-        generation = await seed_stale_sessions(
-            store, [f"s-{index:03d}" for index in range(count)]
-        )
-        unavailable = mock.AsyncMock(return_value=None)
-        reconciler = StaleActiveReconciler(
-            store,
-            "leynos",
-            StaleActiveOptions(reader_factory=stub_reader_factory(unavailable)),
-        )
-        reconciler.note_catalogue([
-            idle_row(f"s-{index:03d}") for index in range(count)
-        ])
-        assert await reconciler.reconcile_once(generation) == 0, (
-            "Unavailable first-page reads must not commit evidence."
-        )
-        first_ids = {call.args[0] for call in unavailable.await_args_list}
-        assert len(first_ids) == MAX_STALE_ACTIVE_RECONCILES, (
-            "One sweep must retain the per-sweep read bound."
-        )
-        unavailable.reset_mock()
-        await reconciler.reconcile_once(generation)
-        second_ids = {call.args[0] for call in unavailable.await_args_list}
-        assert len(second_ids) <= MAX_STALE_ACTIVE_RECONCILES, (
-            "Rotation must retain the per-sweep read bound."
-        )
-        assert len(first_ids | second_ids) == count, (
-            "The next sweep must reach a later session despite unavailable reads."
         )
 
 
@@ -153,7 +119,7 @@ async def _reconcile_after_intervening_change(
     async with _seeded_reconciler(
         store, reader_factory=blocking_reader_factory(started, release)
     ) as (reconciler, generation, watermark):
-        task = asyncio.create_task(reconciler.reconcile_once(generation))
+        task = asyncio.create_task(reconcile_all(reconciler, generation))
         async with owned_blocked_reconcile(task, release):
             await asyncio.wait_for(started.wait(), 2)
             if is_metadata_change:
@@ -179,7 +145,7 @@ async def _reconcile_after_intervening_change(
                     generation,
                 )
             else:
-                reconciler.note_catalogue([])
+                reconciler.note_catalogue(frozenset())
             release.set()
             count = await task
     current = typ.cast(
@@ -222,16 +188,11 @@ async def test_catalogue_status_changed_during_read_prevents_reconciliation(
     )
 
 
-class _SweepsFinishedError(Exception):
-    """Stop the worker after the second observed sweep."""
-
-
 @dc.dataclass(slots=True)
 class _RevisionRace:
     """Keep the reader and catalogue transitions of one bounded race together."""
 
     reads: int = 0
-    sleeps: int = 0
     readers: list[_SequencedReader] = dc.field(default_factory=list)
     reconciler: StaleActiveReconciler | None = None
 
@@ -247,7 +208,7 @@ class _RevisionRace:
         self.reads += 1
         assert self.reconciler is not None, "The race needs its owned reconciler."
         if self.reads == 1:
-            self.reconciler.note_catalogue([])
+            self.reconciler.note_catalogue(frozenset())
         turn_state = "completed" if self.reads == 1 else "failed"
         return ObservedSession(
             session_id="s1",
@@ -260,7 +221,7 @@ class _RevisionRace:
         )
 
     def reader_factory(self) -> _SequencedReader:
-        """Record each worker-owned reader for the lifetime assertion.
+        """Record each generation-owned reader for the lifetime assertion.
 
         Returns
         -------
@@ -271,40 +232,32 @@ class _RevisionRace:
         self.readers.append(reader)
         return reader
 
-    async def next_sweep(self, _delay: float) -> None:
-        """Restore idle eligibility, then end the bounded worker test.
-
-        Raises
-        ------
-        _SweepsFinishedError
-            The second sweep has completed.
-        """
-        await asyncio.sleep(0)
-        self.sleeps += 1
-        assert self.reconciler is not None, "The race needs its owned reconciler."
-        if self.sleeps == 1:
-            self.reconciler.note_catalogue([idle_row("s1")])
-            return
-        raise _SweepsFinishedError
-
 
 @pytest.mark.asyncio
 async def test_rejected_read_is_not_reused_after_catalogue_revision(
     tmp_path: pathlib.Path,
 ) -> None:
-    """One worker reader must partition its real cache by catalogue revision."""
+    """One generation reader must partition its real cache by catalogue revision."""
     race = _RevisionRace()
     async with storage_support.opened_store(tmp_path) as store:
-        async with _seeded_reconciler(
-            store, reader_factory=race.reader_factory, sleep=race.next_sweep
-        ) as (reconciler, generation, _watermark):
+        async with _seeded_reconciler(store, reader_factory=race.reader_factory) as (
+            reconciler,
+            generation,
+            _watermark,
+        ):
             race.reconciler = reconciler
-            with pytest.raises(_SweepsFinishedError):
-                await asyncio.wait_for(reconciler.run_forever(lambda: generation), 2)
+            async with asyncio.timeout(2), reconciler.owned_reader() as reader:
+                first = await reconciler.reconcile_session(
+                    "s1", generation, reader=reader
+                )
+                reconciler.note_catalogue(frozenset({"s1"}))
+                second = await reconciler.reconcile_session(
+                    "s1", generation, reader=reader
+                )
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
-    assert len(race.readers) == 1, "Both sweeps must share one generation-owned cache."
-    assert race.sleeps == 2, "The worker must complete two sweeps before stopping."
-    assert race.reads == 2, "A rejected cached result must not satisfy the later sweep."
+    assert len(race.readers) == 1, "Both polls must share one generation-owned cache."
+    assert (first, second) == (False, True), "Only the second poll may commit."
+    assert race.reads == 2, "A rejected cached result must not satisfy the later poll."
     latest = current["latestTurn"]
     assert latest is not None, "A fresh read must retain the latest turn."
     assert latest["state"] == "failed", (
