@@ -64,7 +64,7 @@ async def test_secondary_activity_outcome(
         before = await store.snapshot()
         with (
             mock.patch.object(
-                SessionReads, "activity_result", return_value=_outcome(public, status)
+                SessionReads, "polled_activity", return_value=_outcome(public, status)
             ) as read,
             caplog.at_level(logging.DEBUG, logger=diagnostics.COLLECTOR),
         ):
@@ -107,9 +107,8 @@ async def test_rejected_peer_evidence_is_quiet(
     """Silent ports must neither log nor commit a stale payload on either route."""
     scope = mock.Mock()
     scope.reads.events = ReadEvents()
-    scope.reads.activity_result = mock.AsyncMock(
-        return_value=_outcome("public", ReadStatus.STALE)
-    )
+    rejected = mock.AsyncMock(return_value=_outcome("public", ReadStatus.STALE))
+    scope.reads.configure_mock(polled_activity=rejected)
     metadata = SessionShowMetadata("external", None, None, None)
     scope.reads.lookup = mock.AsyncMock(
         return_value=ReadResult(ReadStatus.STALE, 0, metadata)

@@ -75,6 +75,17 @@ class ReadResult[T]:
     reason: ReadReason | None = None
 
 
+@dc.dataclass(frozen=True, slots=True)
+class PolledActivity:
+    """Mark an activity read whose caller also accepts ``unknown``.
+
+    For example, a poll stops asking once the provider says that it does not
+    know. An on-demand read keeps the stricter rule, and never shows that.
+    """
+
+    session: ObservedSession
+
+
 def _discard(*_values: object) -> None:
     """Leave an uninstrumented read independent of process logging."""
 
@@ -108,6 +119,10 @@ def verified[T](value: T | None, external_id: str) -> T | None:
     match value:
         case ObservedSession():
             is_accepted = is_persisted_activity(value, external_id)
+        case PolledActivity(session):
+            is_accepted = is_persisted_activity(
+                session, external_id, allow_unknown=True
+            )
         case SessionHistory():
             is_accepted = is_valid_history(value, external_id)
         case SessionShowMetadata(session_id=session_id, latest_history_at=timestamp):
@@ -136,6 +151,24 @@ def classify(value: object) -> ReadStatus:
             if not any((value.agent_type, identity, name)):
                 return ReadStatus.EMPTY
     return ReadStatus.AVAILABLE
+
+
+def opened_activity(result: ReadResult[PolledActivity]) -> ReadResult[ObservedSession]:
+    """Take the marker off a verified poll answer.
+
+    Returns
+    -------
+    ReadResult[ObservedSession]
+        For example, a failed read keeps its category and stays empty.
+    """
+    return ReadResult(
+        result.status,
+        result.basis,
+        None if result.value is None else result.value.session,
+        generation=result.generation,
+        failure_category=result.failure_category,
+        reason=result.reason,
+    )
 
 
 def public_activity(
