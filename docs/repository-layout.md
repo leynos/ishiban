@@ -334,6 +334,7 @@ This page locates the proof of concept's runtime components and verification.
   `issue-to-prompt.html`, `gist-roadmap-viewer.html`, and
   `lody-session-viewer.html`) for the proposed studio capabilities.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
+- `docs/rfcs/` holds proposals that are open for review and not yet decisions.
 - Runtime state lives outside the checkout by default: `$XDG_STATE_HOME/ishiban`
   or `~/.local/state/ishiban`. It holds the SQLite journal, the
   `observatory.sqlite3.activity.sqlite3` on-demand sidecar,
