@@ -310,9 +310,9 @@ class QuietQueue:
     def finish(self, session_id: str, outcome: PollOutcome, *, now: float) -> None:
         """Record one poll and set the session's next wait.
 
-        A skipped poll learned nothing, so the wait does not double and a
-        finished turn keeps its check. The check still moves back by the base
-        wait, or it would block the queue while a provider is away. A session
+        A skipped poll learned nothing, so the session returns to the base
+        wait and a finished turn keeps its check. The check moves back by the
+        same wait, or it would block the queue while a provider is away. A session
         that left the queue during its poll is ignored.
         """
         entry = self._entries.get(session_id)
@@ -320,6 +320,7 @@ class QuietQueue:
             return
         entry.waiting_since = now
         if outcome is PollOutcome.SKIPPED:
+            entry.wait = BASE_WAIT_SECONDS
             if entry.prompt_at is not None:
                 entry.prompt_at = now + BASE_WAIT_SECONDS
             return

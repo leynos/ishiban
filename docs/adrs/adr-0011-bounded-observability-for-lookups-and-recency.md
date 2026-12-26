@@ -807,7 +807,8 @@ adds three records from `ishiban.quiet_polls`:
   WARNING, once when a pause starts. A repeated report extends the pause
   without another record.
 - `Quiet session poll storage unavailable; retrying.` is WARNING. It replaces
-  the storage warnings of the native-status and stale-active sweeps.
+  the storage warnings of the native-status and stale-active sweeps. An outcome
+  that could not be stored is written again before the next poll.
 
 `Native background sweep probes unavailable category=<c> count=<n>` becomes
 `Native background probe unavailable category=<c>`, because a probe now reads
