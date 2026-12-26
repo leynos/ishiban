@@ -1,12 +1,14 @@
 /** @file Preserve independent selection per repository revision. */
+import {Schema as S} from 'effect';
+import {useChoice} from './preferences';
 import {useEffect, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
 import type {SavedDraft} from '../issue-studio/roadmap-draft';
 import {useRevisions, type Scope} from './revisions';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
-import {indexRoadmap, type Data, type Filter, type Link, type Task} from './model';
-import {Views, type Mode} from './views';
+import {indexRoadmap, type Data, filters, type Link, type Task} from './model';
+import {Views, modes} from './views';
 
 export interface PageState {
   selected: string;
@@ -14,7 +16,7 @@ export interface PageState {
   scroll: number;
 }
 interface Props {
-  scope?: Scope;
+  scope?: Scope & {anchor?: string; visit?: (number: string, previous: string) => void};
   data: Data;
   sessions: Map<string, Link>;
   source: ReactNode;
@@ -66,31 +68,47 @@ function usePlace(memory: PageState) {
     return () => pane.removeEventListener('scroll', record);
   }, [memory]);
 }
-/** Show the anchor, and focus it when the control that led here has gone, as a graph node has. */
-function reveal(anchor: string) {
-  const target = document.querySelector(`[id="anchor-${anchor}"]`);
-  target?.scrollIntoView({block: 'nearest'});
+/** Focus the anchor when the control that led here has gone, as a graph node has. */
+function focusIfLost(anchor: string) {
   if (document.activeElement !== document.body) return;
-  target?.querySelector('button')?.focus({preventScroll: true});
+  document.querySelector(`[id="anchor-${anchor}"]`)?.querySelector('button')?.focus({preventScroll: true});
+}
+/** Find the ledger row or the graph box of one anchor. */
+const anchorSelector = (number: string, isLedger: boolean) =>
+  isLedger ? `[id="anchor-${number}"]` : `.dag-node[href="#anchor-${number}"]`;
+
+/** Scroll after React has shown a row that a filter was hiding. */
+function scrollToAnchor(selector: string) {
+  requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({block: 'nearest'}));
 }
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory, scope}: Props) {
   const [selected, select] = useState(memory.selected);
-  const [mode, choose] = useState<Mode>('Structured Ledger');
+  const [mode, choose] = useChoice(scope, 'view', S.Literals(modes), 'Structured Ledger');
   const [query, search] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filter, setFilter, revealAll] = useChoice(scope, 'filter', S.Literals(filters), 'all');
   const {external, pickers} = useRevisions(data, scope);
   const index = indexRoadmap(data, sessions, external);
   function jump(n: string) {
+    scope?.visit?.(n, memory.selected);
     choose('Structured Ledger');
+    reveal(n, true);
+    requestAnimationFrame(() => focusIfLost(n));
+  }
+  function reveal(n: string, ledger = mode === 'Structured Ledger') {
     memory.selected = n;
     select(n);
-    if (!document.querySelector(`[id="anchor-${n}"]`)) {
+    const destination = anchorSelector(n, ledger);
+    if (ledger && !document.querySelector(destination)) {
       search('');
-      setFilter('all');
+      revealAll('all');
     }
-    requestAnimationFrame(() => reveal(n));
+    scrollToAnchor(destination);
   }
+  const anchor = scope?.anchor;
+  useEffect(() => {
+    if (anchor && index.nodes.has(anchor)) reveal(anchor);
+  }, [anchor]);
   return {
     pickers,
     controls: {index, selected, jump},

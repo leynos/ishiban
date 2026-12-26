@@ -7,6 +7,7 @@ answered and ``unavailable`` when it did not. ``studio_api`` maps both.
 import dataclasses as dc
 import typing as typ
 
+from ishiban.repository_access import AccessEvidence
 from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_lody_sync import PARTIAL_ACCESS
 
@@ -44,6 +45,26 @@ def cached_outcome(
     if now < wm.expires_at:
         return SyncOutcome(freshness="cached", synced_at=wm.fetched_at)
     return None
+
+
+def access_evidence(links: SyncOutcome, access: SyncOutcome) -> AccessEvidence:
+    """State which cached links and access statuses the latest reads support.
+
+    A partial GitHub result supports every owner except those it names. Served
+    again during provider backoff, it names none, so it supports no owner.
+
+    Returns
+    -------
+    AccessEvidence
+        For example, a failed Lody read leaves membership unconfirmed.
+    """
+    is_partial = access.error_category == PARTIAL_ACCESS
+    return AccessEvidence(
+        is_membership_current=links.error_category is None,
+        is_access_current=access.error_category is None
+        or (is_partial and bool(access.unverified_owners)),
+        unverified_owners=access.unverified_owners,
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -129,7 +150,7 @@ def studio_response(
 
 
 @dc.dataclass(frozen=True, slots=True)
-class LinkedRepositories:
+class ReadableRepositories:
     """Repositories that Studio may read, and how well it knows them.
 
     Lody supplies the links and GitHub supplies the access. For example, a
@@ -141,23 +162,23 @@ class LinkedRepositories:
     access: SyncOutcome | None
 
     @classmethod
-    def from_rows(
+    def from_statuses(
         cls,
-        rows: cabc.Iterable[dict[str, object]],
+        statuses: cabc.Mapping[str, str],
         links: SyncOutcome | None,
         access: SyncOutcome | None,
-    ) -> LinkedRepositories:
+    ) -> ReadableRepositories:
         """Keep the cached repositories without a known refusal.
 
         Returns
         -------
-        LinkedRepositories
+        ReadableRepositories
             Names eligible for direct reads, with the refresh outcomes.
         """
         names = frozenset(
-            str(row["repository"])
-            for row in rows
-            if row["accessStatus"] in {"accessible", "unknown"}
+            name
+            for name, status in statuses.items()
+            if status in {"accessible", "unknown"}
         )
         return cls(names, links, access)
 

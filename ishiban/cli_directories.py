@@ -19,8 +19,8 @@ CACHE_DIRECTORY_PARAMETER = Parameter(
 
 @Parameter(name="*")
 @dc.dataclass(frozen=True, slots=True)
-class ServeDirectories:
-    """Flattened XDG state, config, and cache directory flags for ``serve``."""
+class CommandDirectories:
+    """Flattened XDG state, config, and cache flags of ``collect`` and ``serve``."""
 
     state_directory: typ.Annotated[pathlib.Path | None, STATE_DIRECTORY_PARAMETER] = (
         None

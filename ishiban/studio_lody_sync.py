@@ -18,6 +18,8 @@ class SyncOutcome:
     freshness: typ.Literal["cached", "refreshed", "stale", "revalidated"]
     error_category: str | None = None
     synced_at: str | None = None
+    # Owners whose installation inventory failed during an otherwise good sync.
+    unverified_owners: frozenset[str] = frozenset()
 
 
 @dc.dataclass(frozen=True, slots=True)

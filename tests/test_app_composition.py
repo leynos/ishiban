@@ -188,7 +188,7 @@ class _Serve(typ.NamedTuple):
             Second argument of the command's only ``create_app`` call.
         """
         cli.serve(
-            directories=cli.ServeDirectories(
+            directories=cli.CommandDirectories(
                 state_directory=self.state,
                 config_directory=config_directory,
                 cache_directory=cache_directory,

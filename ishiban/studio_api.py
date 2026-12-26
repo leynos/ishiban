@@ -12,7 +12,12 @@ from http import HTTPStatus
 import falcon
 
 from ishiban.protocol import ProtocolError
-from ishiban.roadmap_resolution import UnknownRevisionError, parse_revision
+from ishiban.roadmap_plans import TASK_NUMBER
+from ishiban.roadmap_resolution import (
+    RoadmapRevision,
+    UnknownRevisionError,
+    parse_revision,
+)
 from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:
@@ -145,30 +150,70 @@ class StudioLodyCataloguesResource(_StudioResource):
         _apply_response(resp, result)
 
 
+def _roadmap_selectors(req: asgi.Request) -> tuple[str | None, RoadmapRevision]:
+    """Validate the optional task number and revision before any read.
+
+    Returns
+    -------
+    tuple[str or None, RoadmapRevision]
+        For example, ``(None, RoadmapRevision.HEAD)`` when the query names neither.
+
+    Raises
+    ------
+    falcon.HTTPBadRequest
+        For a malformed task number or an unknown revision.
+    """
+    plan = req.get_param("plan")
+    if plan is not None and not TASK_NUMBER.fullmatch(plan):
+        raise falcon.HTTPBadRequest(description="Invalid task number.")
+    try:
+        requested = req.get_param("revision", default=RoadmapRevision.HEAD)
+        return plan, parse_revision(requested)
+    except UnknownRevisionError as error:
+        raise falcon.HTTPBadRequest(description=str(error)) from error
+
+
 class StudioRoadmapResource(_StudioResource):
     """Serve the default branch roadmap for one linked repository."""
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Read a roadmap, for example with ?repo=leynos/mapsplice.
 
+        Adding ``plan=1.2.3`` finds that task's ExecPlan instead.
+
         Raises
         ------
         falcon.HTTPBadRequest
             For a missing or invalid repository.
         """
+        plan, revision = _roadmap_selectors(req)
+        repo = req.get_param("repo") or ""
         try:
-            revision = parse_revision(req.get_param("revision", default="head"))
-            result = await self._service.get_roadmap(
-                req.get_param("repo") or "",
-                refresh=_wants_refresh(req),
-                revision=revision,
-            )
-        except (ProtocolError, UnknownRevisionError) as error:
+            if plan is None:
+                result = await self._roadmap(
+                    repo, revision, should_refresh=_wants_refresh(req)
+                )
+            else:
+                result = await self._service.get_execplan(repo, plan)
+        except ProtocolError as error:
             raise falcon.HTTPBadRequest(description=str(error)) from error
         resp.set_header("Cache-Control", "no-store")
-        _apply_response(
-            resp, StudioResponse(result.document, _ROADMAP_RESULTS[result.status])
+        _apply_response(resp, result)
+
+    async def _roadmap(
+        self, repo: str, revision: RoadmapRevision, *, should_refresh: bool
+    ) -> StudioResponse:
+        """Read one revision of the document and choose its HTTP status.
+
+        Returns
+        -------
+        StudioResponse
+            The document, or an empty body with an error status.
+        """
+        read = await self._service.get_roadmap(
+            repo, refresh=should_refresh, revision=revision
         )
+        return StudioResponse(read.document, _ROADMAP_RESULTS[read.status])
 
 
 def mount_studio(app: asgi.App, service: StudioService) -> None:

@@ -91,6 +91,7 @@ DEFAULT_LEVEL = "WARNING"
 _INFO_LOGGERS = (
     COLLECTOR,
     "ishiban.activity_enrichment",
+    "ishiban.collector_roadmaps",
     "ishiban.stale_active_reconciler",
 )
 _WARNING_LOGGERS = (

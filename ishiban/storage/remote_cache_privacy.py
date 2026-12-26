@@ -16,12 +16,15 @@ _PURGE_ALL = (
     sa.text("DELETE FROM github_issues"),
     sa.text("DELETE FROM roadmap_exports"),
 )
+# ``remote_cache_roadmaps`` stores ``a/b@main`` beside ``a/b``. The roadmap
+# statement strips that suffix, so losing access removes every revision.
 _PURGE_REPOSITORY = (
     sa.text(
         "DELETE FROM github_issues WHERE github_host = :host AND repository = :repo"
     ),
     sa.text(
-        "DELETE FROM roadmap_exports WHERE github_host = :host AND repository = :repo"
+        "DELETE FROM roadmap_exports WHERE github_host = :host "
+        "AND substr(repository, 1, instr(repository || '@', '@') - 1) = :repo"
     ),
 )
 

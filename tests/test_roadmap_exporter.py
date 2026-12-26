@@ -1,5 +1,6 @@
 """Identify the mapsplice binary and classify its export results."""
 
+import hashlib
 import os
 import pathlib
 import typing as typ
@@ -87,6 +88,7 @@ async def test_identity_follows_the_binary_contents(
     """Replacing the binary changes its digest; an unchanged one keeps it."""
     monkeypatch.setenv("PATH", str(tmp_path))
     binary = _install(tmp_path, b"#!/bin/sh\necho one\n")
+    contents = hashlib.sha256(binary.read_bytes()).hexdigest()
     exporter = MapspliceExporter()
     first = await exporter.identity()
     again = await exporter.identity()
@@ -98,8 +100,39 @@ async def test_identity_follows_the_binary_contents(
     assert replaced is not None, "The replacement must be identified."
     assert first.path == str(binary), "The binary found on the path runs the export."
     assert first == again, "An unchanged binary keeps its digest."
+    assert first.sha256 != contents, (
+        "A rejection must not survive a reader that supports more versions."
+    )
     assert len(first.sha256) == 64, "The digest is a SHA-256 hex string."
     assert replaced.sha256 != first.sha256, "A replaced binary has a new digest."
+
+
+@pytest.mark.asyncio
+async def test_identity_follows_the_reader_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reader that supports other versions must not reuse a stored rejection."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _install(tmp_path, b"#!/bin/sh\n")
+
+    async def digest(versions: set[int]) -> str:
+        """Identify the binary afresh, because an exporter caches its digest.
+
+        Returns
+        -------
+        str
+            SHA-256 hex digest under the given reader versions.
+        """
+        monkeypatch.setattr(
+            "ishiban.roadmap_exporter.FORMAT_VERSIONS", frozenset(versions)
+        )
+        identity = await MapspliceExporter().identity()
+        assert identity is not None, "The installed binary must be identified."
+        return identity.sha256
+
+    first = await digest({2, 3, 4})
+    assert await digest({4, 3, 2}) == first, "The same versions keep the digest."
+    assert await digest({2, 3, 4, 5}) != first, "A new version changes the digest."
 
 
 @pytest.mark.asyncio

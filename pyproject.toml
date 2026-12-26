@@ -49,6 +49,7 @@ dev = [
     "syrupy>=6.1.1",
     "cmd-mox==0.2.0",
     "packaging==26.3",
+    "simulacat",
 ]
 
 [tool.ruff]
@@ -450,6 +451,11 @@ reason = "The per-candidate unit methods call these typed observation adapters; 
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.repository_access.LinkedRepositories.has_lost"]
+reason = "collector_roadmaps.collect_pass passes this bound method to RoadmapCollection.retire, which calls it per checkpoint; Skylos does not follow the callback edge."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.enrichment_idle.IdleContradictionPolicy.resolve"]
 reason = "EnrichmentSweepExecutor._enrich_activity_one constructs this policy and awaits resolve; Skylos does not follow the per-candidate callback reachability."
 
@@ -500,6 +506,10 @@ reason = "The application catalogue and Lody wire fields coincide today. Sharing
 [[tool.duplication_gate.allow]]
 members = ["ishiban/domain.py", "ishiban/observation.py"]
 reason = "Lifecycle facts intentionally match the older journal fields, but have neither msgspec nor a wire version. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/observation_journal.py::SourceLifecycle", "ishiban/roadmap_resolution.py::Publications"]
+reason = "Both are typing.Protocol ports with four async methods, but their operations share no signature or meaning. One serves the append-only journal and the other a disposable cache. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/models.py", "migrations/versions/0004_session_bindings.py"]
@@ -613,6 +623,9 @@ testpaths = ["tests"]
 
 [tool.uv]
 package = true
+
+[tool.uv.sources]
+simulacat = { git = "https://github.com/leynos/simulacat.git", rev = "ce66ceb2f05582dd2502f345a5ddd05b2e305618" }
 
 
 [[tool.duplication_gate.allow]]
@@ -1083,8 +1096,8 @@ members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/session-inspector.test.tsx", "tests/pull-request-titles.test.tsx", "tests/interface-state.test.tsx", "tests/application-feed.test.tsx"]
-reason = "These independent React suites share test imports and explicit cleanup. A combined harness would couple unrelated inspector, preference and feed lifetimes. See docs/developers-guide.md#duplication-review."
+members = ["tests/session-inspector.test.tsx", "tests/pull-request-titles.test.tsx", "tests/interface-state.test.tsx", "tests/application-feed.test.tsx", "tests/roadmap-navigation.test.ts"]
+reason = "These independent React suites share test imports and explicit cleanup. A combined harness would couple unrelated inspector, preference, feed and roadmap address lifetimes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/client-recovery.test.ts", "tests/client-source-events.test.ts"]
@@ -1144,6 +1157,9 @@ members = [
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
   "tests/studio_roadmap_support.py",
+  "ishiban/activity_enrichment.py",
+  "ishiban/enrichment_sweep.py",
+  "ishiban/studio_roadmap.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1162,6 +1178,30 @@ reason = "The match holds fixture imports and two literal constants. Each module
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_roadmap.py", "ishiban/storage/source_journal.py", "tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "ishiban/enrichment_sweep.py"]
 reason = "Only the logger line and the import block before it match. The modules share no executable logic. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/observation_journal.py::SourceLifecycle", "ishiban/roadmap_resolution.py::Publications"]
+reason = "Both are protocols with short async declarations and no executable logic. One fences journal writes and the other shares roadmap exports. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_roadmap.py"]
+reason = "Only the imports of the cache store, link seeding and roadmap publications match. One suite checks access loss and the other checks reads. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/primary_pr.py", "ishiban/roadmap_picker.py"]
+reason = "Only a two-line JSON decode guard matches. One module reads pull-request links and the other reads stored roadmap exports. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/session-viewer/viewer.tsx", "src/ui/issue-studio/roadmap-outline.tsx"]
+reason = "Only a one-line notice paragraph matches. The session viewer and the roadmap outline describe different limits. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/roadmap_documents.py", "src/ui/gist/revisions.tsx"]
+reason = "A Python and a TypeScript line match by token shape alone. The languages cannot share this code. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/studio_service.py", "ishiban/studio_service.py"]
+reason = "The roadmap and plan reads both refuse an unlinked repository and an unbound client, then delegate. Their result types differ, and a shared step only moved the same guards into another module. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
@@ -1196,10 +1236,6 @@ members = ["ishiban/github_app_http.py", "tests/test_github_pr_failures.py"]
 reason = "Keep explicit stdlib and transport-error imports separate between the HTTP helper module and failure-mapping tests; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_github_app_behaviour.py", "tests/test_github_app_transport.py"]
-reason = "Keep explicit transport and fixture imports visible in the BDD scenarios and unit/property transport suite; mock HTTP handlers are already shared in tests/test_github_pr_support.py. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["tests/test_github_app_auth.py", "tests/test_github_app_transport.py", "tests/test_github_pr_support.py", "tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep one-line HTTP 404 fallback returns explicit in independent mock transport handlers across auth, REST/GraphQL transport, and shared test fixtures. See docs/developers-guide.md#duplication-review."
 
@@ -1228,7 +1264,7 @@ unit = "ishiban/studio_api.py"
 reason = "Falcon owns separate issue list and detail handlers with different query validation. Both map ProtocolError to HTTP 400 and use the shared response writer. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_github_app_behaviour.py", "tests/studio_support.py", "tests/test_studio_github.py"]
+members = ["tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep GitHub test fixture imports explicit. Studio responses are shared through tests/studio_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1294,10 +1330,6 @@ reason = "Repository access and local project options present different secondar
 [[tool.duplication_gate.allow]]
 members = ["tests/test_batch_activity_api.py", "tests/test_issue_studio_behaviour.py"]
 reason = "Keep HTTP 200 assertions explicit in unrelated activity, healthy Studio and degraded Studio scenarios. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/test_issue_studio_behaviour.py::github_app_ready", "tests/test_issue_studio_behaviour.py::enable_rate_limit"]
-reason = "BDD steps select opposite states for the shared rate-limit fixture. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_issue_studio_behaviour.py"

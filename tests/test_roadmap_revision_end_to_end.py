@@ -161,7 +161,10 @@ async def _served(app: asgi.App) -> cabc.AsyncIterator[str]:
 
 @pytest.mark.asyncio
 async def test_route_carries_each_revision_to_github(tmp_path: pathlib.Path) -> None:
-    """Each revision selects its own ref, and its copy answers for no other."""
+    """Each revision selects its own ref, and its copy answers for no other.
+
+    A release is checked on every read, because its tag can move.
+    """
     expected = {
         "": ("head", "head", _HEAD),
         "&revision=main": ("main", "main", _MAIN),
@@ -172,12 +175,15 @@ async def test_route_carries_each_revision_to_github(tmp_path: pathlib.Path) -> 
         _studio_app(tmp_path, github) as app,
         testing.ASGIConductor(app) as client,
     ):
-        for freshness in ("refreshed", "cached"):
+        for is_repeated in (False, True):
             for query, answer in expected.items():
                 response = await client.get(f"{_ROUTE}?repo={_UPSTREAM}{query}")
                 assert response.status_code == 200, "Read the linked repository."
                 document = response.json
-                assert document["freshness"] == freshness, "Read each revision once."
+                repeated = "revalidated" if answer[0] == "release" else "cached"
+                assert document["freshness"] == (
+                    repeated if is_repeated else "refreshed"
+                ), "Reuse a copy unless its ref can move."
                 assert document["workspaceId"] == "ws-1", "Name the workspace."
                 assert document["repository"] == _UPSTREAM, "Name the repository."
                 resolved = tuple(
@@ -185,7 +191,9 @@ async def test_route_carries_each_revision_to_github(tmp_path: pathlib.Path) -> 
                 )
                 assert resolved == answer, "Answer with the requested revision."
                 assert document["markdown"] == _TEXTS[answer[-1]], "Pin the text."
-    assert github.selectors == list(_REFS), "Ask GitHub for each ref once, in order."
+    assert github.selectors == [*_REFS, "object:latestRelease"], (
+        "Ask GitHub for each ref once, then for the release again."
+    )
 
 
 @pytest.mark.asyncio

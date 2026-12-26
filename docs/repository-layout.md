@@ -28,14 +28,22 @@ This page locates the proof of concept's runtime components and verification.
   and `roadmap_examples.py` the starter data. `roadmap_context.py` and
   `roadmap_render.py` build and render task prompts for
   `src/ui/issue-studio/prompt-bank.tsx`.
-- `ishiban/studio_roadmap.py` serves linked roadmap documents.
+- `ishiban/collector_roadmaps.py` runs the background roadmap task, and
+  `roadmap_collection.py` decides when each repository needs a check.
+  `studio_roadmap.py` serves linked documents to the API and the collector.
   `studio_roadmap_github.py` reads them from GitHub and
   `studio_roadmap_results.py` describes the outcome for the browser and the log.
-  `roadmap_resolution.py` decides when a stored export can be reused,
-  `roadmap_exporter.py` defines the exporter port and runs `mapsplice`, and
-  `storage/remote_cache_roadmaps.py` stores the result. `src/ui/gist/` owns the
-  version 2 schema, progress calculations, phase catalogue, structured ledger,
-  graph and anchor inspector.
+  `studio_execplan.py` finds the execution plan for one roadmap task, and
+  `roadmap_plans.py` decides which branches and files identify it.
+  `roadmap_summary.py` judges progress and readiness, and `roadmap_picker.py`
+  translates stored exports for it and for the browser. `repository_access.py`
+  decides what an incomplete discovery still proves, and
+  `studio_github_binding.py` owns or borrows the GitHub client. `collect` and
+  `serve` share the flags in `cli_directories.py`. `roadmap_resolution.py`
+  decides when a stored export can be reused, `roadmap_exporter.py` defines the
+  exporter port and runs `mapsplice`, and `storage/remote_cache_roadmaps.py`
+  stores the result. `src/ui/gist/` owns the version 2 schema, progress
+  calculations, phase catalogue, structured ledger, graph and anchor inspector.
 - `src/ui/application.tsx` renders the shared header: the brand bar,
   data-source buttons and page tabs, including **Sessions**. `src/styles.css`
   imports its styles from `src/ui/app-header.css`. `src/ui/page-heading.tsx` is
@@ -320,7 +328,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
-- `ishiban/cli_directories.py` holds the directory options of `ishiban serve`.
+  `collector_github.py` builds the client for `collect` and explains missing
+  GitHub App settings.
+- `ishiban/cli_directories.py` holds the directory options that `collect`
+  and `serve` share.
 - `ishiban/web_resources.py` resolves the packaged browser bundle for the
   server's lifetime, independent of the working directory.
 - `migrations/` and `alembic.ini` define the local database schema history.

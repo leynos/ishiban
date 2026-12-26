@@ -1,4 +1,5 @@
 /** @file Keep dependency revision choices independent across projects and shared across views. */
+import {useChoice} from './preferences';
 import {Schema as S} from 'effect';
 import {useEffect, useState, type Dispatch, type SetStateAction} from 'react';
 import {useRead} from '../use-studio-read';
@@ -59,45 +60,63 @@ function Revision({request}: {request: Request}) {
   );
 }
 
+/** Choose the upstream revision that one project's prerequisites are checked against. */
+function RevisionPicker({request, choose}: {request: Request; choose: (revision: string) => void}) {
+  return (
+    <div className="revision-picker">
+      <label>
+        {request.project} revision{' '}
+        <select
+          value={request.revision}
+          disabled={!request.repository}
+          onChange={(event) => choose(event.target.value)}
+        >
+          <option value="main">main HEAD</option>
+          <option value="release">Latest release</option>
+        </select>
+      </label>
+      <Revision key={request.url} request={request} />
+    </div>
+  );
+}
+
+/** Name each upstream project that a task requires. */
+function externalProjects(data: Data): string[] {
+  const tasks = data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks));
+  const requirements = tasks.flatMap((task) => task.external_requires ?? []);
+  return [...new Set(requirements.map((requirement) => requirement.project))];
+}
+
+/** Address one linked roadmap, or nothing when the project has no unique repository. */
+function revisionUrl(repository: string, revision: string, scope?: Scope): string {
+  if (!repository) return '';
+  const refresh = scope?.refresh ? '&refresh=1' : '';
+  return `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`;
+}
+
 /** Collect direct project names only. Upstream documents never initiate further reads.
  * @param data Local export.
  * @param scope Current workspace access.
  * @returns Pickers and validated snapshots.
  */
 export function useRevisions(data: Data, scope?: Scope) {
-  const [choices, choose] = useState(new Map<string, string>());
+  const [releases, setReleases] = useChoice(scope, `releases:${scope?.repository}`, S.Array(S.String), []);
   const [sources, publish] = useState<Sources>(new Map());
-  const projects = new Set(
-    data.phases.flatMap((p) =>
-      p.steps.flatMap((s) => s.tasks.flatMap((t) => t.external_requires?.map((r) => r.project) ?? []))
-    )
-  );
+  const workspace = scope?.workspace ?? '';
   const external: Sources = new Map();
-  const refresh = scope?.refresh ? '&refresh=1' : '';
-  const pickers = [...projects].map((project) => {
-    const revision = choices.get(project) ?? 'main';
+  const pickers = externalProjects(data).map((project) => {
     const repository = binding(project, scope);
-    const workspace = scope?.workspace ?? '';
-    const url = repository
-      ? `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`
-      : '';
+    const revision = releases.includes(repository) ? 'release' : 'main';
+    const url = revisionUrl(repository, revision, scope);
     const source = sources.get(JSON.stringify([project, url]));
     if (source) external.set(project, source);
+    const others = releases.filter((name) => name !== repository);
     return (
-      <div className="revision-picker" key={project}>
-        <label>
-          {project} revision{' '}
-          <select
-            value={revision}
-            disabled={!repository}
-            onChange={(event) => choose(new Map(choices).set(project, event.target.value))}
-          >
-            <option value="main">main HEAD</option>
-            <option value="release">Latest release</option>
-          </select>
-        </label>
-        <Revision key={url} request={{project, repository, workspace, url, revision, publish}} />
-      </div>
+      <RevisionPicker
+        key={project}
+        request={{project, repository, workspace, url, revision, publish}}
+        choose={(next) => setReleases(next === 'release' ? [...others, repository] : others)}
+      />
     );
   });
   return {external, pickers};

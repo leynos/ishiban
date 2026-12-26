@@ -1074,16 +1074,17 @@ Alembic commands continue to use the separate `alembic.ini` target described
 below, and other modules should call the resolver rather than reading
 `XDG_STATE_HOME` themselves.
 
-Both commands declare `state_directory: pathlib.Path | None = None`. The `None`
-value is an omission marker, not a path: `select_state_directory` is a pure
-query that resolves the XDG default only for `None`, while every explicit
-override is returned unchanged, including a relative path. Cyclopts renders the
-stated default in help text instead of `None`, and the commands keep the
-recorded default in their parameter help. Do not replace the marker with a
-`Path(".ishiban")` default or compare an explicit override with that legacy
-path. `ishiban/xdg_paths.py` binds this same pure policy to state, config, and
-cache specifications through one local selector factory; callers should use the
-three named selectors rather than constructing new bindings.
+Both commands accept `directories: CommandDirectories | None = None`, whose
+fields supply the state, configuration and cache directories. A `None`
+`state_directory` is an omission marker, not a path: `select_state_directory`
+is a pure query that resolves the XDG default only for `None`, while every
+explicit override is returned unchanged, including a relative path. Cyclopts
+renders the stated default in help text instead of `None`, and the commands
+keep the recorded default in their parameter help. Do not replace the marker
+with a `Path(".ishiban")` default or compare an explicit override with that
+legacy path. `ishiban/xdg_paths.py` binds this same pure policy to state,
+config, and cache specifications through one local selector factory; callers
+should use the three named selectors rather than constructing new bindings.
 
 The CLI queries `Path.cwd()` only when the default is selected. If that lookup
 raises `OSError`, the command warns on standard error and continues without a
@@ -1132,10 +1133,10 @@ readers in the order given and then the store, even when one fails to close.
 The readers include `AppPullRequestLookup` and `StudioService`, which release
 their GitHub connections.
 
-`ServeDirectories` in `ishiban/cli_directories.py` flattens the
-`--state-directory`, `--config-directory` and `--cache-directory` options of
-`serve`. `working_directory` in the same module returns `None` when the process
-directory no longer exists.
+`CommandDirectories` in `ishiban/cli_directories.py` flattens the
+`--state-directory`, `--config-directory` and `--cache-directory` options, which
+`collect` and `serve` share. `working_directory` in the same module returns
+`None` when the process directory no longer exists.
 
 Modules in the `composition` architecture group, including
 `ishiban.cli_directories`, may import the `github` group, as they may import
@@ -2633,15 +2634,18 @@ The Studio service owns its clients and cache for one API worker. See the
   the watermark and returns the cached or stale outcome, or None when a read is
   due. `force=True` skips the freshness check but still respects a provider's
   backoff.
-- `LinkedRepositories.listable` selects the cached rows that a workspace may
-  list. Judge availability by those rows, not by everything in the cache.
-- `LinkedRepositories.from_rows` builds that selection from the cached
-  repositories and the two refresh outcomes. It leaves out a repository with a
-  known refusal; one that has not been checked yet stays readable. `is_known`
-  says whether Lody answered. A roadmap read for a missing name reports
-  `unlinked` only then. Otherwise it reports `unavailable`, which the API
-  returns as HTTP 503, because a failed listing proves nothing. A storage
-  failure while reading access is also `unavailable`.
+- `ReadableRepositories.listable` in `studio_responses.py` selects the cached
+  rows that a workspace may list. Judge availability by those rows, not by
+  everything in the cache. `LinkedRepositories` in `repository_access.py` is a
+  different type: `StudioService.discover_repositories` refreshes the cached
+  links and access, then returns it to classify each name by the evidence.
+- `ReadableRepositories.from_statuses` builds that selection from each
+  repository's access status and the two refresh outcomes. It leaves out a
+  repository with a known refusal; one that has not been checked yet stays
+  readable. `is_known` says whether Lody answered. A roadmap read for a missing
+  name reports `unlinked` only then. Otherwise it reports `unavailable`, which
+  the API returns as HTTP 503, because a failed listing proves nothing. A
+  storage failure while reading access is also `unavailable`.
   `tests/test_studio_linked.py` and `tests/test_studio_roadmap_access.py` cover
   these rules.
 - Apply `recovers_cache` to each public read. When SQLite reports a damaged
@@ -3537,7 +3541,8 @@ things:
   `diagnostics.get_logger(name)` so only the boundary imports Femtologging.
 - **Level policy.** Femtologging loggers keep their own level and never inherit
   a parent's, so `configure_levels()` names every governed logger: the
-  collector at INFO and the other collector diagnostics at WARNING. The list is
+  collector, its enrichment, reconciliation and roadmap workers at INFO, and
+  the other collector diagnostics at WARNING. The list is
   `known_logger_names()`; serve-only loggers and the shared
   `github_pr`/`github_transport` pair are deliberately absent until serve
   adoption, because configuring them for `collect` without `serve` would drop
@@ -3642,6 +3647,10 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
+| `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage>`                                                                                      |
+| `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
+| `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
+| `ishiban.collector_roadmaps`            | A retry could improve the export, or a later check stored its result              | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
 | `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
@@ -4532,15 +4541,15 @@ latest published release). `studio_api.py` parses the `revision` query
 parameter with `parse_revision` and answers HTTP 400 for any other value. The
 service parses it again, so an untyped caller cannot reach GitHub with one.
 
-`Roadmaps` keys each worker-local copy by (repository, revision), so one
-revision never answers for another. It binds the revision to
+The shared cache keys each copy by (repository, revision), so one revision
+never answers for another. `Roadmaps` binds the revision to
 `GitHubRoadmaps.ref` to make the `ResolutionPorts.ref` port, which takes only
 the repository and returns a `RoadmapRef` or None. `Resolution.ref` carries
 that name and commit to the response as `refName` and `commitOid`.
 
 The reader has these parts:
 
-- `Roadmaps.recent` is a query over worker memory. It has no effects.
+- `Roadmaps.recent` is a query over the shared cache. It never calls GitHub.
 - `Roadmaps.refresh` is the command. It holds the reader's lock, builds
   `ResolutionPorts` and calls `ResolutionPorts.refresh`.
 - `roadmap_resolution.py` decides whether the stored export for this commit and
@@ -4549,7 +4558,9 @@ The reader has these parts:
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. The document is then served once and
-  no copy is kept.
+  no copy is kept. It also returns `False` when a later check has already
+  written the row. Only lost access logs a warning, because the collector and
+  the API may check one repository at the same time.
 - `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
   Each run has 10 seconds by default and may write up to 4 MiB; exceeding
   either limit fails the export, and the page shows the Markdown outline. An
@@ -4633,9 +4644,9 @@ remote-cache schema version 2.
 
 ### Roadmap browser modules
 
-- `gist/sources.tsx` owns the repository picker. It checks the other linked
-  repositories one at a time, so that a page load does not queue many exports.
-  One failure leaves the other rows usable.
+- `gist/sources.tsx` owns the repository picker. It shows the totals that the
+  repository list carries and requests no roadmap for the other rows. The
+  collector checks the linked repositories one at a time.
 - `gist/workspace.tsx` owns the selection, filters and view. After a jump it
   moves focus to the ledger only when the control that was used has gone.
 - `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
@@ -4755,3 +4766,105 @@ Jinja or Python is refused with a message, not a server error. Use
 and test checks stay local to `roadmap_render.py`; the browser's wrapped-title
 parser stays local to the Markdown fallback. Their helpers preserve these two
 validation boundaries and are not shared parsers.
+
+## Roadmap collection
+
+[ADR 0017](adrs/adr-0017-collector-roadmaps.md) describes the shared cache. The
+CLI owns one `roadmap_worker` context outside the Lody reconnect loop.
+`CommandDirectories` in `cli_directories.py` gives both commands the same
+directory flags and current-directory lookup. Studio discovery uses the same
+configuration and workspace as the collector. The worker closes its own
+discovery service before the CLI releases the borrowed GitHub transport.
+
+`CollectorOptions.companions` lists the workers that live as long as one
+workspace. `cli.collect_workspace` calls each with the open store and the
+selector, enters the returned context once around the supervisor run, and exits
+it before closing the store. A `Collector` built directly starts none of them.
+Add a worker here only if it must survive source reconnects; work that belongs
+to one observer generation stays with that generation. Start its task with
+`observed_task` so that an unexpected exit is logged.
+`tests/test_collector_composition.py` covers this path through the CLI.
+
+`StudioServiceConfig.borrowed_transport` lends an existing GitHub client.
+`studio_github_binding.py` then neither builds nor closes one.
+
+`StudioService.discover_repositories` returns `LinkedRepositories`. Use it, not
+`get_repositories`, for background work: the latter formats a response for the
+browser and cannot distinguish an outage from an empty workspace.
+`repository_access.py` holds that decision as a pure policy.
+
+`Roadmaps.collect` publishes one repository for the worker. It refreshes the
+default branch only and raises a failure, so the worker can log its category.
+`RECHECK_SECONDS` in `roadmap_collection.py` is 900. It sets both the
+collector's unconditional recheck and the age at which `Roadmaps.recent` stops
+answering from the cache. `RoadmapRevision.is_answered_by_commit` decides which
+revisions that cache may answer.
+
+`RoadmapSchedule` supplies the worker's clock, sleep and pause, so a test can
+replace them through `roadmap_worker`. A process clock dates its checkpoints,
+because they do not outlive the process. The shared rows use the cache's own
+clock instead, because other processes compare them. When a check finds a
+damaged cache, the pass rebuilds the file, forgets every checkpoint, discovers
+the repositories again and publishes each one. It makes that second attempt
+once. The same happens when discovery itself rebuilds the file. If the second
+attempt finds damage too, the pass forgets the checkpoints again, so the next
+pass publishes every roadmap.
+
+`ExecPlans` in `studio_execplan.py` finds the plan for one task. It asks GitHub
+for matching branches, searches the plan directory of the first three by name
+and then of `main`, and stops at the first match. The lookup has twelve
+seconds. A failure returns `unavailable` and logs only its category. The caller
+supplies the port that records the quota each query used. `roadmap_plans.py`
+holds the rules for which branches and files identify a task.
+`reports_failed_storage` wraps `StudioService.get_execplan` outside
+`recovers_cache`, so a damaged file is rebuilt first and a lock becomes
+`unavailable`.
+
+Keep `roadmap_collection.py` and `roadmap_resolution.py` independent of
+database, process, HTTP and clock implementations. The former owns the
+`ChangeFeed` and publisher contracts. The latter binds head, text and rendering
+callbacks and the `Publications` port. These contracts serve only linked
+roadmaps. Test event acknowledgement and revision selection with in-memory
+ports. Use `tests/test_collector_roadmaps.py` for adapter and lifecycle
+coverage and `tests/features/roadmap_collection.feature` for delivery before
+the first page read.
+
+### Browser behaviour scenarios
+
+Run `bun test tests/roadmap.features.test.ts` to exercise Studio in Happy DOM.
+The Bun test entry point registers `@aboviq/bun-test-cucumber` for browser
+features under `features/`. Keep the Python scenarios in `tests/features/`. The
+roadmap steps mount Studio and record HTTP requests so that adding linked
+projects cannot silently reintroduce browser collection.
+
+Run `make install-js` before invoking the Python roadmap behaviour test
+directly. Simulacat starts a loopback Git history fixture from Simulacat Core.
+The scenario supplies repository paths and revisions, substitutes installation
+authentication and the exporter, and drives the application's REST and GraphQL
+transport over HTTP. The collector closes the transport before the first page
+read. Keep application-specific expectations in the scenario.
+
+The pull-request and Issue Studio behaviour tests use the same Simulacat
+launcher with an Ishiban-owned script, `tests/github-app-scenario.ts`.
+`tests/simulated_github.py` owns its lifetime and supplies the test key and
+installation data. The script uses GraphQL to inspect repository aliases,
+records only installation IDs and owner names, and can simulate a rate limit
+after a cache has warmed. Ordinary transport unit tests keep their in-process
+fixtures.
+
+The roadmap menu shares the ledger's session matching and Lody link resolver.
+Use the Bun roadmap scenarios for fragment, filter, clipboard and menu
+behaviour. The React test harness uses the explicit cleanup entry point so a
+scenario can retain the mounted page between steps. The Python ExecPlan
+scenario uses the local Simulacat GitHub App script to check branch priority,
+fallback and numeric boundaries. `roadmap_summary.py` decides progress and
+readiness from plain values and serves only the repository list.
+`roadmap_picker.py` decodes the stored export into those values and formats the
+browser's fields. The storage reader decides what an undecodable export means.
+Neither module publishes source state or requests another repository.
+
+Use Radix UI primitives for interactive widgets. The observatory and roadmap
+share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The
+roadmap actions button uses the same trigger. The roadmap owns the
+`@radix-ui/react-toast` provider so clipboard feedback survives menu dismissal
+and clears when the document changes.

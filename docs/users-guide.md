@@ -255,11 +255,12 @@ creates a Lody session. Review all issue and comment text first.
 
 **Refresh data** requests new reads. A provider retry delay still applies. When
 a read fails, Studio can display a stale result with a diagnostic category. The
-cache can contain private Markdown. Use a dedicated directory with
-`ishiban serve --cache-directory PATH`. The default is
-`$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. To reset it, stop the server,
-remove `remote-cache.sqlite3` and its `-wal` and `-shm` companions from that
-directory, then restart. The journal and task annotations remain intact.
+cache can contain private Markdown. Use a dedicated directory with the same
+`--cache-directory PATH` on `ishiban collect` and `ishiban serve`. The default
+is `$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. To reset it, stop both
+processes, remove `remote-cache.sqlite3` and its `-wal` and `-shm` companions
+from that directory, then restart. The journal and task annotations remain
+intact.
 
 ## Choose the state directory
 
@@ -1158,28 +1159,76 @@ payloads and provider error text.
 
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
 repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
-the default branch, then `roadmap.md`. The worker needs `mapsplice` with
-version 2, 3 or 4 JSON export on its executable path. Ishiban keeps each
-structured roadmap until the default branch moves or a different `mapsplice`
-binary is installed, so reopening a project usually costs one quick check of
-the latest commit. Without `mapsplice`, the page offers a simpler numbered
-checkbox outline and the original Markdown. The outline keeps edited briefs and
-the selected task when switching between repositories and returning to the same
-source revision. A changed roadmap source starts a new draft. Tasks with the
-same number retain separate edits.
+the default branch, then `roadmap.md`. Put the same `mapsplice` executable with
+version 2, 3 or 4 JSON export on both commands' paths.
+
+With GitHub enabled, `ishiban collect` starts checking accessible linked
+repositories before the page opens. It waits five minutes between passes,
+checks for GitHub push events and periodically rechecks the default branch in
+case an event was missed. A push to another branch cannot replace the
+default-branch document. Reopen the page to read the latest collected copy. The
+collector does not replace a draft on an open page. If Lody or GitHub is
+unavailable, collection pauses for any repository it cannot verify and resumes
+where it stopped.
+
+A recent cached document opens without a GitHub lookup. A cold or expired
+entry, an explicit refresh or a changed exporter triggers a check on demand.
+The server can therefore still load roadmaps when the collector is stopped or
+runs with `--no-github`. Without `mapsplice`, the page offers a simpler
+numbered checkbox outline and the original Markdown. The outline keeps edited
+briefs and the selected task when switching between repositories and returning
+to the same source revision. A changed roadmap source starts a new draft. Tasks
+with the same number retain separate edits.
 
 ### Compare projects and inspect progress
 
-Expand **Repository progress** to compare projects. When the page opens,
-Ishiban checks every linked repository in the background, one at a time, and
-shows how many remain. **Markdown only** marks a roadmap that Mapsplice could
-not structure; **Unavailable** marks one it could not read. Leaving the page
-stops the scan, and reopening it checks the repositories again. Choose a row to
-return to that project. The percentage counts completed tasks divided by all
-tasks. Nested details do not add to the denominator. The catalogue shows the
-same figures for each phase and the task count for each step. A numbered detail
-retains its own source checkbox state, so a finished detail satisfies a
-prerequisite even while its parent task remains open.
+On the first visit the page prefers a cached structured roadmap. Later visits
+reopen the last accessible project in this workspace. This browser also
+remembers the ledger, graph or JSON view, the task and project status filters,
+**Open only**, and each project's dependency revision choices. Search text and
+drafts stay on the current page. Demo choices are separate and temporary.
+
+Use Back and Forward to retrace project and task selections. Share the current
+selection by copying the address, for example
+`/studio/roadmap#leynos/weaver/12.1.1`. A link to a specific available
+repository overrides that default. Markdown outlines keep the catalogue, task
+list and inspector in the same columns as the structured view.
+
+Use **Hide roadmaps** to exclude categories from the dropdown. Press a pill
+again to restore the category. Hiding the current project leaves its document
+and drafts open. Each project gets at most one category.
+
+- **Ready** takes priority whenever an actionable task has no linked session.
+- **In flight** means all actionable tasks have linked sessions. A session
+  counts until it is archived, even while its agent is idle between turns.
+- **Blocked** means every remaining task has an unmet prerequisite.
+- **Complete** means all numbered tasks are done.
+- **Unavailable** means collection found no roadmap.
+
+Uncached and Markdown-only projects remain visible. Unverified external
+prerequisites alone cannot establish that a project is blocked.
+
+Right-click a task in the structured ledger or dependency graph, or focus it
+and press Shift+F10. The ledger also has a **•••** button. Each copy has its
+own notification. Notifications stack and can be dismissed individually. Open
+the source line on GitHub, copy the original entry with its phase and step
+headings and introductory text, or open its linked in-flight Lody session.
+Opening the menu checks `docs/execplans` on matching task branches first, then
+on `main`. For task `1.2.3`, names such as `1-2-3-deliver.md` and
+`1.2.3-deliver.md` match. The grey lookup message disappears when no plan
+exists. A warning indicates that the lookup failed. GitHub links use the
+checked commit. Press Escape to dismiss the menu.
+
+Expand **Repository progress** to compare projects. The picker shows cached
+totals without requesting each roadmap. **Open roadmap** means there is no
+cached summary yet. **Markdown only** marks a roadmap that Mapsplice could not
+structure. **Unavailable** marks a missing document. Reopen the page after
+collection to see updated totals. Choose a row to return to that project. The
+percentage counts completed tasks divided by all tasks. Nested details do not
+add to the denominator. The catalogue shows the same figures for each phase and
+the task count for each step. A numbered detail retains its own source checkbox
+state, so a finished detail satisfies a prerequisite even while its parent task
+remains open.
 
 Choose a phase or step to jump to it. The structured ledger keeps the question,
 success criteria and subtasks together. Search for a title, number or

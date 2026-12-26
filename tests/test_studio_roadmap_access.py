@@ -11,7 +11,7 @@ from sqlalchemy import exc as sa_exc
 from studio_support import linked_reader, studio_service
 
 from ishiban.studio_lody import SyncOutcome
-from ishiban.studio_responses import LinkedRepositories
+from ishiban.studio_responses import ReadableRepositories, access_evidence
 from ishiban.studio_roadmap import Roadmaps
 from tests import studio_roadmap_support as support
 
@@ -23,11 +23,11 @@ _FAILED = SyncOutcome(freshness="stale", error_category="cli")
 
 def test_refused_repositories_are_not_readable() -> None:
     """An unchecked repository stays readable until GitHub refuses it."""
-    rows: list[dict[str, object]] = [
-        {"repository": f"a/{status}", "accessStatus": status}
+    statuses: dict[str, str] = {
+        f"a/{status}": status
         for status in ("accessible", "unknown", "not_installed", "suspended")
-    ]
-    linked = LinkedRepositories.from_rows(rows, None, None)
+    }
+    linked = ReadableRepositories.from_statuses(statuses, None, None)
     assert linked.names == {"a/accessible", "a/unknown"}, "Drop only refusals."
 
 
@@ -43,8 +43,30 @@ def test_absence_is_known_only_after_lody_answers(
     links: SyncOutcome | None, *, is_known: bool
 ) -> None:
     """A failed link read cannot prove that a repository is unlinked."""
-    linked = LinkedRepositories(frozenset(), links, _FAILED)
+    linked = ReadableRepositories(frozenset(), links, _FAILED)
     assert linked.is_known is is_known, "Judge absence by the link read alone."
+
+
+@pytest.mark.parametrize(
+    ("category", "owners", "covered"),
+    [
+        (None, frozenset(), {"a/x", "b/y"}),
+        ("partial", frozenset({"b"}), {"a/x"}),
+        ("partial", frozenset(), set()),
+        ("upstream", frozenset(), set()),
+    ],
+)
+def test_partial_access_covers_only_owners_known_to_be_verified(
+    category: str | None, owners: frozenset[str], covered: set[str]
+) -> None:
+    """A partial result that lost its owners during backoff vouches for none."""
+    access = SyncOutcome(
+        freshness="stale", error_category=category, unverified_owners=owners
+    )
+    evidence = access_evidence(SyncOutcome(freshness="cached"), access)
+    assert {name for name in ("a/x", "b/y") if evidence.covers(name)} == covered, (
+        "Trust an access status only when GitHub confirmed its owner."
+    )
 
 
 @pytest.mark.asyncio
@@ -58,7 +80,7 @@ async def test_failed_access_check_makes_the_roadmap_unavailable(
         with (
             caplog.at_level(logging.WARNING),
             mock.patch(
-                "ishiban.studio_service.read_cached_repositories", side_effect=failure
+                "ishiban.studio_service.repository_statuses", side_effect=failure
             ),
         ):
             result = await service.get_roadmap("leynos/ishiban", refresh=False)

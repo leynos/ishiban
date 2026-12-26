@@ -340,8 +340,8 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
      whose entries have no tables, and an installed binary need not be upgraded
      in step with Ishiban. The cache key already names the binary digest, so a
      newly installed exporter replaces each stored export on the next read that
-     reaches the cache. A worker-local copy can serve the previous export for up
-     to fifteen minutes, or until a read sets `refresh`.
+     reaches the cache. The fifteen-minute reuse also compares the digest, so it
+     never serves an export from the previous binary.
   3. Earlier binaries with the same package version lack export. The
      worker falls back to Markdown when the command is unavailable or fails.
      The browser checks the schema before presenting canonical evidence. It
@@ -1489,46 +1489,56 @@ _Table 9: Rejected architectural alternatives and rationale._
 
 ## Roadmap page implementation boundary
 
-[The roadmap plan](execplans/roadmap-to-prompt.md) implements a subset of
-section 2.3. The worker handles `GET /api/v1/studio/roadmap?repo=owner/name`
-through the existing installation transport. It checks linked access before
-consulting a worker-local copy of twelve documents for fifteen minutes.
-`refresh=1` bypasses that copy only. Failure returns 503, absence returns 404.
-Complete UTF-8 blobs are limited to one mebibyte.
+[ADR 0017](adrs/adr-0017-collector-roadmaps.md) extends the
+[roadmap plan](execplans/roadmap-to-prompt.md). The collector warms the shared
+cache on startup. It checks one page of repository events using conditional
+REST requests. Only a new push triggers early revalidation. The worker retains
+the previous validator after an unsuccessful export. Failure in one repository
+leaves the remaining checks eligible. The periodic head check also covers event
+feed failures and changes to the default branch.
 
-Past the worker-local copy, a read first asks GitHub only for the commit of the
-requested revision, which downloads no text. `head` resolves the default branch,
-`main` resolves `refs/heads/main` and `release` resolves the commit of the
-latest release's tag. The `roadmap_exports` table in `remote-cache.sqlite3`
-keeps one row per repository, keyed for reuse by that commit and the SHA-256 of
-the `mapsplice` executable found on the worker's path. When both match, the
-stored Markdown and export are served as `revalidated`, also after a restart.
-Otherwise the worker fetches `<commit>:docs/roadmap.md`, then
-`<commit>:roadmap.md`, so the text always belongs to the commit in the key,
-exports it, and replaces the row. A row with no path records that neither file
-exists at that commit. A rejected export is stored like a successful one,
-because the same binary would reject the same text again; a timeout or spawn
-failure is served but not stored. The exporter rehashes the binary only when
-its path, inode, size or modification time changes. Adding the table raised the
-cache `schema_version` to 2, which resets existing caches as section 4
-describes.
+The API checks the linked repository before reading a shared publication. A
+matching binary digest permits fifteen minutes of reuse. `refresh=1` bypasses
+this age check. Failure returns 503 and absence returns 404. Complete UTF-8
+blobs are limited to one mebibyte.
+
+A revalidation reads the commit of the requested revision without downloading
+text. `head` resolves the default branch, `main` resolves `refs/heads/main` and
+`release` resolves the commit of the latest release's tag. The
+`roadmap_exports` table in `remote-cache.sqlite3` keeps one row per repository
+and revision, keyed for reuse by that commit and the SHA-256 of the `mapsplice`
+executable found on the worker's path. When both match, the stored Markdown and
+export are served as `revalidated`, also after a restart. Otherwise the worker
+fetches `<commit>:docs/roadmap.md`, then `<commit>:roadmap.md`, so the text
+always belongs to the commit in the key, exports it, and replaces the row. A
+row with no path records that neither file exists at that commit. A rejected
+export is stored like a successful one, because the same binary would reject
+the same text again; a timeout or spawn failure is served but not stored. The
+exporter rehashes the binary only when its path, inode, size or modification
+time changes. Adding the table raised the cache `schema_version` to 2, which
+resets existing caches as section 4 describes.
 
 `roadmap_resolution.py` holds this policy and calls GitHub, SQLite and the
-exporter through ports. `Roadmaps.recent` answers from the worker-local copy
-without effects, and `Roadmaps.refresh` performs the check. Both return a
-`RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. A refresh always
-drops the previous worker-local copy, so a superseded document cannot return
-after a transient export failure. A missing `mapsplice` is not an outage: the
-read succeeds with Markdown and no export.
+exporter through ports. `Roadmaps.recent` answers from the shared cache without
+a GitHub request, and `Roadmaps.refresh` performs the check. Both return a
+`RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. The collector
+calls `Roadmaps.collect`. A check that ends in a transient export failure, or
+finds an empty repository, retires the stored row: its text, commit and digest
+become empty, and the time of the check stays. An older document therefore
+cannot return after a newer one was served, even when an older check finishes
+last. The picker treats a retired row as if none were stored. A missing
+`mapsplice` is not an outage: the read succeeds with Markdown and no export.
 
 Rows for private repositories follow the same access rules as cached issues. A
 change of App ID deletes every private row, and an installation sync that no
-longer proves access deletes that repository's row. Both paths call
+longer proves access deletes that repository's rows. Both paths call
 `remote_cache_privacy.py`, which lists each table that holds repository text.
+It ignores the `@main` or `@release` suffix, so every revision goes together.
 Add any new text table there.
 
-Mapsplice runs once per new cache key under the worker's roadmap lock. It is
-the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
+Mapsplice runs under a process-local roadmap lock. Overlapping writes compare
+check start times to protect a newer publication. The exporter uses the
+catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final
 rejection, like an incompatible export. A private temporary Markdown file is
 closed and removed on every exit path. The browser validates the version 2, 3
@@ -1541,9 +1551,12 @@ The roadmap route accepts a `revision` argument from a closed set. The default
 `refs/heads/main` and `release` resolves GitHub's `latestRelease.tagCommit`.
 Any other value returns HTTP 400. The worker separates recent responses by
 repository and revision. Each response identifies the revision, resolved ref
-name and commit. The persistent row can be replaced when switching revisions
-because reuse requires an exact commit and binary match. A missing release
-never falls back to a branch.
+name and commit. The collector publishes only the default branch. Its existing
+repository key stays unchanged. The storage adapter appends `@main` or
+`@release` for the other revisions. GitHub repository names cannot contain the
+separator. Release reads recheck the tag before reusing an export because the
+stored commit alone cannot identify it. A missing release never falls back to a
+branch.
 
 Version 4 separates local edges from task-level `external_requires`. The viewer
 binds an external project to one unique linked repository and checks workspace,
@@ -1570,14 +1583,47 @@ judged as follows:
 
 Details never enter local progress totals.
 
-The progress picker reads every other linked repository when the page mounts,
-serially, sharing the existing GET route. Only one read is in flight, so the
-scan cannot flood the GitHub installation and holds at most one turn at the
-worker's Mapsplice lock. Unmounting or a workspace change aborts it. Only
-summaries remain for other projects. Drafts and selected anchors are scoped to
-repository and blob within a mounted workspace. Reloading the page clears that
-memory. Persistent indexing and external vault discovery remain proposed. Both
-prompt pages share the cancellable read hook and command builder.
+The repository list includes a nullable `roadmapProgress` summary from a local
+join on accessible default-branch publications. The repository reader projects
+each cached export into totals, `roadmapReady` task numbers and an optional
+`roadmapUnverified` flag. Access checks skip loading exports. The browser
+matches those numbers against unarchived sessions in the same workspace and
+repository, giving unclaimed ready work priority over in-flight work. Filters
+affect the dropdown only. A project-qualified fragment selects an accessible
+repository before an anchor is resolved in its verified document. The
+structured menu uses original Markdown line positions and section text.
+
+The roadmap uses qualified fragments for browser history. Before pushing a new
+selection it pins any implicit starting project or task to the current entry.
+Restoring a fragment never pushes a new entry. The browser prefers an explicit
+project, then the last accessible project, then a structured source.
+
+The roadmap-only helpers in `gist/preferences.ts` store the last project, view
+and filters under workspace-specific local storage keys. Dependency choices
+record release overrides per source project and upstream repository. The
+browser validates saved values and resolves repository names against the
+current accessible set before any read. Missing or blocked storage leaves the
+controls usable. Demo sessions, task selections, search terms, drafts and
+remote evidence stay out of this store and the interface cookie.
+
+The roadmap route accepts an optional `plan` task number. Only the menu
+requests this projection. After the normal workspace access check,
+`studio_execplan.py` asks the GitHub App for up to 20 candidates per dotted and
+dashed spelling, checks up to three matching branches in name order and falls
+back to `main`. Only direct Markdown blobs in `docs/execplans` qualify.
+Directory reads use immutable commit identifiers within a 12-second total
+deadline. The response echoes workspace, repository and task, with a nullable
+plan containing branch, commit and filename. An upstream error returns HTTP
+503. The browser discards stale responses and constructs GitHub links locally.
+
+Only numbered tasks contribute to totals. A missing cache row triggers no extra
+browser request. The picker overlays progress for documents opened in this
+workspace. The export identity includes the reader versions so a newly
+supported format replaces a cached rejection on the next check. Drafts and
+selected anchors are scoped to repository and blob within a mounted workspace.
+Reloading the page clears that memory. Persistent indexing and external vault
+discovery remain proposed. Both prompt pages share the cancellable read hook
+and command builder.
 
 ### Local prompt configuration
 

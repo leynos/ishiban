@@ -97,6 +97,22 @@ class SelectionInventory(typ.NamedTuple):
     failed: set[int]
     retry_after_seconds: int | None = None
 
+    def unread_owners(
+        self, installations: tuple[InstallationInfo, ...]
+    ) -> frozenset[str]:
+        """Name the accounts whose repositories this inventory cannot vouch for.
+
+        Returns
+        -------
+        frozenset[str]
+            Lowercase logins, for example ``{"leynos"}``.
+        """
+        return frozenset(
+            info.account_login.lower()
+            for info in installations
+            if info.installation_id in self.failed
+        )
+
 
 async def fetch_selected_repositories(
     transport: GitHubAppTransport, installations: tuple[InstallationInfo, ...]

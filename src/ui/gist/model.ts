@@ -115,8 +115,12 @@ function branchAnchor(branch: string | null, taskNumbers: ReadonlySet<string>): 
   }
   return null;
 }
-/** Match exact dotted tokens and one current generated branch prefix. */
-function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string>) {
+/** Match exact dotted tokens and one current generated branch prefix.
+ * @param session Repository-scoped observation.
+ * @param taskNumbers Recognized task identifiers.
+ * @returns Matching source anchors.
+ */
+export function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string>) {
   const sources = [session.branchName, session.title, ...session.pullRequests.map((pr) => pr.title)];
   const dotted = sources.join(' ').match(/(?<![\d.])\d+(?:\.\d+){2,}(?!\.\d|\d)/g) ?? [];
   const branch = branchAnchor(session.branchName, taskNumbers);
