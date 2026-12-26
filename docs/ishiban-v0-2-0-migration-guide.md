@@ -158,6 +158,21 @@ See
 See
 [Compare projects and inspect progress](users-guide.md#compare-projects-and-inspect-progress).
 
+## Unlock potential on the roadmap
+
+**Unlock potential** is a new overlay on the roadmap ledger and dependency
+graph. It is off until the operator turns it on. This browser remembers the
+overlay and the selected outlook. Neither choice reaches the server or another
+browser.
+
+- Run `ishiban collect` first. Scores for other projects use the roadmaps in the
+  collector cache.
+- Requirements on other projects need a Mapsplice `format_version` 4 export.
+  Versions 2 and 3 score local requirements only.
+
+See
+[Find work that unlocks other tasks](users-guide.md#find-work-that-unlocks-other-tasks).
+
 ## Shared header and Sessions page
 
 Every page now has the same shared header. It carries the **Ishiban** brand,

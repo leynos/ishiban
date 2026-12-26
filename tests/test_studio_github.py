@@ -4,6 +4,7 @@ import typing as typ
 
 import httpx2
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from studio_support import LEAK_MARKER, app_transport, studio_transport
 from test_github_pr_support import make_installation_payload
 
@@ -71,11 +72,12 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
         assert outcome.error_category is None, "Installation sync must succeed."
         await _publish_progress(cache)
         repos = await read_cached_repositories(cache, _WS)
-        summaries = {r["repository"]: r["roadmapProgress"] for r in repos}
+        summaries = _progress_labels(repos)
         assert summaries["df12/allowed"] == "1/2 · 50%", "Exclude nested details."
         assert next(
             r["roadmapReady"] for r in repos if r["repository"] == "df12/allowed"
         ) == ["1.1.2"], "List ready task anchors."
+        _assert_graph_access(repos)
         assert summaries["df12/excluded"] is None, "Do not reveal inaccessible totals."
         assert summaries["leynos/ishiban"] is None, "A cold cache has no progress."
         status_by_repo = {r["repository"]: r["accessStatus"] for r in repos}
@@ -90,10 +92,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
             RoadmapKey("leynos/ishiban", "commit", "hash"),
             RoadmapSource("roadmap.md", "blob", "text"),
         )
-        labels = {
-            r["repository"]: r["roadmapProgress"]
-            for r in await read_cached_repositories(cache, _WS)
-        }
+        labels = _progress_labels(await read_cached_repositories(cache, _WS))
         assert labels["leynos/ishiban"] == "Markdown only", "No export has no totals."
     finally:
         await transport.close()
@@ -157,6 +156,87 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
         await cache.close()
 
 
+@pytest.mark.parametrize(
+    ("start", "label"), [("2.1", "0/1 · 0%"), (2, "Markdown only")]
+)
+@pytest.mark.asyncio
+async def test_an_unreadable_stored_export_is_logged_once(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+    start: object,
+    label: str,
+) -> None:
+    """Say why a picker entry lost its totals, without the export's text."""
+    cache = RemoteCacheStore(tmp_path / "cache")
+    await cache.initialize()
+    transport = studio_transport(calls=[])
+    try:
+        await replace_workspace_repositories(
+            cache,
+            _WS,
+            [CachedWorkspaceRepoLink("leynos/ishiban", 1, is_private=False)],
+            _NOW,
+        )
+        await StudioGitHubSync(cache, transport).sync_installations(_WS)
+        selector = {"project": "Weaver", "start": start}
+        task = {"number": "1.1.1", "external_requires": [selector]}
+        phase = {"number": "1", "steps": [{"number": "1.1", "tasks": [task]}]}
+        await SharedPublications(cache, _NOW).save(
+            RoadmapKey("leynos/ishiban", "commit", "hash"),
+            RoadmapSource("roadmap.md", "blob", "text", {"phases": [phase]}),
+        )
+        labels = _progress_labels(await read_cached_repositories(cache, _WS))
+    finally:
+        await transport.close()
+        await cache.close()
+    assert labels == {"leynos/ishiban": label}, "Keep the repository in the picker."
+    assert_warning_contract(
+        caplog,
+        [
+            (
+                "ishiban.studio_github_readers",
+                "Roadmap summary unavailable category=malformed_export",
+            )
+        ]
+        * (not isinstance(start, str)),
+        secrets=["Weaver", "leynos/ishiban", "1.1.1"],
+    )
+
+
+def _progress_labels(repos: list[dict[str, object]]) -> dict[object, object]:
+    """Index each repository's picker label by its name.
+
+    Returns
+    -------
+    dict
+        For example, ``{"df12/allowed": "1/2 · 50%"}``.
+    """
+    return {r["repository"]: r["roadmapProgress"] for r in repos}
+
+
+def _assert_graph_access(repos: list[dict[str, object]]) -> None:
+    """Verify the cache exports only graph evidence for accessible projects."""
+    graphs = {r["repository"]: r.get("roadmapGraph") for r in repos}
+    assert graphs["df12/allowed"] == {
+        "tasks": [
+            {
+                "number": "1.1.1",
+                "state": "done",
+                "requires": [],
+                "external_requires": [],
+            },
+            {
+                "number": "1.1.2",
+                "state": "open",
+                "requires": [],
+                "external_requires": [],
+            },
+        ],
+        "groups": {"1": ["1.1.1", "1.1.2"], "1.1": ["1.1.1", "1.1.2"]},
+    }, "Only unresolved edges and numbered tasks belong in the heatmap."
+    assert graphs["df12/excluded"] is None, "Restricted graphs must stay private."
+
+
 async def _publish_progress(cache: RemoteCacheStore) -> None:
     """Seed the same document for an accessible and a restricted project."""
     publications = SharedPublications(cache, _NOW)
@@ -170,7 +250,7 @@ async def _publish_progress(cache: RemoteCacheStore) -> None:
         "text",
         {
             "format_version": 4,
-            "phases": [{"steps": [{"tasks": tasks}]}],
+            "phases": [{"number": "1", "steps": [{"number": "1.1", "tasks": tasks}]}],
         },
     )
     for slug in ("df12/allowed", "df12/excluded"):

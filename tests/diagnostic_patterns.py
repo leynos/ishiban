@@ -67,6 +67,9 @@ WARNING_PATTERNS = {
     "ishiban.studio_github": (
         re.compile(r"Remote cache purged reason=access_revoked" + _PURGED_ROWS),
     ),
+    "ishiban.studio_github_readers": (
+        re.compile(r"Roadmap summary unavailable category=malformed_export\Z"),
+    ),
     "ishiban.studio_roadmap": (
         re.compile(
             r"Studio roadmap read unavailable "

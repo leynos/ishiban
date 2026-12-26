@@ -59,6 +59,17 @@ function fragment() {
   return {repository: match?.[1] ?? '', anchor: match?.[2] ?? ''};
 }
 
+/** Project accessible rows once, independently of picker visibility filters. */
+function publications(available: readonly Row[]) {
+  const cachedProgress = new Map<string, string>();
+  const portfolio: Map<string, NonNullable<Row['roadmapGraph']>> = new Map();
+  for (const row of available) {
+    if (row.roadmapProgress) cachedProgress.set(row.repository, row.roadmapProgress);
+    if (row.roadmapGraph) portfolio.set(row.repository, row.roadmapGraph);
+  }
+  return {cachedProgress, portfolio};
+}
+
 /** Follow the address bar. A bare task fragment stays with the current project. */
 function useFragment() {
   const [target, setTarget] = useState(fragment);
@@ -81,9 +92,7 @@ function useFragment() {
 function summaries(available: readonly Row[], sessions: readonly Session[]) {
   const groups = grouped(sessions);
   return {
-    cachedProgress: new Map(
-      available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
-    ),
+    ...publications(available),
     states: new Map(available.map((r) => [r.repository, classify(r, groups.get(repositoryKey(r.repository)) ?? [])]))
   };
 }
@@ -117,10 +126,7 @@ export function useNavigation(input: {
   const anchor = fragmentAnchor(target, repository);
   function navigate(name: string, number: string, previous = '') {
     const next = address(name, number);
-    // Pin an implicit starting selection before it can be lost to later visits.
-    if (!target.repository || !anchor) {
-      globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
-    }
+    pinSelection(repository, previous);
     // A fragment that differs only in the case of its repository names the same place, so it adds no history entry.
     if (repositoryKey(globalThis.location.hash) !== repositoryKey(next)) globalThis.history.pushState(null, '', next);
 
@@ -132,7 +138,20 @@ export function useNavigation(input: {
   function visit(number: string, previous: string) {
     navigate(repository, number, previous);
   }
-  return {options, repository, ...summaries(available, sessions), anchor, visit, setChoice: pick};
+  /** Let a native link leave without losing the task on screen. */
+  function pin(previous: string) {
+    pinSelection(repository, previous);
+  }
+  return {options, repository, ...summaries(available, sessions), anchor, visit, pin, setChoice: pick};
+}
+
+/** Replace an address that does not name the task on screen, such as a link to another project. */
+function pinSelection(repository: string, previous: string) {
+  const target = fragment();
+  const anchor = fragmentAnchor(target, repository);
+  if (!target.repository || !anchor) {
+    globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
+  }
 }
 
 /** Use qualified fragments so the same task number can occur in multiple projects. */

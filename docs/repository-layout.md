@@ -48,6 +48,8 @@ This page locates the proof of concept's runtime components and verification.
   data-source buttons and page tabs, including **Sessions**. `src/styles.css`
   imports its styles from `src/ui/app-header.css`. `src/ui/page-heading.tsx` is
   the capability heading reused by the Issue, Roadmap and Sessions pages.
+- `src/unlock-policy.ts` scores the work that completing one roadmap task
+  releases. `src/ui/gist/unlocks.ts` supplies its evidence.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.

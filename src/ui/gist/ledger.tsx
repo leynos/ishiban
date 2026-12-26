@@ -1,13 +1,17 @@
 /** @file Render the nested phase, step, task and detail ledger. */
+import {mark, type Heatmap} from './use-heatmap';
 import {TaskMenu, TaskMenuButton} from './task-actions';
 import {PhrasingTable, SemanticTable} from './entry-table';
-import type {Anchor, Data, Detail, Entry, Filter, Index, Phase, Status, Step, Task} from './model';
+import type {Anchor, Data, Detail, Entry, Filter, Index, Link, Phase, Status, Step, Task} from './model';
 import {detailText, entryText, phaseText, showsText, stepText} from './search-text';
 
 export interface Controls {
+  heatmap?: Heatmap;
   index: Index;
   selected: string;
   jump: (anchor: string) => void;
+  /** Record the selection in history before a native link replaces it. */
+  leave?: () => void;
 }
 interface Filters {
   query: string;
@@ -108,15 +112,26 @@ function Requirements({node, controls}: {node: Pick<Anchor, 'requires'>; control
     );
   });
 }
+/** Only an active task can offer a session destination. */
+function linkedSession(status: Status, link?: Link) {
+  return status === 'in flight' ? link?.id : undefined;
+}
 /** The title button covers the row, with separate targets for prerequisites. */
 function Row({task, controls}: {task: Task; controls: Controls}) {
   const {index, selected, jump} = controls;
   const n = task.number;
   const link = index.sessions.get(n);
   const done = index.complete(n);
+  const status = index.status(task);
+  const heat = mark(controls.heatmap, n);
+  const tint = heat ? {style: {background: heat.fill}, 'data-heat': heat.value} : {};
   return (
-    <TaskMenu number={n} sessionId={index.status(task) === 'in flight' ? link?.id : undefined}>
-      <div id={`anchor-${n}`} className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}>
+    <TaskMenu number={n} sessionId={linkedSession(status, link)}>
+      <div
+        {...tint}
+        id={`anchor-${n}`}
+        className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}
+      >
         <input type="checkbox" className="task-check" aria-label={`Task ${n} complete`} checked={done} disabled />
         <div className="task-main">
           <button type="button" className="task-title-line" aria-pressed={selected === n} onClick={() => jump(n)}>
@@ -124,7 +139,8 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
           </button>
           <div className="task-meta">
             <TaskMenuButton number={n} />
-            <Badge status={index.status(task)} />
+            <Badge status={status} />
+            {heat && <span className="unlock-value">{heat.label}</span>}
             {index.facts(task).map((f) => (
               <button
                 type="button"

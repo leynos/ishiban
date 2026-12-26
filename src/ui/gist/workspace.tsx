@@ -1,5 +1,7 @@
 /** @file Preserve independent selection per repository revision. */
 import {Schema as S} from 'effect';
+import {useHeatmap} from './use-heatmap';
+import type {Portfolio} from './unlocks';
 import {useChoice} from './preferences';
 import {useEffect, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
@@ -16,7 +18,12 @@ export interface PageState {
   scroll: number;
 }
 interface Props {
-  scope?: Scope & {anchor?: string; visit?: (number: string, previous: string) => void};
+  scope?: Scope & {
+    portfolio?: Portfolio;
+    anchor?: string;
+    visit?: (number: string, previous: string) => void;
+    pin?: (previous: string) => void;
+  };
   data: Data;
   sessions: Map<string, Link>;
   source: ReactNode;
@@ -81,14 +88,19 @@ const anchorSelector = (number: string, isLedger: boolean) =>
 function scrollToAnchor(selector: string) {
   requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({block: 'nearest'}));
 }
+/** Report the task on screen to the page, which owns browser history. */
+function leaving(scope: Props['scope'], selected: string) {
+  return () => scope?.pin?.(selected);
+}
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory, scope}: Props) {
   const [selected, select] = useState(memory.selected);
   const [mode, choose] = useChoice(scope, 'view', S.Literals(modes), 'Structured Ledger');
   const [query, search] = useState('');
   const [filter, setFilter, revealAll] = useChoice(scope, 'filter', S.Literals(filters), 'all');
-  const {external, pickers} = useRevisions(data, scope);
+  const {external, pickers, releases} = useRevisions(data, scope);
   const index = indexRoadmap(data, sessions, external);
+  const heatmap = useHeatmap(scope, index, releases);
   function jump(n: string) {
     scope?.visit?.(n, memory.selected);
     choose('Structured Ledger');
@@ -111,7 +123,7 @@ function useControls({data, sessions, memory, scope}: Props) {
   }, [anchor]);
   return {
     pickers,
-    controls: {index, selected, jump},
+    controls: {index, selected, jump, heatmap, leave: leaving(scope, selected)},
     query,
     mode,
     choose,
