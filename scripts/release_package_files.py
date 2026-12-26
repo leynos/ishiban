@@ -186,6 +186,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/log_search.py",
     "ishiban/storage/models.py",
     "ishiban/storage/observation_preparation.py",
+    "ishiban/storage/poll_facts.py",
     "ishiban/storage/projection_writer.py",
     "ishiban/storage/projections.py",
     "ishiban/storage/projection_evidence.py",

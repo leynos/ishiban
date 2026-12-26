@@ -740,6 +740,8 @@ for the rules. Each module owns one part:
   shared semaphore in a `SharedAdmission` for the poll readers.
 - `ishiban/storage/settled_sessions.py` stores final answers, unless an update
   overtook them. `quiet_rows` reads them back.
+- `ishiban/storage/poll_facts.py` is the queue's whole view of storage: two
+  queries and the `settle` command.
 - `ishiban/collector_polls.py` connects the loop to the services.
   `CollectorPolls.run` takes one `PollGeneration`.
 

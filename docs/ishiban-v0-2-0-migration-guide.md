@@ -196,6 +196,25 @@ journal unaffected.
 
 See [Search the event log](users-guide.md#search-the-event-log).
 
+## Checks on quiet sessions
+
+`ishiban collect` no longer sweeps many sessions at once to repair unknown or
+out-of-date states. Each attached provider now has one queue, which checks one
+quiet session at a time. There is nothing to configure.
+
+- After a missed update, a label such as **Awaiting background** can stay on
+  the board for ten minutes or more. Live updates are not delayed.
+- Archived sessions are never checked. If one was archived while it looked
+  active, that state is no longer repaired.
+- An idle session is no longer checked a day after its last message, unless it
+  still shows **Awaiting background**.
+- The log records `Native background probe unavailable` for each failed check,
+  in place of a warning that counted a whole sweep. A rate limit records
+  `operation=quiet_poll_pause category=rate_limited`. Change any log alert that
+  matched the former text.
+
+See [Checks on quiet sessions](users-guide.md#checks-on-quiet-sessions).
+
 ## Shared header and Sessions page
 
 Every page now has the same shared header. It carries the **Ishiban** brand,

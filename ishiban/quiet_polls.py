@@ -66,8 +66,8 @@ class QuietPoller:
     """Own one collector's queue and pace across observer generations."""
 
     pacer: ReadPacer = dc.field(default_factory=ReadPacer)
-    queue: QuietQueue = dc.field(default_factory=QuietQueue, init=False)
-    gate: PollGate = dc.field(default_factory=PollGate, init=False)
+    queue: QuietQueue = dc.field(default_factory=QuietQueue)
+    gate: PollGate = dc.field(default_factory=PollGate)
 
     def note_rate_limit(self) -> None:
         """Pause all polls after Lody reports a rate limit.

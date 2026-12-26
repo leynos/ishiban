@@ -1123,6 +1123,8 @@ A selected tab carried in the web link's query keeps its exact ID. Resolved
 on-demand activity survives metadata-only collector refreshes and reconnect
 snapshots; newer execution evidence still replaces it.
 
+### Checks on quiet sessions
+
 The collector asks Lody about a session on its own only when the session has
 been quiet. For this it keeps one queue for each attached provider:
 

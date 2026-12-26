@@ -126,6 +126,7 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/storage/quiet_rows.py` loads the live sessions,
   `ishiban/storage/session_activity.py` decodes the facts that count as an
   update, `ishiban/storage/settled_sessions.py` keeps final answers,
+  `ishiban/storage/poll_facts.py` offers those to the queue,
   `ishiban/poll_admission.py` checks a poll again before it starts a process,
   `ishiban/read_pacer.py` spaces the reads, and `ishiban/quiet_polls.py` runs
   the loop. `ishiban/collector_polls.py` connects them to one collector.

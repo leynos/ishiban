@@ -17,9 +17,6 @@ from ishiban.quiet_polls import PollPorts, QuietPoller, QuietScan
 from ishiban.quiet_queue import PollKind, PollOutcome, QuietSession
 from ishiban.quiet_selection import PollRoutes, QuietScope, quiet_session
 from ishiban.session_registry import LEGACY_PROVIDER
-from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
-from ishiban.storage.settled_sessions import save_settled
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -30,11 +27,10 @@ if typ.TYPE_CHECKING:
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_probe import NativePublisher
     from ishiban.poll_admission import PollGate
-    from ishiban.quiet_queue import SessionActivity
     from ishiban.read_pacer import ReadPacer
     from ishiban.session_reads import GenerationReads, ProviderReaders, SessionReads
     from ishiban.stale_active_reconciler import StaleActiveReconciler
-    from ishiban.storage import Store
+    from ishiban.storage.poll_facts import PollFacts
 
 
 def poll_routes(providers: ProviderReaders, *, has_lody: bool) -> PollRoutes:
@@ -110,7 +106,7 @@ def guarded_reads(reads: SessionReads, gate: PollGate) -> SessionReads:
 class CollectorPolls:
     """Route polls to the services that one collector already owns."""
 
-    store: Store
+    facts: PollFacts
     routes: PollRoutes
     poller: QuietPoller
     live_background: LiveBackgroundSweeper
@@ -126,10 +122,7 @@ class CollectorPolls:
         QuietScan
             Archived and removed sessions are absent.
         """
-        registry = self.store.registry
-        rows = await storage_call(
-            load_quiet_rows(registry.engine, registry.workspace_id)
-        )
+        rows = await self.facts.load()
         now_ms = self.clock_ms()
         scope = QuietScope(
             routes=self.routes,
@@ -139,29 +132,6 @@ class CollectorPolls:
             published_ids=self.live_background.published_ids,
         )
         return QuietScan([quiet_session(row, scope) for row in rows], now_ms)
-
-    async def observe(self, session_id: str) -> SessionActivity | None:
-        """Read a chosen session's stored activity again before its process starts.
-
-        Returns
-        -------
-        SessionActivity or None
-            None when the session has been archived or removed since.
-        """
-        registry = self.store.registry
-        return await storage_call(
-            load_live_activity(registry.engine, registry.workspace_id, session_id)
-        )
-
-    async def settle(self, session: QuietSession) -> bool:
-        """Keep a final answer, so that a restart does not ask again.
-
-        Returns
-        -------
-        bool
-            False when an update overtook the answer.
-        """
-        return await storage_call(save_settled(self.store.registry, session))
 
     async def run(self, generation: PollGeneration) -> None:
         """Poll until this generation ends, keeping the queue for the next one.
@@ -214,8 +184,8 @@ class CollectorPolls:
                     PollPorts(
                         scan=lambda: self.scan(generation.number),
                         read=read,
-                        observe=self.observe,
-                        settle=self.settle,
+                        observe=self.facts.observe,
+                        settle=self.facts.settle,
                     )
                 )
         finally:
