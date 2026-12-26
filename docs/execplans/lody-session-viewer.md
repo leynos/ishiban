@@ -66,6 +66,9 @@ exits. Open `/studio/sessions` to verify the empty selection and search.
 - [x] 2026-12-22. Routed each read through the session's registered owner.
 - [x] 2026-12-23. Accepted replies without a total, reported storage failures
   as unavailable and added diagnostics, after review of pull request 112.
+- [x] 2026-12-26. Served cached conversations without a provider slot, moved the
+  turn and notice rules into `history-rules.ts`, and documented the duplication
+  allowances.
 
 ## Surprises & discoveries
 
@@ -92,6 +95,15 @@ to avoid reading private conversation text on navigation alone.
   messages. Never estimate a count.
 - 2026-12-23. Separate the `forget` command from the `read` query, so a refresh
   is explicit.
+- 2026-12-24. Move the tooltip facts out of `board-model.ts` into
+  `task-tooltip-facts.ts`, because the board model had reached the 400-line
+  limit. Record in the Skylos configuration the entry points that only the
+  developers' guide had kept in use, because Skylos skips a document over
+  300,000 bytes and the guide is now larger.
+- 2026-12-26. Look for a cached reply before waiting for a slot, then check the
+  selection and the cache again once a slot is held. The second check costs up
+  to three short journal reads and prevents a provider read that is no longer
+  needed.
 
 ## Outcomes & retrospective
 

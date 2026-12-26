@@ -3178,6 +3178,20 @@ unrelated store/reader, cache/domain and storage-fixture boundaries. Recheck
 that trio when any module changes; a shared import facade would obscure which
 boundary failed.
 
+The session viewer has three allowances:
+
+- `history.tsx::small` and `viewer.tsx::small` match only on a one-line `small`
+  element around a middle dot. One counts loaded messages; the other names a
+  repository and its activity. Recheck the pair when either line changes.
+- `tests/session-directory.test.tsx::openDirectory` and
+  `tests/session-history.test.tsx` match only on the `SessionViewer` render
+  call. The first varies archived rows; the second builds an annotated family.
+  Remove the allowance if either stops rendering the whole viewer.
+- `tests/test_session_history_owners.py` and `tests/test_provider_activity.py`
+  match only on their imports of the read ports. One tests history and the
+  other activity for a second provider. Recheck the pair when either changes
+  its imports.
+
 ## Formatted task tooltips
 
 `@radix-ui/react-tooltip` 1.4.1 owns passive mark facts alongside the Radix
@@ -4278,7 +4292,10 @@ Lody adapter decodes wire messages straight into `HistoryMessage` and
 
 `SessionHistoryReader` allows two concurrent reads, separate from the budget of
 other live reads. One 30-second deadline covers both the wait for a slot and
-the read. `SessionReads.isolated(slots=..., timeout=...)` derives that separate
+the read. `read` looks for a cached reply before it waits, so two slow
+providers cannot delay a cached conversation. A read that waited for a slot
+checks the revision, the connection and the cache again before it asks the
+provider. `SessionReads.isolated(slots=..., timeout=...)` derives that separate
 budget while sharing ownership, fences and events; reuse it when an operation
 must not take permits from the other reads. The reader owns a `HistoryCache`
 from `history_cache.py`, which keeps eight replies for fifteen seconds each and
@@ -4318,13 +4335,15 @@ access; do not write a second turn encoder.
 `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
 exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
 `store.enrichment`, so the history reader has its own boundary without adding a
-public method to `Store`. Its `read` method checks initialization, opens one
-read transaction per lookup and raises `StorageUnavailableError` when the
-journal cannot be read; reuse it only for the session history reader. It returns
-`history_facts.TurnEvidence`: typed `domain.Turn` facts by turn ID, the IDs to
-leave undecorated and the limit met, if any. It logs nothing itself.
-`session_conversations.TurnEvidenceReader` is the port that the service depends
-on, so a test can supply another source of retained turns.
+public method to `Store`. The module function `read_turn_evidence` holds the
+query and its limits, and takes an open connection. The handle's `read` method
+checks initialization, opens one read transaction per lookup and raises
+`StorageUnavailableError` when the journal cannot be read; reuse it only for
+the session history reader. It returns `history_facts.TurnEvidence`: typed
+`domain.Turn` facts by turn ID, the IDs to leave undecorated and the limit met,
+if any. It logs nothing itself. `session_conversations.TurnEvidenceReader` is
+the port that the service depends on, so a test can supply another source of
+retained turns.
 
 The browser side lives in `src/ui/session-viewer/`. `application.tsx` mounts
 `SessionViewer` from `viewer.tsx` at `/studio/sessions`. The page reads one
@@ -4341,8 +4360,18 @@ work as follows:
   `supportedActions` lack `history`, and explains whether the owner is missing
   or offers no history. Message text and turn errors render literally, never as
   Markdown or HTML.
+- `history-rules.ts` is pure. `matchingTurn` finds the turn that a message
+  names, and `historyNotice` explains why a session offers no history.
+  `tests/session-history-rules.test.ts` covers both.
 - `demo-history.ts` builds the two illustrative messages for a Demo session.
   Demo sends no history request.
+
+The page tabs, including **Sessions**, belong to the shared header in
+`application.tsx`, whose styles are in `src/ui/app-header.css`.
+`tests/session_history_support.py` is the test seam for history reads. It binds
+a scripted provider to the original or a peer owner and drives the cache's
+clock and timers together with `FakeTime`. Use it instead of patching the
+reader.
 
 `SessionActionSchema` in `src/contracts.ts` lists `history` beside the other
 owner actions. `TurnSchema` carries the optional `assistantTurnId` and
