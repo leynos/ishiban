@@ -3826,9 +3826,10 @@ first two of these, and builds the handler for the third:
   SIGTERM again after a graceful stop, which would end the process before a
   `finally` block. The owner therefore closes the handler on SIGTERM and then
   lets the default action end the process, so the exit status does not change.
-  A second SIGTERM ends the process at once. It leaves an ignored signal, or
-  another handler, in place. `tests/test_serve_diagnostics.py` and
-  `tests/test_diagnostics_process.py` check this with real processes.
+  A SIGTERM during the last drain waits for it. A second one ends the process
+  at once. It leaves an ignored signal, or another handler, in place.
+  `tests/test_serve_diagnostics.py` and `tests/test_diagnostics_process.py`
+  check this with real processes.
 
   Those tests share `tests/serve_process_support.py`. `serve_command` and
   `start_collect` start a real command, and `finish` collects its output within
@@ -3844,9 +3845,9 @@ Design constraints that must hold:
   call sites build the text with an f-string. Guard expensive context behind
   `isEnabledFor` where it matters.
 - The handler queue is bounded (1,024 records). When it fills, Femtologging
-  drops the record and counts it on the emitting logger's `get_dropped()`; it
-  does not block the caller or the event loop, and its own drop warnings go
-  straight to stderr rather than back through the application queue.
+  drops the record and counts it on the root logger's `get_dropped()`; it does
+  not block the caller or the event loop, and its own drop warnings go straight
+  to stderr rather than back through the application queue.
 - `tests/conftest.py` bridges Femtologging records into pytest's `caplog`
   through `StdlibHandlerAdapter`. It wraps `caplog.at_level` and
   `caplog.set_level` so a narrowed level also governs the Femtologging loggers.

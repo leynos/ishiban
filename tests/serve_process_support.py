@@ -101,7 +101,7 @@ async def start_collect(
         if not ready.startswith(b"Workspace catalogue connected"):
             pytest.fail(f"The collector did not start: {ready!r}")
     except BaseException:
-        await _end(process)
+        await end(process)
         raise
     return process
 
@@ -123,12 +123,12 @@ async def finish(
         async with asyncio.timeout(seconds):
             stdout, stderr = await process.communicate()
     except BaseException:
-        await _end(process)
+        await end(process)
         raise
     return stdout or b"", stderr or b""
 
 
-async def _end(process: asyncio.subprocess.Process) -> None:
+async def end(process: asyncio.subprocess.Process) -> None:
     """Kill and reap a child, whatever failure led here.
 
     Read its pipes to the end first. Some asyncio versions report an exit only

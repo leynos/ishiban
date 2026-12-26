@@ -2,9 +2,13 @@
 
 ``ishiban.cli`` wraps ``collect`` and ``serve`` in :func:`owned_stderr_handler`.
 ``ishiban.diagnostics`` owns the loggers, their levels and the handler's
-construction. This module decides when the handler starts, how long shutdown may
-wait for a slow reader, and what SIGTERM does meanwhile. Keep those process-wide
-effects here, and never import this module from a module that only logs.
+construction, because the names and the queue belong to one policy.
+
+This module decides three things: when the handler starts and closes, how long
+shutdown may wait for a slow reader before it reports the loss, and what SIGTERM
+does meanwhile. They stay together because they are one protocol. A signal can
+start the last drain or arrive during it, and only the drain's end may release
+the signal. Never import this module from a module that only logs.
 """
 
 import contextlib
@@ -69,19 +73,23 @@ def shut_down(
         handler.close()
 
 
-def report_abandoned_records(elapsed_ms: int, descriptor: int = _STDERR) -> None:
+def report_abandoned_records(
+    elapsed_ms: int, dropped: int, *, descriptor: int = _STDERR
+) -> None:
     """Say that shutdown gave up, without waiting for a stalled reader.
 
     Write to the descriptor directly, because the handler is closed. A full pipe
     blocks its writer, so a daemon thread writes and this waits for at most half
     a second. If the reader never makes room, this record is lost as well.
 
-    For example, ``report_abandoned_records(5050)`` writes one line that ends
-    with ``reason=deadline elapsed_ms=5050``.
+    ``dropped`` counts the records that a full queue refused earlier. Nobody can
+    count the abandoned ones, because the closed handler does not say how many
+    it still held. For example, ``report_abandoned_records(5050, 3)`` writes one
+    line that ends with ``reason=deadline elapsed_ms=5050 dropped=3``.
     """
     line = (
         "ishiban.command_diagnostics [WARN] Diagnostic records abandoned at "
-        f"shutdown reason=deadline elapsed_ms={elapsed_ms}\n"
+        f"shutdown reason=deadline elapsed_ms={elapsed_ms} dropped={dropped}\n"
     )
 
     def write() -> None:
@@ -94,15 +102,51 @@ def report_abandoned_records(elapsed_ms: int, descriptor: int = _STDERR) -> None
     writer.join(_REPORT_SECONDS)
 
 
-def _finish(handler: diagnostics.StderrHandler) -> None:
+def _finish(
+    handler: diagnostics.StderrHandler,
+    clock: cabc.Callable[[], float],
+    descriptor: int,
+) -> None:
     """Close the handler, and report records that nobody read in time."""
-    started = time.monotonic()
-    if not shut_down(handler):
-        report_abandoned_records(round((time.monotonic() - started) * 1000))
+    started = clock()
+    if not shut_down(handler, clock=clock):
+        elapsed_ms = round((clock() - started) * 1000)
+        # The handler sits on the root logger, which counts what its queue refused.
+        dropped = diagnostics.get_logger("root").get_dropped()
+        report_abandoned_records(elapsed_ms, dropped, descriptor=descriptor)
 
 
 @contextlib.contextmanager
-def owned_stderr_handler() -> cabc.Iterator[None]:
+def _signal_after_drain() -> cabc.Iterator[None]:
+    """Hold back one SIGTERM until the block ends, then let it end the process.
+
+    A second signal ends the process at once.
+
+    Yields
+    ------
+    None
+        Control while the last drain runs.
+    """
+    pending = []
+
+    def remember(number: int, _frame: object) -> None:
+        """Note the first signal, and give the next one its default action."""
+        signal.signal(number, signal.SIG_DFL)
+        pending.append(number)
+
+    signal.signal(signal.SIGTERM, remember)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        if pending:
+            signal.raise_signal(signal.SIGTERM)
+
+
+@contextlib.contextmanager
+def owned_stderr_handler(
+    *, clock: cabc.Callable[[], float] = time.monotonic, descriptor: int = _STDERR
+) -> cabc.Iterator[None]:
     """Report diagnostics to standard error while one command runs.
 
     Apply the level policy, then flush and close the handler on every exit.
@@ -112,7 +156,15 @@ def owned_stderr_handler() -> cabc.Iterator[None]:
     Uvicorn stops gracefully on SIGTERM and then sends the signal again. The
     default action would end the process before ``finally`` runs, so close the
     handler first and leave the signal to end the process with its own status.
-    Leave an ignored signal, or another owner's handler, alone.
+    A first signal during the last drain waits for that drain. Leave an ignored
+    signal, or another owner's handler, alone.
+
+    Parameters
+    ----------
+    clock : collections.abc.Callable
+        Monotonic seconds for the shutdown limit and its report.
+    descriptor : int
+        Where to report abandoned records, standard error by default.
 
     Yields
     ------
@@ -127,7 +179,7 @@ def owned_stderr_handler() -> cabc.Iterator[None]:
         """Write the queued records before the default action ends the process."""
         # A second signal ends the process at once, even while this one waits.
         signal.signal(number, signal.SIG_DFL)
-        _finish(handler)
+        _finish(handler, clock, descriptor)
         signal.raise_signal(number)
 
     if is_owner:
@@ -135,6 +187,5 @@ def owned_stderr_handler() -> cabc.Iterator[None]:
     try:
         yield
     finally:
-        if is_owner:
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        _finish(handler)
+        with _signal_after_drain() if is_owner else contextlib.nullcontext():
+            _finish(handler, clock, descriptor)

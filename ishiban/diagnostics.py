@@ -195,7 +195,7 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
 
     Records propagate to ``root``, so one handler there serves every Ishiban
     logger. The queue is bounded: when it fills, Femtologging drops the record
-    and counts it on the emitting logger's ``get_dropped()`` instead of blocking
+    and counts it on the root logger's ``get_dropped()`` instead of blocking
     the caller, and its own drop warnings go straight to stderr rather than
     back through this handler.
 

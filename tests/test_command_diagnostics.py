@@ -119,12 +119,12 @@ def test_abandoned_records_are_reported_once() -> None:
     reader, writer = os.pipe()
     with os.fdopen(reader, "rb") as stream:
         try:
-            command_diagnostics.report_abandoned_records(5050, writer)
+            command_diagnostics.report_abandoned_records(5050, 3, descriptor=writer)
         finally:
             os.close(writer)
         assert stream.read() == (
             b"ishiban.command_diagnostics [WARN] Diagnostic records abandoned at "
-            b"shutdown reason=deadline elapsed_ms=5050\n"
+            b"shutdown reason=deadline elapsed_ms=5050 dropped=3\n"
         ), "Explain the loss without quoting a record."
 
 
@@ -136,11 +136,11 @@ def test_reporting_abandoned_records_never_waits_for_a_reader() -> None:
         filled = os.write(writer, bytes(4 * 1024 * 1024))
         os.set_blocking(writer, True)
         started = time.monotonic()
-        command_diagnostics.report_abandoned_records(5050, writer)
+        command_diagnostics.report_abandoned_records(5050, 3, descriptor=writer)
         elapsed = time.monotonic() - started
         assert elapsed < 3, "Wait for half a second, plus a loaded host's delay."
         stream.read(filled)
-        assert stream.readline().endswith(b"elapsed_ms=5050\n"), "Resume later."
+        assert stream.readline().endswith(b"dropped=3\n"), "Resume later."
         os.close(writer)
 
 
@@ -165,3 +165,53 @@ def test_the_default_termination_action_returns() -> None:
         assert signal.getsignal(signal.SIGTERM) is signal.SIG_DFL, "Give it back."
     finally:
         signal.signal(signal.SIGTERM, original)
+
+
+def test_a_command_reports_abandonment_through_its_injected_edges() -> None:
+    """The owner's own clock and descriptor reach the final report."""
+    now = iter([0.0, 0.0, 5.0, 5.25])
+    root = mock.Mock(flush_handlers=lambda: False, get_dropped=lambda: 7)
+    reader, writer = os.pipe()
+    with os.fdopen(reader, "rb") as stream:
+        with (
+            mock.patch.object(diagnostics, "install_stderr_handler"),
+            mock.patch.object(diagnostics, "get_logger", return_value=root),
+            command_diagnostics.owned_stderr_handler(
+                clock=lambda: next(now), descriptor=writer
+            ),
+        ):
+            pass
+        os.close(writer)
+        assert stream.read().endswith(b"elapsed_ms=5250 dropped=7\n"), (
+            "Measure with the given clock and count the overflow."
+        )
+
+
+def test_a_signal_during_the_last_drain_waits_for_it() -> None:
+    """The first signal ends the process after one drain, the second at once."""
+    original = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    remaining = []
+
+    def interrupted(*_args: object, **_options: object) -> bool:
+        """Receive the signal while the only drain runs.
+
+        Returns
+        -------
+        bool
+            Every record was written.
+        """
+        os.kill(os.getpid(), signal.SIGTERM)
+        remaining.append(signal.getsignal(signal.SIGTERM))
+        return True
+
+    try:
+        with (
+            mock.patch.object(command_diagnostics, "shut_down", interrupted),
+            mock.patch.object(signal, "raise_signal") as raised,
+            command_diagnostics.owned_stderr_handler(),
+        ):
+            pass
+    finally:
+        signal.signal(signal.SIGTERM, original)
+    assert remaining == [signal.SIG_DFL], "Drain once, and let a second signal end it."
+    raised.assert_called_once_with(signal.SIGTERM)
