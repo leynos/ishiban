@@ -11,7 +11,7 @@ import pytest
 from falcon import testing
 from test_github_pr_support import write_test_github_app_config
 
-from ishiban import cli, lody_source, protocol
+from ishiban import cli, collector_roadmaps, lody_source, protocol
 from ishiban import collector as observation
 from ishiban.collector import Collector
 from ishiban.collector_wiring import collector_lock
@@ -176,6 +176,8 @@ def test_collect_github_flag_controls_real_pr_enrichment(
         )
     )
     monkeypatch.setattr(observation, "read_pull_requests", lookup)
+    # The roadmap worker runs beside the observer and would list repositories.
+    monkeypatch.setattr(collector_roadmaps, "collect_pass", mock.AsyncMock())
     projections: list[tuple[str, str, str, str | None]] = []
 
     async def observe_once(
