@@ -82,7 +82,7 @@ class SharedPublications:
         export = None
         if source is not None and source.export is not None:
             export = msgspec.json.encode(source.export).decode()
-        async with self.store.engine.begin() as conn:
+        async with self.store.write() as conn:
             saved = await conn.execute(
                 _SAVE_IF_READABLE,
                 {
