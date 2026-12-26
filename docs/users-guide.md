@@ -45,19 +45,19 @@ serves `--web-root PATH` only when that directory is supplied explicitly. See
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure.
 
-This pre-release build changes the journal schema head to `0006_source_health`.
-Stop both processes before upgrading. The first `collect` startup applies the
-migration automatically and preserves existing session IDs, event IDs and
-replay cursors. Start `serve` afterwards. It checks the schema and cannot
-upgrade an older journal.
+This pre-release build changes the journal schema head to
+`0007_settled_sessions`. Stop both processes before upgrading. The first
+`collect` startup applies the migration automatically and preserves existing
+session IDs, event IDs and replay cursors. Start `serve` afterwards. It checks
+the schema and cannot upgrade an older journal.
 
-Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. Reverse 0006
-first in development. This drops live source status while preserving replay
-ownership. The downgrade for 0005 refuses if a secondary source has a recorded
-generation, event or skipped snapshot. Reverse 0005 before attempting the 0004
-downgrade, which drops only `session_bindings` and refuses if the earlier
-schema cannot reconstruct every owner. Keep the newer state if either check
-refuses. Earlier downgrades can destroy journal data.
+Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. Reverse 0007
+and then 0006 first in development. This drops live source status while
+preserving replay ownership. The downgrade for 0005 refuses if a secondary
+source has a recorded generation, event or skipped snapshot. Reverse 0005
+before attempting the 0004 downgrade, which drops only `session_bindings` and
+refuses if the earlier schema cannot reconstruct every owner. Keep the newer
+state if either check refuses. Earlier downgrades can destroy journal data.
 
 A sweep summary with `category=foreign_owner` counts refused reads or writes in
 `foreign_owner_count`. The collector leaves those sessions with their recorded
@@ -1133,7 +1133,7 @@ been quiet. For this it keeps one queue for each attached provider:
 - After each check that finds nothing new, the next wait doubles, up to one
   hour. A session that shows **Awaiting background** stays at ten minutes.
 - If Lody confirms that a session's state is unknown, the collector does not
-  ask again until the session changes.
+  ask again until the session changes, even after a restart.
 - A session is also checked about a minute after a turn finishes.
 - Archived sessions are never checked.
 - If Lody reports a rate limit, checks pause for five minutes. The log records

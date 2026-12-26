@@ -789,7 +789,8 @@ adds three records from `ishiban.quiet_polls`:
 
 - `operation=quiet_poll` is INFO, once for each poll, so at most six can appear
   in a minute. It carries `kind`, `outcome`, `sessions` and `elapsed_ms`.
-  `sessions` is the number of live sessions, not a list of them.
+  `sessions` is the number of live sessions, not a list of them. An `outcome` of
+  `declined` means that the poll started no process.
 - `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>` is
   WARNING, once when a pause starts. A repeated report extends the pause
   without another record.

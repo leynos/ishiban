@@ -31,6 +31,7 @@ from ishiban.enrichment_readers import (
 from ishiban.enrichment_selection import catalogue_facts, recency_page
 from ishiban.enrichment_sweep import EnrichmentSweepExecutor, SweepInputs
 from ishiban.live_background_probe import epoch_ms
+from ishiban.poll_admission import AdmissionSemaphore
 from ishiban.quiet_queue import PollOutcome
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
@@ -57,9 +58,10 @@ def make_lody_semaphore() -> asyncio.Semaphore:
     Returns
     -------
     asyncio.Semaphore
-        Shared semaphore capping concurrent enrichment CLI children.
+        Shared semaphore capping concurrent CLI children. It also lets a
+        queued poll check that it may still start one.
     """
-    return asyncio.Semaphore(COLLECTOR_LODY_CONCURRENCY)
+    return AdmissionSemaphore(COLLECTOR_LODY_CONCURRENCY)
 
 
 @dc.dataclass(eq=False, repr=False)

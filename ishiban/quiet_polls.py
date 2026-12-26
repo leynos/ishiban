@@ -8,12 +8,18 @@ and a poll that a disconnect cancels stays due.
 
 A rate limit reported by the observer pauses every poll. Failed CLI reads do
 not, because the bounded read reports no reason beyond a fixed category.
+
+A poll can wait for a shared process permit after it was chosen. ``QuietPoller``
+therefore checks the pause and the session again through
+``ishiban.poll_admission``. A declined poll starts no process, records no
+outcome and leaves the session due.
 """
 
 import dataclasses as dc
 import typing as typ
 
 from ishiban import diagnostics
+from ishiban.poll_admission import PollDeclinedError, poll_admission
 from ishiban.quiet_queue import PollOutcome, QuietQueue, QuietSession
 from ishiban.quiet_selection import quiet_seconds
 from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
@@ -36,6 +42,19 @@ class QuietScan:
 
 type Scan = cabc.Callable[[], cabc.Awaitable[QuietScan]]
 type ReadSession = cabc.Callable[[QuietSession], cabc.Awaitable[PollOutcome]]
+type IsLive = cabc.Callable[[str], cabc.Awaitable[bool]]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PollPorts:
+    """What one observer generation supplies to the loop.
+
+    ``is_live`` checks one session again just before a process starts.
+    """
+
+    scan: Scan
+    read: ReadSession
+    is_live: IsLive
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -56,7 +75,7 @@ class QuietPoller:
                 f"pause_seconds={int(RATE_LIMIT_PAUSE_SECONDS)}"
             )
 
-    async def run(self, scan: Scan, read: ReadSession) -> None:
+    async def run(self, ports: PollPorts) -> None:
         """Poll due sessions until cancelled, retrying storage outages.
 
         For example, a locked database logs one fixed warning and leaves the
@@ -66,14 +85,14 @@ class QuietPoller:
         while True:
             await self.pacer.wait_ready()
             try:
-                has_polled = await self._poll_next(scan, read)
+                has_polled = await self._poll_next(ports)
             except StorageUnavailableError:
                 LOGGER.warning("Quiet session poll storage unavailable; retrying.")
                 has_polled = False
             if not has_polled:
                 await self.pacer.sleep(READ_INTERVAL_SECONDS)
 
-    async def _poll_next(self, scan: Scan, read: ReadSession) -> bool:
+    async def _poll_next(self, ports: PollPorts) -> bool:
         """Scan, then read the first due session if the slot is still free.
 
         Returns
@@ -81,7 +100,7 @@ class QuietPoller:
         bool
             False when nothing is due, or a pause began during the scan.
         """
-        found = await scan()
+        found = await ports.scan()
         clock = self.pacer.clock
         self.queue.replace(
             found.sessions,
@@ -92,14 +111,45 @@ class QuietPoller:
         if session is None or not self.pacer.try_start():
             return False
         started_at = clock()
+        outcome: PollOutcome | None = None
         try:
-            outcome = await read(session)
+            with poll_admission(self._admission(session.session_id, ports.is_live)):
+                outcome = await ports.read(session)
+        except PollDeclinedError:
+            pass
         finally:
             self.pacer.finish()
-        self.queue.finish(session.session_id, outcome, now=clock())
+        if outcome is not None:
+            self.queue.finish(session.session_id, outcome, now=clock())
         LOGGER.info(
-            f"operation=quiet_poll kind={session.kind} outcome={outcome} "
+            f"operation=quiet_poll kind={session.kind} "
+            f"outcome={outcome or 'declined'} "
             f"sessions={len(self.queue)} "
             f"elapsed_ms={max(0, int((clock() - started_at) * 1000))}"
         )
         return True
+
+    def _admission(
+        self, session_id: str, is_live: IsLive
+    ) -> cabc.Callable[[], cabc.Awaitable[None]]:
+        """Build the check that a poll repeats once it holds a permit.
+
+        Returns
+        -------
+        Callable
+            It raises ``PollDeclinedError`` during a pause, or once the
+            session has been archived or removed.
+        """
+
+        async def check() -> None:
+            """Look at the pause last, because the stored check can take time.
+
+            Raises
+            ------
+            PollDeclinedError
+                When the process must not start.
+            """
+            if not await is_live(session_id) or self.pacer.is_paused:
+                raise PollDeclinedError
+
+        return check

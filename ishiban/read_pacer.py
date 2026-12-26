@@ -47,6 +47,17 @@ class ReadPacer:
         self._ready_at = now + READ_INTERVAL_SECONDS
         self._paused_until = now
 
+    @property
+    def is_paused(self) -> bool:
+        """Whether a reported rate limit still holds back every read.
+
+        Returns
+        -------
+        bool
+            False once the pause has run out.
+        """
+        return self.clock() < self._paused_until
+
     def try_start(self) -> bool:
         """Claim the current slot if the interval and any pause have passed.
 

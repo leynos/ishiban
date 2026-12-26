@@ -2,8 +2,8 @@
 
 This guide covers the pre-release ownership change from 0.1.0. It does not
 announce a release or establish a supported downgrade path. This build applies
-`0004_session_bindings` and `0005_source_replay` before advancing the journal
-schema head to `0006_source_health`.
+`0004_session_bindings`, `0005_source_replay` and `0006_source_health` before
+advancing the journal schema head to `0007_settled_sessions`.
 
 ## Upgrade one workspace
 
@@ -215,9 +215,10 @@ page reads none, and Ishiban does not store messages on disk. See
 
 ## Keep the upgraded state
 
-Treat migration as one-way. Reverse 0006 first in development. This drops live
-source status while preserving replay ownership. The downgrade for 0005
-requires an online ownership check and refuses if a secondary source has a
+Treat migration as one-way. Reverse 0007 first in development, which forgets
+only the final answers of the quiet-session queue. Then reverse 0006. This
+drops live source status while preserving replay ownership. The downgrade for
+0005 requires an online ownership check and refuses if a secondary source has a
 recorded generation, event or skipped snapshot. Reverse 0005 before attempting
 the 0004 downgrade. That downgrade can drop the bindings table only when the
 older schema can reconstruct every binding, including owners that are no longer

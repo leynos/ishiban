@@ -26,6 +26,7 @@ class QuietRow:
     evidence: ProjectionEvidence
     stage: str | None = None
     has_background_work: bool = False
+    is_settled: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -127,6 +128,7 @@ def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
         activity=row.activity,
         kind=kind,
         has_background_work=row.has_background_work,
+        is_settled=row.is_settled,
         is_recent=kind is not PollKind.BACKGROUND
         or row.has_background_work
         or is_in_window,
@@ -139,10 +141,10 @@ def quiet_seconds(session: QuietSession, now_ms: int) -> float:
     Returns
     -------
     float
-        Seconds, never negative. A session without a message time has been
-        quiet for the whole activity window.
+        Seconds, never negative. Without a message time nothing shows that
+        the session is quiet yet, so its wait starts now.
     """
     last = session.activity.last_message_at
     if last is None:
-        return LIVE_STATUS_RECENCY_WINDOW_MS / 1000
+        return 0.0
     return max(0.0, (now_ms - last) / 1000)

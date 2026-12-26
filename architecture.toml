@@ -700,6 +700,7 @@ prefixes = [
   "ishiban.observer_backoff",
   "ishiban.observer_generation",
   "ishiban.pull_request_details",
+  "ishiban.poll_admission",
   "ishiban.quiet_polls",
   "ishiban.read_pacer",
   "ishiban.session_agent",

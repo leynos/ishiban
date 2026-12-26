@@ -2,6 +2,7 @@
 
 import asyncio
 import typing as typ
+from unittest import mock
 
 import msgspec
 import pytest
@@ -15,9 +16,10 @@ from ishiban.collector_polls import PollGeneration
 from ishiban.domain import CatalogueEntry
 from ishiban.live_background_probe import epoch_ms
 from ishiban.quiet_polls import RATE_LIMIT_PAUSE_SECONDS
-from ishiban.read_pacer import READ_INTERVAL_SECONDS
+from ishiban.quiet_queue import PollKind, PollOutcome
+from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
 from ishiban.storage import Store
-from ishiban.storage.quiet_rows import load_quiet_rows
+from ishiban.storage.quiet_rows import is_session_live, load_quiet_rows
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -26,6 +28,7 @@ if typ.TYPE_CHECKING:
     from ishiban.domain import NativeUpdate
 
 HOUR_MS = 3_600_000
+HOUR_SECONDS = 3600
 REFRESH_INTERVAL_SECONDS = 300
 # One status answer that shows background work for whichever session is asked.
 STATUS_RESPONSE = """
@@ -97,8 +100,11 @@ async def test_archived_and_removed_sessions_never_leave_storage(
             session_id="gone",
         )
         await store.ingest(removal, 1)
-        rows = await load_quiet_rows(store.registry.engine, "w1")
+        engine = store.registry.engine
+        rows = await load_quiet_rows(engine, "w1")
+        live = [key for key in entries if await is_session_live(engine, "w1", key)]
     assert [row.session_id for row in rows] == ["live"], "Scan live sessions only."
+    assert live == ["live"], "The check before a process must agree with the scan."
 
 
 async def _poll_until_saved(
@@ -213,3 +219,53 @@ async def test_a_refused_observer_pauses_the_collectors_queue(
     assert not pacer.try_start(), "The pause outlasts the normal interval."
     time.now += RATE_LIMIT_PAUSE_SECONDS
     assert pacer.try_start(), "The queue resumes after the pause."
+
+
+@pytest.mark.asyncio
+async def test_a_settled_unknown_is_not_read_after_a_restart(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second collector on the same journal keeps the final answer."""
+    time = VirtualTime()
+
+    async def sleep(delay: float) -> None:
+        """End the queue after a virtual hour.
+
+        Raises
+        ------
+        asyncio.CancelledError
+            Past the horizon, as when the collector stops.
+        """
+        await time.sleep(delay)
+        if time.now > HOUR_SECONDS:
+            raise asyncio.CancelledError
+
+    options = CollectorOptions(
+        github=False, poll_pacer=ReadPacer(lambda: time.now, sleep)
+    )
+    answer = mock.AsyncMock(return_value=PollOutcome.SETTLED)
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.catalogue(_entry("s1"), generation)
+        first = Collector.primary(store, "w1", options=options)
+        (session,) = (await first.polls.scan(generation)).sessions
+        monkeypatch.setattr(first.activity_enrichment, "enrich_session", answer)
+        first.live_background.note_catalogue({"s1": _entry("s1")})
+        with pytest.raises(asyncio.CancelledError):
+            await first.polls.run(
+                PollGeneration(
+                    number=generation,
+                    persist_native=mock.AsyncMock(),
+                    readers=first._observer.readers,
+                )
+            )
+        restarted = Collector.primary(store, "w1", options=options)
+        (kept,) = (await restarted.polls.scan(generation)).sessions
+        moved = msgspec.structs.replace(_entry("s1"), last_message_at=epoch_ms())
+        await store.catalogue(moved, generation)
+        (changed,) = (await restarted.polls.scan(generation)).sessions
+    assert session.kind is PollKind.ACTIVITY, "Start from an unknown session."
+    assert not session.is_settled, "Nothing has been asked yet."
+    answer.assert_awaited_once()
+    assert kept.is_settled, "Remember the answer across collectors."
+    assert not changed.is_settled, "A newer message opens the question again."

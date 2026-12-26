@@ -94,7 +94,7 @@ def test_standalone_alembic_targets_repository_state(
             revision = connection.scalar(
                 text("SELECT version_num FROM alembic_version")
             )
-        assert revision == "0006_source_health", (
+        assert revision == "0007_settled_sessions", (
             "Standalone migrations must apply the real schema head."
         )
     finally:

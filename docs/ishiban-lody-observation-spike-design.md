@@ -94,6 +94,8 @@ immutable event boundary. The original health fields remain scoped to the
 primary source. The
 [supervision contract](developers-guide.md#source-supervision) describes the
 bounded worker group, independent startup and workspace identity checks.
+Migration `0007_settled_sessions` keeps the final `unknown` answers of the
+quiet-session queue outside the journal.
 
 The composition root binds provider options before a source starts. Each
 observer generation owns its stream and auxiliary tasks. Retry policy controls

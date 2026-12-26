@@ -580,6 +580,7 @@ members = [
   "migrations/versions/0004_session_bindings.py",
   "migrations/versions/0005_source_replay.py",
   "migrations/versions/0006_source_health.py",
+  "migrations/versions/0007_settled_sessions.py",
 ]
 reason = "The matched fragment is the standard Alembic revision header (`branch_labels`, `depends_on`). Every migration must declare those attributes, and a shared helper would obscure each migration's fixed identity and down-revision chain. See docs/developers-guide.md#duplication-review."
 
@@ -1207,6 +1208,7 @@ members = [
   "tests/test_enrichment_boundary.py",
   "tests/enrichment_boundary_support.py",
   "tests/quiet_poll_support.py",
+  "ishiban/storage/source_journal.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 

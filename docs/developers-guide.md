@@ -733,6 +733,10 @@ for the rules. Each module owns one part:
   function.
 - `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the queue and the
   pacer, and `note_rate_limit` pauses them.
+- `ishiban/poll_admission.py` repeats a poll's checks once it holds a process
+  permit. `AdmissionSemaphore` runs the check that `QuietPoller` sets.
+- `ishiban/storage/settled_sessions.py` stores final answers, keyed by
+  `SessionActivity.key`. `quiet_rows` reads them back.
 - `ishiban/collector_polls.py` connects the loop to the services.
   `CollectorPolls.run` takes one `PollGeneration`.
 
@@ -745,6 +749,11 @@ Every CLI process that a poll starts needs its own slot. A poll that confirms a
 contradiction starts a second process, so wrap that reader in
 `paced_idle_reader`, which calls `ReadPacer.follow_on`. If you add a kind of
 poll, do the same for any later process it starts.
+
+Take every process permit from the semaphore that `make_lody_semaphore` builds.
+A poll that starts a process under any other limit would skip the last check
+for a rate limit or an archived session. `PollDeclinedError` must reach
+`QuietPoller`, so do not turn it into an unavailable read.
 
 `ObserverGeneration` calls `on_rate_limit` when a `SourceDiagnostic` has
 `is_rate_limited` set. `LodySource` sets it from the sanitized headline. A
@@ -2892,16 +2901,16 @@ turn-field encoding, and board selection contracts. The immutable migration
 declarations are the Alembic revision header (`branch_labels`, `depends_on`) in
 `0001_initial_journal.py`, `0002_repository_default_branches.py`,
 `0003_skipped_stream_events.py`, `0004_session_bindings.py`,
-`0005_source_replay.py` and `0006_source_health.py`. Each migration must
-declare them, so a shared helper would obscure each revision's identity and
-down-revision chain. The remaining reviewed Nose families are explicit module
-imports, independent test boundary reads, typed contract casts, Falcon
-injection constructors, and short presentation or transport-state branches. The
-snapshot and journal record dataclasses (`Envelope`, `JournalEvent`,
-`RecencyUpdate`) retain independent validation boundaries despite their
-matching field shapes. The generation-owned cache regressions share a local
-collector fixture for reader setup and teardown. Their timestamp changes use
-the existing family test helper.
+`0005_source_replay.py`, `0006_source_health.py` and
+`0007_settled_sessions.py`. Each migration must declare them, so a shared
+helper would obscure each revision's identity and down-revision chain. The
+remaining reviewed Nose families are explicit module imports, independent test
+boundary reads, typed contract casts, Falcon injection constructors, and short
+presentation or transport-state branches. The snapshot and journal record
+dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`) retain independent
+validation boundaries despite their matching field shapes. The generation-owned
+cache regressions share a local collector fixture for reader setup and
+teardown. Their timestamp changes use the existing family test helper.
 
 Keep the `TYPE_CHECKING` allowances limited to guards and type imports. The
 store, enrichment writer and sweep form one family. Collector modules, storage
@@ -3795,7 +3804,7 @@ transition warning.
 | `ishiban.observer_backoff`              | Lody refused the observer and a reconnect delay was chosen                        | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
 | `ishiban.quiet_polls`                   | A quiet-session poll could not reach storage                                      | `Quiet session poll storage unavailable; retrying.`                                                                                                                                                   |
 | `ishiban.quiet_polls`                   | Lody reported a rate limit, so the queue paused                                   | `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>`                                                                                                                                  |
-| `ishiban.quiet_polls`                   | A quiet-session poll completed (INFO, one per poll)                               | `operation=quiet_poll kind=<activity\|background\|repair> outcome=<changed\|unchanged\|settled> sessions=<n> elapsed_ms=<n>`                                                                          |
+| `ishiban.quiet_polls`                   | A quiet-session poll completed (INFO, one per poll)                               | `operation=quiet_poll kind=<activity\|background\|repair> outcome=<changed\|unchanged\|settled\|declined> sessions=<n> elapsed_ms=<n>`                                                                |
 | `ishiban.stale_active_reconciler`       | A stale-active repair completed (INFO, one per repair)                            | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
 | `ishiban.activity_enrichment`           | An activity poll or non-empty recency sweep completed (INFO)                      | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
 | `ishiban.session_status`                | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
