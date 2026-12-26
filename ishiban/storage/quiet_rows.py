@@ -14,10 +14,19 @@ import sqlalchemy as sa
 
 from ishiban.quiet_selection import QuietRow
 from ishiban.session_registry import LEGACY_PROVIDER
-from ishiban.storage.models import sessions, settled_sessions, source_events
+from ishiban.storage.models import (
+    checked_turns,
+    sessions,
+    settled_sessions,
+    source_events,
+)
 from ishiban.storage.projection_evidence import projection_evidence
 from ishiban.storage.serialization import decode_object, optional_string_field
-from ishiban.storage.session_activity import activity_key, session_activity
+from ishiban.storage.session_activity import (
+    FINISHED_TURN_KEY,
+    activity_key,
+    session_activity,
+)
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
@@ -42,11 +51,13 @@ def _received_ms(value: str | None) -> float | None:
 def quiet_row(
     row: dict[str, object],
     settled_key: str | None = None,
+    checked_turn: str | None = None,
     changed_at: str | None = None,
 ) -> QuietRow | None:
     """Decode one stored projection into polling facts.
 
-    ``settled_key`` is the activity that last had a final answer, if any, and
+    ``settled_key`` is the activity that last had a final answer, if any,
+    ``checked_turn`` the last finished turn that had its early check, and
     ``changed_at`` the receipt time of the last journalled execution event.
 
     Returns
@@ -69,6 +80,9 @@ def quiet_row(
         has_background_work=isinstance(sources, list)
         and "native_background" in sources,
         is_settled=settled_key == activity_key(activity),
+        has_finished_turn=activity.turn is not None
+        and row.get(FINISHED_TURN_KEY) == activity.turn,
+        is_turn_checked=activity.turn is not None and checked_turn == activity.turn,
         changed_at=_received_ms(changed_at),
     )
 
@@ -120,6 +134,7 @@ async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietR
         .select(
             sessions.c.projection_json,
             settled_sessions.c.activity_key,
+            checked_turns.c.turn,
             source_events.c.received_at,
         )
         .outerjoin(
@@ -127,6 +142,13 @@ async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietR
             sa.and_(
                 settled_sessions.c.workspace_id == sessions.c.workspace_id,
                 settled_sessions.c.session_id == sessions.c.session_id,
+            ),
+        )
+        .outerjoin(
+            checked_turns,
+            sa.and_(
+                checked_turns.c.workspace_id == sessions.c.workspace_id,
+                checked_turns.c.session_id == sessions.c.session_id,
             ),
         )
         .outerjoin(

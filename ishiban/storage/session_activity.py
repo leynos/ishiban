@@ -4,13 +4,17 @@
 ``ishiban.storage.settled_sessions`` to key a final answer. Both must read a
 projection in the same way, or an answer could outlive the facts it was given
 for. ``activity_key`` owns the stored encoding.
+
+``ishiban.storage.session_events`` calls ``mark_finished_turn`` for each commit,
+so that a turn's end is known even before the queue's first scan.
 """
 
 import json
 import typing as typ
 
 from ishiban.background_policy import finite_timestamp
-from ishiban.quiet_queue import SessionActivity
+from ishiban.quiet_queue import SessionActivity, is_turn_end
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.storage.projection_evidence import (
     private_execution_fence,
     projection_evidence,
@@ -19,6 +23,9 @@ from ishiban.storage.projection_evidence import (
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+# Private: ``ishiban.public_projection`` removes it.
+FINISHED_TURN_KEY = "_finishedTurn"
 
 
 def _turn_identity(turn: object) -> str | None:
@@ -90,3 +97,45 @@ def activity_key(activity: SessionActivity) -> str:
         activity.message_revision,
     ]
     return json.dumps(facts, separators=(",", ":"))
+
+
+def _is_same_generation(
+    previous: cabc.Mapping[str, object], projection: cabc.Mapping[str, object]
+) -> bool:
+    """Check that one observer generation supplied both states.
+
+    Returns
+    -------
+    bool
+        False when either state has no known generation.
+    """
+    before = projection_evidence(previous).evidence_generation
+    after = projection_evidence(projection).evidence_generation
+    return after is not None and before == after
+
+
+def _has_ended(turn: object) -> bool:
+    """Check that a stored turn is no longer in progress.
+
+    Returns
+    -------
+    bool
+        False without a stored turn.
+    """
+    return isinstance(turn, dict) and turn.get("state") not in STALE_ACTIVE_STATES
+
+
+def mark_finished_turn(
+    previous: cabc.Mapping[str, object] | None, projection: dict[str, object]
+) -> None:
+    """Record a turn that this observer generation saw end.
+
+    A change between generations is left out. It can be of any age, because a
+    new generation replays what happened while nobody was watching.
+    """
+    if previous is None or not _is_same_generation(previous, projection):
+        return
+    after = session_activity(projection)
+    is_end = is_turn_end(session_activity(previous), after)
+    if is_end and _has_ended(projection.get("latestTurn")):
+        projection[FINISHED_TURN_KEY] = after.turn

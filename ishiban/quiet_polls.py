@@ -44,7 +44,7 @@ class QuietScan:
 type Scan = cabc.Callable[[], cabc.Awaitable[QuietScan]]
 type ReadSession = cabc.Callable[[QuietSession], cabc.Awaitable[PollOutcome]]
 type ObserveActivity = cabc.Callable[[str], cabc.Awaitable[SessionActivity | None]]
-type Settle = cabc.Callable[[QuietSession], cabc.Awaitable[object]]
+type Record = cabc.Callable[[QuietSession, PollOutcome], cabc.Awaitable[object]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -52,13 +52,14 @@ class PollPorts:
     """What one observer generation supplies to the loop.
 
     ``observe`` reads one live session's stored activity again just before a
-    process starts. ``settle`` stores a final answer.
+    process starts. ``record`` keeps what a completed poll
+    established, for the next collector.
     """
 
     scan: Scan
     read: ReadSession
     observe: ObserveActivity
-    settle: Settle
+    record: Record
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -83,9 +84,9 @@ class QuietPoller:
     async def run(self, ports: PollPorts) -> None:
         """Poll due sessions until cancelled, retrying storage outages.
 
-        For example, a locked database logs one fixed warning and leaves the
-        session due for a later slot. Any other error ends the task, whose
-        owner reports it.
+        For example, a locked database logs one fixed warning. A session that
+        was not read yet stays due for a later slot. Any other error ends the
+        task, whose owner reports it.
         """
         while True:
             await self.pacer.wait_ready()
@@ -124,10 +125,10 @@ class QuietPoller:
             pass
         finally:
             self.pacer.finish()
-        if outcome is PollOutcome.SETTLED:
-            await ports.settle(session)
         if outcome is not None:
+            # The queue learns first, so a storage outage cannot repeat a read.
             self.queue.finish(session.session_id, outcome, now=clock())
+            await ports.record(session, outcome)
         LOGGER.info(
             f"operation=quiet_poll kind={session.kind} "
             f"outcome={outcome or 'declined'} "

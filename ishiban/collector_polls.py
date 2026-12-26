@@ -185,7 +185,7 @@ class CollectorPolls:
                         scan=lambda: self.scan(generation.number),
                         read=read,
                         observe=self.facts.observe,
-                        settle=self.facts.settle,
+                        record=self.facts.record,
                     )
                 )
         finally:

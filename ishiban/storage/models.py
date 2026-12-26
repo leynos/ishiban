@@ -143,3 +143,12 @@ settled_sessions = sa.Table(
     sa.Column("session_id", sa.String, primary_key=True),
     sa.Column("activity_key", sa.Text, nullable=False),
 )
+
+# The last finished turn that had its one early check, for the same queue.
+checked_turns = sa.Table(
+    "checked_turns",
+    metadata,
+    sa.Column("workspace_id", sa.String, primary_key=True),
+    sa.Column("session_id", sa.String, primary_key=True),
+    sa.Column("turn", sa.Text, nullable=False),
+)

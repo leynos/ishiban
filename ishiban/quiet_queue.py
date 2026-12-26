@@ -9,7 +9,8 @@ applies these rules to an injected monotonic time:
 - The wait doubles after a poll that finds nothing new, up to
   ``MAX_WAIT_SECONDS``. A session that shows background work keeps the base
   wait, so its label cannot long outlive the work.
-- A finished turn earns one prompt check, ahead of the quiet sessions.
+- A finished turn earns one prompt check, ahead of the quiet sessions and also
+  across restarts.
 - A settled answer is final until the session changes, also across restarts.
 
 ``ishiban.quiet_selection`` builds the ``QuietSession`` values from stored rows.
@@ -86,7 +87,10 @@ class QuietSession:
     turn is activity that the stored message time may not show yet. ``is_settled`` says
     that storage already holds a final answer for this activity.
     ``has_fresh_message`` is true unless the last message is known to be older
-    than the base wait. ``changed_at`` is the receipt time, in epoch
+    than the base wait. ``has_finished_turn`` says that the observer saw the
+    latest turn end, and ``is_turn_checked`` that storage already holds its
+    prompt check. ``has_background_work`` covers native work, the only kind
+    that a read can clear. ``changed_at`` is the receipt time, in epoch
     milliseconds, of the last journalled change.
     """
 
@@ -97,7 +101,20 @@ class QuietSession:
     is_recent: bool = True
     is_settled: bool = False
     has_fresh_message: bool = False
+    has_finished_turn: bool = False
+    is_turn_checked: bool = False
     changed_at: float | None = None
+
+    @property
+    def has_unchecked_turn(self) -> bool:
+        """Whether storage lacks the check of the latest turn.
+
+        Returns
+        -------
+        bool
+            False for a session that has no known turn.
+        """
+        return self.activity.turn is not None and not self.is_turn_checked
 
 
 def is_turn_end(before: SessionActivity, after: SessionActivity) -> bool:
@@ -139,7 +156,10 @@ class _Entry:
         is_new_repair = (
             session.kind is PollKind.REPAIR and previous.kind is not PollKind.REPAIR
         )
-        if is_turn_end(previous.activity, session.activity) or is_new_repair:
+        is_new_end = not session.is_turn_checked and is_turn_end(
+            previous.activity, session.activity
+        )
+        if is_new_end or is_new_repair:
             self.prompt_at = now + PROMPT_WAIT_SECONDS
         elif session.activity.is_active and session.kind is None:
             self.prompt_at = None
@@ -243,16 +263,15 @@ class QuietQueue:
         Returns
         -------
         bool
-            False on a restart for a session without a message time, because
-            its turn could be of any age.
+            False once the turn has had its check. Also false on a restart
+            when neither the observer nor a message time dates the turn,
+            because it could then be of any age.
         """
         activity = session.activity
-        return (
-            activity.state == "idle"
-            and activity.turn is not None
-            and session.has_fresh_message
-            and (self._has_scanned or activity.last_message_at is not None)
-        )
+        if activity.state != "idle" or not session.has_unchecked_turn:
+            return False
+        is_dated = self._has_scanned or activity.last_message_at is not None
+        return session.has_finished_turn or (session.has_fresh_message and is_dated)
 
     def next_due(self, now: float) -> QuietSession | None:
         """Choose the next session to read without removing it.

@@ -374,16 +374,21 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
 - **Finished turns.** A session is checked once, a minute after its turn ends,
   ahead of quiet sessions. A stored active state that the catalogue contradicts
   counts as a turn end that was missed. So does a finished turn on a session
-  that the queue has not seen before, if its last message is recent. A session
-  without a message time starts its wait when it is first seen.
+  that the queue has not seen before, if its last message is recent or the
+  observer saw the turn end. A private mark in the projection records such an
+  end. A turn that ended between two observer generations gets no mark, because
+  its age is unknown. The `checked_turns` table keeps the last turn that had
+  its check, so a restart or a replay does not repeat it. A session without a
+  message time starts its wait when it is first seen.
 - **Eligibility.** Archived and removed sessions never join. Each session gets
   the one read that can help: a stale-active repair, an activity read or a
   native status. The former rules for native status still apply: an unmerged
-  session with a message in the last 24 hours. Visible background work also
-  admits an older session. A finished turn admits one for its single early
-  check, because the message time comes from the five-minute catalogue read and
-  can lag behind the turn. The limit is applied when a session is chosen, not
-  again while its poll waits for a permit.
+  session with a message in the last 24 hours. Visible native background work
+  also admits an older session. Schedules and automations do not, because they
+  come from the catalogue and a native status cannot clear them. A finished
+  turn admits one for its single early check, because the message time comes
+  from the five-minute catalogue read and can lag behind the turn. The limit is
+  applied when a session is chosen, not again while its poll waits for a permit.
 - **Rate limits.** A Lody diagnostic that reports a rate limit pauses the queue
   for five minutes. It then resumes at the same pace. A failed CLI read does
   not say whether a rate limit caused it, so only the observer can report one.

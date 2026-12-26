@@ -1,8 +1,9 @@
-"""Remember which sessions Lody has already called ``unknown`` for good.
+"""Remember what the quiet-session queue has already learned from Lody.
 
 A settled answer adds no evidence, so it does not belong in the journal. It is
 kept in its own table with the activity it answered for. A later update no
-longer matches that key, so the record lapses without a delete.
+longer matches that key, so the record lapses without a delete. A finished
+turn that had its early check is kept in the same way in ``checked_turns``.
 ``ishiban.storage.quiet_rows`` reads the keys back.
 """
 
@@ -11,7 +12,7 @@ import typing as typ
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert
 
-from ishiban.storage.models import sessions, settled_sessions
+from ishiban.storage.models import checked_turns, sessions, settled_sessions
 from ishiban.storage.serialization import decode_object
 from ishiban.storage.session_activity import activity_key, session_activity
 
@@ -54,3 +55,25 @@ async def save_settled(registry: StoredSessionRegistry, session: QuietSession) -
             )
         )
     return True
+
+
+async def save_checked_turn(
+    registry: StoredSessionRegistry, session: QuietSession
+) -> None:
+    """Record that this session's latest finished turn has had its check.
+
+    A turn that ends during the read has another identity, so an overtaken
+    record is harmless. For example, the next scan still finds that new turn.
+    """
+    statement = insert(checked_turns).values(
+        workspace_id=registry.workspace_id,
+        session_id=session.session_id,
+        turn=session.activity.turn,
+    )
+    async with registry.write_lock, registry.engine.begin() as connection:
+        await connection.execute(
+            statement.on_conflict_do_update(
+                index_elements=["workspace_id", "session_id"],
+                set_={"turn": statement.excluded.turn},
+            )
+        )
