@@ -4136,6 +4136,12 @@ register them with the same exact-symbol policy if Skylos reports them.
 `reselect_recency_candidates` lives in `ishiban.enrichment_selection`, so the
 sweep no longer registers a private reselection method.
 
+The roadmap feature registers five exact symbols. Falcon's `RoadmapPrompts`
+handlers reach `_respond`, `_save`, `_submit` and `_preview`, and
+`ResolutionPorts.refresh` reaches `SharedPublications.lookup` through a
+protocol. Register another only when Skylos misses its caller, and name that
+caller in the `reason`.
+
 The batch decoder and preference endpoint share
 `request_body.read_bounded_body`, which accumulates HTTP bodies only. Each
 caller supplies its own byte limit and diagnostic and owns JSON decoding. This
@@ -4503,11 +4509,22 @@ remote-cache schema version 2.
 - `issue-studio/roadmap-page.tsx` loads one repository's roadmap. It shows the
   structured view, or the Markdown outline when there is no export, and keeps
   the drafts. `tests/roadmap-fallback.test.tsx` covers the fallback.
+- `issue-studio/prompt-bank.tsx` edits the shared templates and one repository's
+  settings through `/api/v1/roadmap-prompts`. It rejects a frame from another
+  repository or workspace. A preview waits for a pause in typing, and a newer
+  one cancels it. A save sends the revision that was loaded.
+  `tests/roadmap-bank.test.tsx` and `tests/roadmap-bank-rules.test.tsx` cover
+  it.
 - `issue-studio/roadmap.ts` builds the Markdown outline. `tests/roadmap.test.ts`
-  covers it.
+  and `tests/roadmap-markdown.test.ts` cover it.
+- `issue-studio/roadmap-requirements.ts` exports `sourceLines`, which classifies
+  each source line once, and `taskRequirements`, which reads one task's
+  prerequisites. Use a row's `literal` and `place` to decide whether it can
+  hold a task, a heading or a prerequisite.
 - `issue-studio/roadmap-indentation.ts` exports `textColumn`, which measures
   indentation with tabs expanded. Use it for every indentation comparison in
-  the outline and the prerequisite scan, and not a count of characters.
+  the outline and the prerequisite scan, and not a count of characters. Only
+  `sourceLines` calls `trackIndentation`.
 
 ## Roadmap template compatibility
 
