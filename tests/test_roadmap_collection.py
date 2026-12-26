@@ -191,6 +191,16 @@ def test_checkpoints_follow_only_confirmed_work(
         model.check(repository, elapsed)
 
 
+@pytest.mark.parametrize(
+    "name", [" guide.md", "guide.md ", "\u00a0guide.md", "sub\\guide.md"]
+)
+def test_an_ambiguous_name_is_never_suggested(name: str) -> None:
+    """Padding or a backslash could make a prompt name a different file."""
+    assert default_documents((name, "guide.md")) == ["docs/guide.md"], (
+        "Offer only names that a reader can copy exactly."
+    )
+
+
 @given(names=st.permutations(("Z.md", "data.JSON", "Z.md", "a.html", "x-roadmap.md")))
 def test_document_selection_is_stable(names: list[str]) -> None:
     """Ordering and duplicates cannot affect the suggested paths."""

@@ -40,7 +40,7 @@ it('previews and remembers a chosen template and project references', async () =
     builtins: ['Plan'],
     revision: '1',
     options: '',
-    documents: {source: 'project', fallback: 'project'},
+    documents: {withFiles: 'project', withoutFiles: 'project'},
     references: ['docs/a.md']
   };
   const saves: unknown[] = [];
@@ -70,7 +70,10 @@ it('previews and remembers a chosen template and project references', async () =
 });
 
 /** Serve one bank whose preview echoes the references that the editor sent. */
-function serveBank(settings: {references: readonly string[] | null; documents: {source: string; fallback: string}}) {
+function serveBank(settings: {
+  references: readonly string[] | null;
+  documents: {withFiles: string; withoutFiles: string};
+}) {
   const read = mock((_url: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') {
       const {references} = JSON.parse(String(init.body));
@@ -97,9 +100,9 @@ function documentControls() {
     inheritance: screen.getByLabelText<HTMLInputElement>('Use template documents')
   };
 }
-const inheriting = {source: 'template', fallback: 'template'};
-const undecided = {source: 'discovered', fallback: 'template'};
-const saidNone = {source: 'discovered', fallback: 'project'};
+const inheriting = {withFiles: 'template', withoutFiles: 'template'};
+const undecided = {withFiles: 'discovered', withoutFiles: 'template'};
+const saidNone = {withFiles: 'discovered', withoutFiles: 'project'};
 
 it.each([
   {references: null, documents: undecided},
@@ -111,7 +114,7 @@ it.each([
   mount();
   await user.click(await screen.findByText('Project defaults and documents'));
   const {field, inheritance} = documentControls();
-  const isInheriting = settings.documents.source === 'template';
+  const isInheriting = settings.documents.withFiles === 'template';
   expect(field.value).toBe('docs/discovered.md');
   expect(field.disabled).toBe(isInheriting);
   const expected = isInheriting ? 'null' : '["docs/discovered.md"]';
@@ -128,7 +131,7 @@ it.each([
   {suggestions: null, documents: inheriting, isInheriting: true, status: false},
   {suggestions: [], documents: undecided, isInheriting: true, status: false},
   {suggestions: [], documents: saidNone, isInheriting: false, status: false}
-])('uses the fallback when discovery offers no documents %o', async ({
+])('uses the choice for no files when discovery offers none %o', async ({
   suggestions,
   documents,
   isInheriting,

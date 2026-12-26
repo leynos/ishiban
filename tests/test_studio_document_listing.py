@@ -2,12 +2,15 @@
 
 import asyncio
 import logging
+import sqlite3
 import typing as typ
 from unittest import mock
 
 import msgspec
 import pytest
 from diagnostic_assertions import assert_warning_contract
+from roadmap_worker_support import storage_error
+from sqlalchemy import exc as sa_exc
 
 from ishiban import studio_roadmap
 from ishiban.github_app_config import GitHubRateLimitError
@@ -43,6 +46,8 @@ def _failing_listing(failure: Exception) -> mock.AsyncMock:
         (TimeoutError(_PRIVATE), "deadline"),
         (ValueError(_PRIVATE), "protocol"),
         (msgspec.DecodeError(_PRIVATE), "protocol"),
+        (storage_error(sqlite3.SQLITE_BUSY), "storage"),
+        (OSError(_PRIVATE), "os"),
     ],
 )
 async def test_a_failed_listing_is_logged_and_retried(
@@ -59,7 +64,9 @@ async def test_a_failed_listing_is_logged_and_retried(
     assert failed.document["documents"] is None, "Distinguish failure from no files."
     message = f"Studio document listing unavailable category={category}"
     assert_warning_contract(
-        caplog, [("ishiban.studio_roadmap", message)], secrets=[_PRIVATE, "a/b"]
+        caplog,
+        [("ishiban.studio_roadmap", message)],
+        secrets=[_PRIVATE, "private detail", "a/b"],
     )
     github = support.scripted_github(
         support.head_frame(), support.directory_frame("guide.md")
@@ -67,6 +74,15 @@ async def test_a_failed_listing_is_logged_and_retried(
     recovered = await support.read_roadmap(reader, github, refresh=True)
     assert recovered.document["documents"] == ["docs/guide.md"], "Retry the listing."
     assert exporter.exported == ["# Tasks"], "Reuse the successful export."
+
+
+@pytest.mark.asyncio
+async def test_a_listing_reports_a_damaged_cache(store: RemoteCacheStore) -> None:
+    """The caller must learn of damage, because only it can rebuild the cache."""
+    reader = Roadmaps("w", store, support.ScriptedExporter())
+    damaged = _failing_listing(storage_error(sqlite3.SQLITE_CORRUPT))
+    with pytest.raises(sa_exc.DatabaseError, match="private detail"):
+        await support.read_roadmap(reader, damaged)
 
 
 @pytest.mark.asyncio

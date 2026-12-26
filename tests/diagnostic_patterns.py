@@ -93,7 +93,8 @@ WARNING_PATTERNS = {
         ),
         re.compile(
             r"Studio document listing unavailable "
-            r"category=(?:deadline|protocol|auth|not_installed|rate_limited|http)\Z"
+            r"category=(?:deadline|protocol|auth|not_installed|rate_limited|http"
+            r"|storage|os)\Z"
         ),
     ),
     "ishiban.studio_execplan": (

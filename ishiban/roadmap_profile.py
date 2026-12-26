@@ -43,17 +43,6 @@ class DocumentSource(enum.StrEnum):
     DISCOVERED = "discovered"
 
 
-class DocumentChoice(typ.NamedTuple):
-    """The documents to offer, and those to use when discovery finds none.
-
-    The editor applies ``fallback`` because only it knows what discovery found
-    for the roadmap on screen. Both rules stay here.
-    """
-
-    source: DocumentSource
-    fallback: DocumentSource
-
-
 @dc.dataclass(frozen=True, slots=True)
 class ProfileSelection:
     """The template and document choices recorded in one project profile.
@@ -157,28 +146,32 @@ def select_profile(values: cabc.Mapping[str, object]) -> ProfileSelection:
 
 
 def document_choice(
-    selection: ProfileSelection, defaults: cabc.Mapping[str, object] | None
-) -> DocumentChoice:
+    selection: ProfileSelection,
+    defaults: cabc.Mapping[str, object] | None,
+    *,
+    has_files: bool,
+) -> DocumentSource:
     """Decide which documents the editor offers before any edit.
 
+    ``has_files`` says whether discovery found files in the repository.
     ``defaults`` is None when the template's header cannot be read. Such a
     template lists nothing that a draft could inherit.
 
     Returns
     -------
-    DocumentChoice
-        A saved list wins, then an inherited template list. Otherwise the
-        editor offers repository files. A saved empty list never falls back to
-        the template's documents.
+    DocumentSource
+        A saved list wins, then an inherited template list, then repository
+        files. Without files, a saved empty list stays empty, and a project
+        that never chose inherits from the template.
     """
     if selection.references:
-        return DocumentChoice(DocumentSource.PROJECT, DocumentSource.PROJECT)
+        return DocumentSource.PROJECT
     if selection.references is not None:
-        return DocumentChoice(DocumentSource.DISCOVERED, DocumentSource.PROJECT)
+        return DocumentSource.DISCOVERED if has_files else DocumentSource.PROJECT
     is_listed = defaults is not None and bool(defaults.get("references"))
     if selection.is_inheriting or is_listed:
-        return DocumentChoice(DocumentSource.TEMPLATE, DocumentSource.TEMPLATE)
-    return DocumentChoice(DocumentSource.DISCOVERED, DocumentSource.TEMPLATE)
+        return DocumentSource.TEMPLATE
+    return DocumentSource.DISCOVERED if has_files else DocumentSource.TEMPLATE
 
 
 def profile_settings(
