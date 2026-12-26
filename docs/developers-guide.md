@@ -753,9 +753,14 @@ for the rules. Each module owns one part:
   permit. Each `QuietPoller` owns one `PollGate`, and `PollGate.guard` wraps a
   shared semaphore in a `SharedAdmission` for the poll readers.
 - `ishiban/storage/settled_sessions.py` stores final answers, unless an update
-  overtook them. `quiet_rows` reads them back.
+  overtook them, and the last finished turn that had its check. `quiet_rows`
+  reads both back.
+- `mark_finished_turn` in `session_activity.py` runs with each session commit.
+  It marks a turn that the current observer generation saw end, so the first
+  scan can find it behind an old message time. `public_projection.py` removes
+  the mark.
 - `ishiban/storage/poll_facts.py` is the queue's whole view of storage: two
-  queries and the `settle` command.
+  queries, and `record`, which keeps what a poll established.
 - `ishiban/collector_polls.py` connects the loop to the services.
   `CollectorPolls.run` takes one `PollGeneration`.
 

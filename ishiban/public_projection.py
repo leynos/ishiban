@@ -121,6 +121,7 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
     result.pop("_latestUserMsgId", None)
     result.pop("_enrichmentEvidenceEventId", None)
     result.pop("_messageEvidenceRevision", None)
+    result.pop("_finishedTurn", None)
     result["recencyState"] = recency_state(_recency_evidence(projection))
     raw_state = projection.get("state")
     if isinstance(raw_state, str):

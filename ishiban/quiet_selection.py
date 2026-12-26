@@ -23,7 +23,11 @@ from ishiban.session_registry import LEGACY_PROVIDER
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class QuietRow:
-    """Decoded facts of one session that is neither archived nor removed."""
+    """Decoded facts of one session that is neither archived nor removed.
+
+    ``has_background_work`` covers native work only. Schedules and automations
+    come from the catalogue, so no poll can confirm or clear them.
+    """
 
     provider: str
     session_id: str
@@ -32,6 +36,8 @@ class QuietRow:
     stage: str | None = None
     has_background_work: bool = False
     is_settled: bool = False
+    has_finished_turn: bool = False
+    is_turn_checked: bool = False
     changed_at: float | None = None
 
 
@@ -116,7 +122,7 @@ def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
 
     The activity window applies only to background checks. An idle session
     leaves the queue a day after its last message unless it still shows
-    background work.
+    native background work.
 
     Returns
     -------
@@ -135,6 +141,8 @@ def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
         kind=kind,
         has_background_work=row.has_background_work,
         is_settled=row.is_settled,
+        has_finished_turn=row.has_finished_turn,
+        is_turn_checked=row.is_turn_checked,
         changed_at=row.changed_at,
         has_fresh_message=last is None
         or last > scope.now_ms - BASE_WAIT_SECONDS * 1000,

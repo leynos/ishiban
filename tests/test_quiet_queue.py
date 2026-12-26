@@ -151,6 +151,15 @@ def test_a_finished_turn_is_checked_once_ahead_of_quiet_sessions() -> None:
     assert queue.next_due(due_at) == quiet, "Check each finished turn only once."
 
 
+def test_a_replayed_turn_does_not_earn_a_second_check() -> None:
+    """A reconnect can show the same turn running and finished again."""
+    queue = QuietQueue()
+    _scan(queue, _session(activity=RUNNING, kind=None), now=0.0)
+    ended = _session(activity=dc.replace(RUNNING, state="idle"), is_turn_checked=True)
+    _scan(queue, ended, now=10.0)
+    assert queue.next_due(10.0 + PROMPT_WAIT_SECONDS) is None, "It had its check."
+
+
 def test_a_new_turn_cancels_the_check_of_the_last_one() -> None:
     """A session that is running again has no background answer to give."""
     queue = QuietQueue()

@@ -1,15 +1,17 @@
 """Give quiet-session polls the few stored facts that they need.
 
-``PollFacts`` is the queue's whole view of storage: two queries and one
-command. Each reports a database outage as ``StorageUnavailableError``.
+``PollFacts`` is the queue's whole view of storage: two queries and the
+commands behind ``record``. Each reports a database outage as
+``StorageUnavailableError``.
 """
 
 import dataclasses as dc
 import typing as typ
 
+from ishiban.quiet_queue import PollKind, PollOutcome
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
-from ishiban.storage.settled_sessions import save_settled
+from ishiban.storage.settled_sessions import save_checked_turn, save_settled
 
 if typ.TYPE_CHECKING:
     from ishiban.quiet_queue import QuietSession, SessionActivity
@@ -48,6 +50,17 @@ class PollFacts:
         return await storage_call(
             load_live_activity(registry.engine, registry.workspace_id, session_id)
         )
+
+    async def record(self, session: QuietSession, outcome: PollOutcome) -> None:
+        """Keep what a restarted collector would otherwise ask again.
+
+        For example, a background check of an idle session also covers the
+        turn that has just finished there.
+        """
+        if outcome is PollOutcome.SETTLED:
+            await self.settle(session)
+        if session.kind is PollKind.BACKGROUND and session.has_unchecked_turn:
+            await storage_call(save_checked_turn(self.store.registry, session))
 
     async def settle(self, session: QuietSession) -> bool:
         """Keep a final answer, so that a restart does not ask again.
