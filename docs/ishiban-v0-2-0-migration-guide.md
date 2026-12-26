@@ -122,7 +122,14 @@ The page needs two things that earlier versions did not use:
 Saved templates and project settings are Markdown files under
 `~/.config/ishiban`, or the directory given by `--config-directory`. Back them
 up with the rest of that directory. They can contain private instructions. The
-cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
+cache of downloaded roadmaps is disposable and is rebuilt after the upgrade.
+
+An empty **Reference documents** list now starts with the regular `.md`,
+`.json` and `.html` files directly under `docs/` on the default branch. It skips
+`contents.md`, `roadmap.md` and `*-roadmap.md`. A saved empty list no longer
+means that every later draft has no documents: the next draft discovers files
+again. Clear the list in a draft to omit them from that draft. Saved lists,
+inherited template references and explicit template choices are kept. See
 [Turn a roadmap task into a prompt](users-guide.md#turn-a-roadmap-task-into-a-prompt).
 
 ## Roadmap collection and navigation

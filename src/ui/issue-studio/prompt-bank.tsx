@@ -13,7 +13,7 @@ const Bank = S.Struct({
   builtins: S.Array(S.String),
   template: S.String,
   options: S.String,
-  documents: S.Struct({source: DocumentSource, fallback: DocumentSource}),
+  documents: S.Struct({withFiles: DocumentSource, withoutFiles: DocumentSource}),
   references: S.NullOr(S.Array(S.String))
 });
 const Rendered = S.Struct({...identity, prompt: S.String, branch: S.String});
@@ -95,13 +95,11 @@ function documents(text: string) {
     )
   ];
 }
-/** Apply the bank's own choice of documents, using its fallback when discovery offers none. */
-function seed({documents: choice, references}: Settings, suggestions: Props['suggestions']) {
-  const isDiscovering = choice.source === 'discovered';
-  const paths = isDiscovering ? suggestions : (references ?? suggestions);
-  const docs = paths?.join('\n') ?? '';
-  const hasFoundNone = isDiscovering && !docs;
-  return {docs, inherit: (hasFoundNone ? choice.fallback : choice.source) === 'template'};
+/** Look up the bank's decision for the files that discovery found, and show the matching list. */
+function seed({documents: choices, references}: Settings, suggestions: Props['suggestions']) {
+  const source = suggestions?.length ? choices.withFiles : choices.withoutFiles;
+  const paths = source === 'discovered' ? suggestions : (references ?? suggestions);
+  return {docs: paths?.join('\n') ?? '', inherit: source === 'template'};
 }
 /** Save a template independently of the project that is currently using it. */
 function useEditor(props: Props, initial: Settings) {
@@ -331,7 +329,7 @@ function Editor({props, initial}: {props: Props; initial: Settings}) {
           repository={props.repository}
           state={state}
           save={save}
-          isUndiscovered={props.suggestions === null && initial.documents.source === 'discovered'}
+          isUndiscovered={props.suggestions === null && initial.documents.withFiles === 'discovered'}
         />
       </fieldset>
       <Feedback locked={props.locked} state={state} />

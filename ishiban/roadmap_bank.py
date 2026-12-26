@@ -4,6 +4,7 @@
 writes, and ``save_bank`` returns the state it wrote without reading it back.
 """
 
+import functools
 import typing as typ
 
 import msgspec
@@ -209,6 +210,9 @@ def _with_template(update: SaveTemplate, templates: dict[str, str]) -> dict[str,
 def _projection(state: _State) -> dict[str, object]:
     """Describe the bank and one profile for the editor.
 
+    Only the editor knows whether discovery found files for the roadmap on
+    screen, so ``documents`` holds the finished decision for each answer.
+
     Returns
     -------
     dict
@@ -217,9 +221,12 @@ def _projection(state: _State) -> dict[str, object]:
     values, _ = split_document(state.profile)
     selection = select_profile(values)
     template = state.templates.get(selection.template, "")
-    choice = document_choice(selection, readable_settings(template))
+    choose = functools.partial(document_choice, selection, readable_settings(template))
     return {
-        "documents": {"source": choice.source, "fallback": choice.fallback},
+        "documents": {
+            "withFiles": choose(has_files=True),
+            "withoutFiles": choose(has_files=False),
+        },
         "templates": state.templates,
         "template": selection.template,
         "revision": state.revision,
