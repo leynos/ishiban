@@ -2629,6 +2629,10 @@ The Studio service owns its clients and cache for one API worker. See the
   when the cache closes receives an `InterruptedError`. Its `on_end` callback
   runs once when the sync finishes, even if every request has left.
   `StudioService` passes `log_failed_sync` there, with its own logger.
+- Call `SyncFlights.reuse(key, force=...)` before starting a sync. It reads
+  the watermark and returns the cached or stale outcome, or None when a read is
+  due. `force=True` skips the freshness check but still respects a provider's
+  backoff.
 - `LinkedRepositories.listable` selects the cached rows that a workspace may
   list. Judge availability by those rows, not by everything in the cache.
 - `LinkedRepositories.from_rows` builds that selection from the cached
@@ -3637,7 +3641,7 @@ transition warning.
 | `ishiban.studio_github`                 | The App lost a private repository, so its cached text was deleted                 | `Remote cache purged reason=access_revoked rows=<n>`                                                                                                                                                  |
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
-| `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os`                                                                                   |
+| `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
 | `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
@@ -3909,15 +3913,17 @@ production timestamp parser. These finite generated checks complement the
 separate graph-reachability oracle.
 
 `tests/bun_test_capture.py` owns the bounded Bun child lifecycle shared by the
-recency, inspector-request and observed-timestamp cross-runtime contracts. It
-limits merged child output and a private POSIX FIFO to one MiB each while the
-child runs, preserves the 20-second timeout, and kills and reaps incomplete
-children. `tests/capture-writer.ts` writes these private contract payloads with
-an explicit byte-offset loop: Bun 1.4.3's `Bun.write` duplicated bytes under
-FIFO backpressure. Real-child tests exercise both size limits, cleanup and
-patterned multibyte payloads through a small pipe. Callers retain their own
-input fixtures and semantic assertions; these helpers serve cross-runtime test
-capture, not application subprocesses. See the
+recency, inspector-request, observed-timestamp and roadmap-revision
+cross-runtime contracts. The last one serves the real Studio route on a
+loopback port, and the Bun test drives the revision picker against it. The
+capture helper limits merged child output and a private POSIX FIFO to one MiB
+each while the child runs, preserves the 20-second timeout, and kills and reaps
+incomplete children. `tests/capture-writer.ts` writes these private contract
+payloads with an explicit byte-offset loop: Bun 1.4.3's `Bun.write` duplicated
+bytes under FIFO backpressure. Real-child tests exercise both size limits,
+cleanup and patterned multibyte payloads through a small pipe. Callers retain
+their own input fixtures and semantic assertions; these helpers serve
+cross-runtime test capture, not application subprocesses. See the
 [capture debugging record](debugging/debugging-plan-2026-11-11-multibyte-capture.md)
 for the bounded counterexample and transport comparison.
 
@@ -4520,7 +4526,19 @@ free of adapters.
 ### Reading a roadmap
 
 `StudioService.get_roadmap` checks workspace access, then asks one `Roadmaps`
-reader:
+reader. It takes a revision, a `RoadmapRevision` from `roadmap_resolution.py`:
+`head` (the default branch, and the default argument), `main` or `release` (the
+latest published release). `studio_api.py` parses the `revision` query
+parameter with `parse_revision` and answers HTTP 400 for any other value. The
+service parses it again, so an untyped caller cannot reach GitHub with one.
+
+`Roadmaps` keys each worker-local copy by (repository, revision), so one
+revision never answers for another. It binds the revision to
+`GitHubRoadmaps.ref` to make the `ResolutionPorts.ref` port, which takes only
+the repository and returns a `RoadmapRef` or None. `Resolution.ref` carries
+that name and commit to the response as `refName` and `commitOid`.
+
+The reader has these parts:
 
 - `Roadmaps.recent` is a query over worker memory. It has no effects.
 - `Roadmaps.refresh` is the command. It holds the reader's lock, builds
@@ -4550,12 +4568,17 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `RoadmapRead`, the `browser_document` wire format and the fixed
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
-`studio_roadmap_github.py` holds the two GraphQL documents and their decoders.
-`GitHubRoadmaps` sends them for one refresh and records the quota each used.
-`HEAD_QUERY` with `decode_head` finds the default-branch commit without
-downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
-that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB). Both
-decoders reject a partial response or one for another repository.
+`studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
+only the `studio` group may import it. In `architecture.toml`, the group
+`studio_http` holds the routes in `studio_api.py`, which parse a request and
+call the service, and the group `roadmap_github` holds this module. The routes
+therefore cannot name a GraphQL document. `GitHubRoadmaps` sends them for one
+refresh and records the quota each used. `REVISION_QUERIES` with
+`decode_revision` finds the commit behind the default branch, `main` or the
+latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
+then reads one path at that commit and refuses truncated text or more than
+`MAX_BYTES` (1 MiB). Both decoders reject a partial response or one for another
+repository.
 
 ### Removing repository text
 
@@ -4603,7 +4626,7 @@ The calls are balanced because Python compiles at most 200 nested calls.
 ### Requirements
 
 `ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
-needs `mapsplice` with `export --format json` and `format_version` 2 or 3.
+needs `mapsplice` with `export --format json` and `format_version` 2, 3 or 4.
 `commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
 exporter, so no gate needs an installed binary. The exports table requires
 remote-cache schema version 2.
@@ -4625,6 +4648,20 @@ remote-cache schema version 2.
 - `issue-studio/roadmap-indentation.ts` exports `textColumn`, which measures
   indentation with tabs expanded. Use it for every indentation comparison in
   the outline and the prerequisite scan, and not a count of characters.
+- `gist/revisions.tsx` reads external projects for Mapsplice version 4.
+  `useRevisions(data, scope)` returns the revision pickers and one validated
+  snapshot for each external project. `Scope` names the workspace, the current
+  repository, the linked repositories, and whether the page is a demonstration
+  or must refresh. Each read is cancellable.
+- `gist/revision-rules.ts` is pure. It binds a project name to one unique linked
+  repository and checks that a response matches the current selection.
+- `gist/external.ts` resolves one requirement against one snapshot. A
+  snapshot's `items` hold the tasks and numbered details in source order. The
+  [cache design](studio-remote-cache-design.md) gives the rule for which of
+  them a range judges. For example, an external step `6.1` expands only within
+  the chosen revision's commit. `indexRoadmap` takes the snapshots as its
+  `external` argument, so the ledger, inspector and graph share that evidence.
+  Exercise the views with `tests/gist-revisions.test.tsx`.
 
 ## Roadmap template compatibility
 
@@ -4681,10 +4718,11 @@ Accept a new Mapsplice export version in both places that check it.
 `_supported_export` in `ishiban/roadmap_exporter.py` compares an integer
 `format_version` with `FORMAT_VERSIONS`. `ExportSchema` in
 `src/ui/gist/model.ts` uses its own `FORMAT_VERSIONS`. Both accept versions 2
-and 3. Version 3 only adds `table` to each entry. The schema refuses a table
-row whose width differs from the header's. The exporter rejects such a table
-first and logs `category=table_width`, because the browser cannot report why it
-fell back to Markdown.
+to 4. Version 3 only adds `table` to each entry. Version 4 only adds
+`external_requires` to each task, and `ExportSchema` requires it there. The
+schema refuses a table row whose width differs from the header's. The exporter
+rejects such a table first and logs `category=table_width`, because the browser
+cannot report why it fell back to Markdown.
 
 Render entry tables with `src/ui/gist/entry-table.tsx`. Use `PhrasingTable`
 inside a ledger heading button and `SemanticTable` everywhere else. `Entries`

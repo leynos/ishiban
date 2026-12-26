@@ -114,7 +114,7 @@ The page needs two things that earlier versions did not use:
 
 - The GitHub App installation needs read access to repository contents. Without
   it, the page reports that the roadmap is unavailable.
-- The structured view needs a `mapsplice` executable with version 2 or 3 JSON
+- The structured view needs a `mapsplice` executable with version 2, 3 or 4 JSON
   export on the path of `ishiban serve`. Without one, the page shows a simpler
   numbered outline of the same Markdown.
 
@@ -126,8 +126,9 @@ cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
 
 ## Roadmap tables and notes
 
-- The page reads Mapsplice `format_version` 2 and 3. Version 3 adds tables.
-  Version 2 still works, without tables.
+- The page reads Mapsplice `format_version` 2, 3 and 4. Version 3 adds tables.
+  Version 4 adds external prerequisites. Versions 2 and 3 still work, without
+  the later features.
 - Notes written after a step's last task or a phase's last step now appear in
   the ledger. Search includes them.
 - The view named **Canonical JSON (v2)** is now **Canonical JSON**. The footer

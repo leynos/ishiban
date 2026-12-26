@@ -13,6 +13,7 @@ import typing as typ
 import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
+from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
@@ -34,7 +35,6 @@ from ishiban.studio_recovery import recovers_cache
 from ishiban.studio_responses import (
     LinkedRepositories,
     StudioResponse,
-    cached_outcome,
     missing_issue_response,
     studio_response,
 )
@@ -127,17 +127,6 @@ class StudioService:
             self._github = StudioGitHubSync(self.cache, transport)
             return self._github, None
 
-    async def _reuse(self, key: tuple[str, str], *, force: bool) -> SyncOutcome | None:
-        """Respect provider backoff even during an explicit refresh.
-
-        Returns
-        -------
-        SyncOutcome or None
-            Cached or stale result, or None when a read is due.
-        """
-        wm, now = await self.cache.read_watermark(*key), self.cache.clock.now_iso()
-        return cached_outcome(wm, now, force=force)
-
     async def _ensure_repositories(
         self, *, force: bool
     ) -> tuple[SyncOutcome | None, SyncOutcome | None]:
@@ -222,7 +211,7 @@ class StudioService:
             Outcome when executed, or ``None`` on a fresh cache hit.
         """
         ws_id = self._config.workspace_id
-        if reuse := await self._reuse((resource_kind, ws_id), force=force):
+        if reuse := await self._flights.reuse((resource_kind, ws_id), force=force):
             return reuse
         return await self._run_logged(
             "Studio Lody catalogue unavailable", (resource_kind, ws_id), runner
@@ -247,7 +236,7 @@ class StudioService:
             category = auth_category or "auth"
             LOGGER.warning("Studio GitHub sync unavailable category=%s", category)
             return SyncOutcome(freshness="stale", error_category=category)
-        if reuse := await self._reuse(key, force=force):
+        if reuse := await self._flights.reuse(key, force=force):
             return reuse
         return await self._run_logged(
             "Studio GitHub sync unavailable", key, lambda: runner(github)
@@ -268,8 +257,17 @@ class StudioService:
         payload = {"workspaceId": ws_id, "repositories": repos}
         return studio_response(payload, (lody_out, gh_out), is_empty=not repos)
 
-    async def get_roadmap(self, repo: str, *, refresh: bool) -> RoadmapRead:
+    async def get_roadmap(
+        self,
+        repo: str,
+        *,
+        refresh: bool,
+        revision: RoadmapRevision = RoadmapRevision.HEAD,
+    ) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
+
+        A value that is not a revision raises ``UnknownRevisionError`` before
+        any read.
 
         Returns
         -------
@@ -277,10 +275,15 @@ class StudioService:
             The document or why there is none.
         """
         repository = "/".join(parse_repo_slug(repo))
-        return await or_unavailable(self._read_roadmap(repository, refresh=refresh))
+        # Annotations are not enforced at run time, and the value selects a query.
+        revision = parse_revision(revision)
+        read = self._read_roadmap(repository, revision, refresh=refresh)
+        return await or_unavailable(read)
 
     @recovers_cache
-    async def _read_roadmap(self, repository: str, *, refresh: bool) -> RoadmapRead:
+    async def _read_roadmap(
+        self, repository: str, revision: RoadmapRevision, *, refresh: bool
+    ) -> RoadmapRead:
         """Check access before any roadmap read, for example of leynos/mapsplice.
 
         Returns
@@ -293,10 +296,10 @@ class StudioService:
             return RoadmapRead("unlinked" if linked.is_known else "unavailable")
         if self._transport is None:
             return RoadmapRead("unavailable")
-        if not refresh and (recent := self._roadmaps.recent(repository)) is not None:
+        if not refresh and (recent := self._roadmaps.recent(repository, revision)):
             return recent
         return await self._roadmaps.refresh(
-            self._transport, repository, is_forced=refresh
+            self._transport, repository, is_forced=refresh, revision=revision
         )
 
     @recovers_cache
@@ -314,9 +317,7 @@ class StudioService:
         StudioResponse
             Issue summaries with freshness metadata.
         """
-        repo_key = (
-            "/".join(parse_repo_slug(repository)) if repository is not None else None
-        )
+        repo_key = None if repository is None else "/".join(parse_repo_slug(repository))
         linked = await self._linked()
         if repo_key is not None and repo_key not in linked.names:
             return linked.unlisted({"issues": []})
@@ -392,6 +393,5 @@ class StudioService:
         )
         catalogues = await read_cached_lody_catalogues(self.cache, ws_id)
         payload = {"workspaceId": ws_id, **catalogues}
-        return studio_response(
-            payload, (outcome,), is_empty=not any(catalogues.values())
-        )
+        is_empty = not any(catalogues.values())
+        return studio_response(payload, (outcome,), is_empty=is_empty)

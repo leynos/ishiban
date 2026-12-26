@@ -193,6 +193,7 @@ export function Roadmap(context: Props) {
   return (
     <Workspace
       key={key}
+      scope={context}
       {...{data, source, memory}}
       path={document.path}
       sessions={links(context.parents, context.isDemo ? context.repository : '', data)}

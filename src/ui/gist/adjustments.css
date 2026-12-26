@@ -146,3 +146,20 @@
     height: 72vh;
   }
 }
+
+.gist .revision-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  font-size: 0.8rem;
+}
+
+.gist .revision-picker select {
+  border: 1px solid currentColor;
+  padding: 0.25rem;
+}
+
+.gist .revision-picker a {
+  text-decoration: underline;
+}

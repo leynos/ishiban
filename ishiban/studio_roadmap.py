@@ -1,7 +1,7 @@
 """Workspace-local roadmap reads for the copy-only Studio page.
 
 ``Roadmaps.recent`` answers from worker memory without any effect.
-``Roadmaps.refresh`` asks GitHub for the default-branch commit, then lets
+``Roadmaps.refresh`` asks GitHub for the commit behind a branch or release, then lets
 ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. This module owns
 only reuse, locking and logging. ``studio_roadmap_github`` reads GitHub and
@@ -20,7 +20,7 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban.cache_entries import peek_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
-from ishiban.roadmap_resolution import ResolutionPorts
+from ishiban.roadmap_resolution import ResolutionPorts, RoadmapRevision
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_roadmap_github import GitHubRoadmaps
@@ -89,12 +89,14 @@ class Roadmaps:
         self._store = store
         self._exporter = exporter
         self._clock = time.monotonic if clock is None else clock
-        self._recent: collections.OrderedDict[str, _Document] = (
-            collections.OrderedDict()
-        )
+        self._recent: collections.OrderedDict[
+            tuple[str, RoadmapRevision], _Document
+        ] = collections.OrderedDict()
         self._lock = asyncio.Lock()
 
-    def recent(self, repository: str) -> RoadmapRead | None:
+    def recent(
+        self, repository: str, revision: RoadmapRevision = RoadmapRevision.HEAD
+    ) -> RoadmapRead | None:
         """Return a document read within the last fifteen minutes, without effects.
 
         Returns
@@ -102,15 +104,25 @@ class Roadmaps:
         RoadmapRead or None
             The worker-local copy, or None when a refresh is due.
         """
-        entry = peek_cache_entry(self._recent, repository, now=self._clock())
+        entry = peek_cache_entry(
+            self._recent, (repository, revision), now=self._clock()
+        )
         if entry is None:
             return None
         return RoadmapRead("found", {**entry.payload, "freshness": "cached"})
 
     async def refresh(
-        self, transport: GitHubAppTransport, repository: str, *, is_forced: bool
+        self,
+        transport: GitHubAppTransport,
+        repository: str,
+        *,
+        is_forced: bool,
+        revision: RoadmapRevision = RoadmapRevision.HEAD,
     ) -> RoadmapRead:
         """Check GitHub for a new commit, for example after selecting a/b.
+
+        Each revision keeps its own worker-local copy, so a release cannot
+        answer for ``main``.
 
         ``is_forced`` skips the worker-local copy, not the commit-keyed cache:
         an unchanged commit and binary still reuse the stored export. An
@@ -123,35 +135,49 @@ class Roadmaps:
             damaged cache raises instead, so that the caller can rebuild it.
         """
         async with self._lock:
-            if not is_forced and (recent := self.recent(repository)) is not None:
+            recent = None if is_forced else self.recent(repository, revision)
+            if recent is not None:
                 return recent
             try:
-                resolved = await self._ports(transport).refresh(repository)
+                resolved = await self._ports(transport, revision).refresh(repository)
             except _READ_ERRORS as error:
                 if is_cache_damage(error):
                     raise
                 LOGGER.warning(
-                    "Studio roadmap read unavailable category=%s",
+                    "Studio roadmap read unavailable category=%s revision=%s",
                     failure_category(error),
+                    revision.value,
                 )
                 return RoadmapRead("unavailable")
             # A superseded copy must not return on the next unforced read.
-            self._recent.pop(repository, None)
-            if resolved.source is None:
-                LOGGER.debug("Studio roadmap read outcome=absent")
+            self._recent.pop((repository, revision), None)
+            if resolved.source is None or resolved.ref is None:
+                LOGGER.debug(
+                    "Studio roadmap read outcome=absent revision=%s", revision.value
+                )
                 return RoadmapRead("missing")
-            LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
-            payload = browser_document(self._workspace, repository, resolved.source)
+            LOGGER.debug(
+                "Studio roadmap read outcome=%s revision=%s",
+                resolved.freshness,
+                revision.value,
+            )
+            payload = browser_document(self._workspace, repository, resolved.source) | {
+                "revision": revision.value,
+                "refName": resolved.ref.name,
+                "commitOid": resolved.ref.oid,
+            }
             if resolved.is_final:
                 remember_cache_entry(
                     self._recent,
-                    repository,
+                    (repository, revision),
                     _Document(self._clock() + _TTL, payload),
                     capacity=_MAX_DOCUMENTS,
                 )
             return RoadmapRead("found", {**payload, "freshness": resolved.freshness})
 
-    def _ports(self, transport: GitHubAppTransport) -> ResolutionPorts:
+    def _ports(
+        self, transport: GitHubAppTransport, revision: RoadmapRevision
+    ) -> ResolutionPorts:
         """Bind the resolution policy to this worker's adapters.
 
         Returns
@@ -161,7 +187,7 @@ class Roadmaps:
         """
         github = GitHubRoadmaps(transport, self._store)
         return ResolutionPorts(
-            head=github.head,
+            ref=functools.partial(github.ref, revision),
             text=github.text,
             identify=self._exporter.identity,
             render=functools.partial(

@@ -11,9 +11,14 @@ from hypothesis import given
 from hypothesis import strategies as st
 from sqlalchemy import exc as sa_exc
 
+from ishiban.roadmap_resolution import RoadmapRevision
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_roadmap import Roadmaps
-from ishiban.studio_roadmap_github import decode_head, decode_roadmap
+from ishiban.studio_roadmap_github import (
+    decode_head,
+    decode_revision,
+    decode_roadmap,
+)
 from tests.studio_roadmap_support import (
     FIRST_COMMIT,
     SECOND_COMMIT,
@@ -107,6 +112,31 @@ def test_empty_repository_has_no_commit() -> None:
     """A repository without a default-branch commit has no roadmap to read."""
     assert decode_head(head_frame(None).body, "a/b") is None, (
         "An empty repository must not be treated as malformed."
+    )
+
+
+@pytest.mark.parametrize(
+    "release",
+    [
+        {"tagName": " ", "tagCommit": {"oid": FIRST_COMMIT}},
+        {"tagName": "v1.0", "tagCommit": None},
+        {"tagName": "v1.0", "tagCommit": {"oid": "v1.0"}},
+    ],
+    ids=["empty-tag", "no-commit", "malformed-commit"],
+)
+def test_unusable_release_is_rejected(release: dict[str, object]) -> None:
+    """A release must name both a tag and a full commit."""
+    repo = {"nameWithOwner": "a/b", "object": release}
+    body = json.dumps({"data": {"repository": repo}}).encode()
+    with pytest.raises(ValueError, match="release"):
+        decode_revision(body, "a/b", RoadmapRevision.RELEASE)
+
+
+def test_absent_main_is_no_revision() -> None:
+    """A repository without a main branch has nothing to read there."""
+    body = head_frame(None).body
+    assert decode_revision(body, "a/b", RoadmapRevision.MAIN) is None, (
+        "An absent ref is absence, not malformed evidence."
     )
 
 
@@ -274,4 +304,62 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
     assert first.status == second.status == "missing", "Both reads are missing."
     assert github.execute_graphql.call_count == 4, (
         "The second read checks the commit but requests no text."
+    )
+
+
+@pytest.mark.asyncio
+async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> None:
+    """A release and main can point at different commits in the same repository."""
+    release = head_frame()
+    body = json.dumps({
+        "data": {
+            "repository": {
+                "nameWithOwner": "a/b",
+                "object": {"tagName": "v1.0", "tagCommit": {"oid": SECOND_COMMIT}},
+            }
+        }
+    }).encode()
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("main"),
+        type(release)(body, release.rate_limit),
+        roadmap_frame("stable"),
+    )
+    main, tagged, again = [
+        await roadmap_reader.refresh(github, "a/b", is_forced=False, revision=revision)
+        for revision in (
+            RoadmapRevision.MAIN,
+            RoadmapRevision.RELEASE,
+            RoadmapRevision.MAIN,
+        )
+    ]
+    assert main.document["commitOid"] == FIRST_COMMIT, "Main must identify its commit."
+    assert tagged.document["refName"] == "v1.0", "Show the resolved release tag."
+    assert tagged.document["markdown"] == "stable", "Use the release roadmap."
+    assert again.document["markdown"] == "main", "The release must not replace main."
+    assert requested_expressions(github) == [
+        f"{FIRST_COMMIT}:docs/roadmap.md",
+        f"{SECOND_COMMIT}:docs/roadmap.md",
+    ], "Both blob reads must use immutable commits."
+    queries = [call.args[1] for call in github.execute_graphql.call_args_list]
+    assert 'object(expression:"refs/heads/main")' in queries[0], (
+        "The main revision must resolve that branch, not the default one."
+    )
+    assert "object:latestRelease" in queries[2], (
+        "The release revision must resolve GitHub's latest release."
+    )
+
+
+@pytest.mark.asyncio
+async def test_absent_release_after_a_head_read_is_missing(
+    roadmap_reader: Roadmaps,
+) -> None:
+    """The copy read from HEAD must not answer for a release that does not exist."""
+    github = scripted_github(head_frame(), roadmap_frame("main"), head_frame(None))
+    await read_roadmap(roadmap_reader, github)
+    missing = await roadmap_reader.refresh(
+        github, "a/b", is_forced=False, revision=RoadmapRevision.RELEASE
+    )
+    assert missing.status == "missing", (
+        "A release cannot fall back to the default branch."
     )

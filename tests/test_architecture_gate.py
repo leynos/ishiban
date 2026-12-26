@@ -105,6 +105,7 @@ def _forbidden_edges(
         ("provider_sweep", "storage.store"),
         ("native_sweep_batch", "storage.store"),
         ("board_queries", "api_readers"),
+        ("studio_api", "studio_roadmap_github"),
     ],
 )
 def test_dependency_direction(

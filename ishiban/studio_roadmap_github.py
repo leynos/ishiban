@@ -3,7 +3,7 @@
 The head query is cheap: it names the default-branch commit without
 downloading text, so an unchanged commit can reuse a cached export. Blob reads
 then address that exact commit, so the text and the cache key cannot disagree.
-``GitHubRoadmaps`` sends both queries and records the quota that each one used.
+``GitHubRoadmaps`` sends the queries and records the quota that each one used.
 """
 
 import dataclasses as dc
@@ -12,7 +12,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.roadmap_resolution import RoadmapSource
+from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
 from ishiban.studio_github_readers import record_graphql_quota
 
 if typ.TYPE_CHECKING:
@@ -143,26 +143,82 @@ def _object[Item](
     return repo.object
 
 
+class _Release(msgspec.Struct, rename="camel"):
+    """GitHub's latest published release and its peeled commit."""
+
+    tag_name: str
+    tag_commit: _Commit | None
+
+
+REVISION_QUERIES = {
+    RoadmapRevision.HEAD: HEAD_QUERY,
+    RoadmapRevision.MAIN: HEAD_QUERY.replace(
+        'expression:"HEAD"', 'expression:"refs/heads/main"'
+    ),
+    RoadmapRevision.RELEASE: """
+query RoadmapRelease($owner:String!, $name:String!) {
+  repository(owner:$owner, name:$name) {
+    nameWithOwner
+    object:latestRelease { tagName tagCommit { oid } }
+  }
+  rateLimit { remaining resetAt cost }
+}
+""",
+}
+
+
+def decode_revision(
+    body: bytes, repository: str, revision: RoadmapRevision
+) -> RoadmapRef | None:
+    """Decode one fixed selector, for example the tag behind latestRelease.
+
+    Returns
+    -------
+    RoadmapRef or None
+        The exact commit, or None if the requested ref is absent.
+
+    Raises
+    ------
+    ValueError
+        A release lacks a usable tag or commit.
+    """
+    if revision is not RoadmapRevision.RELEASE:
+        oid = decode_head(body, repository)
+        return RoadmapRef(revision.value, oid) if oid else None
+    release = _object(body, repository, _Envelope[_Release])
+    if release is None:
+        return None
+    commit = release.tag_commit
+    oid = commit.oid if commit else ""
+    if not release.tag_name.strip() or not _COMMIT_OID.fullmatch(oid):
+        message = "Invalid roadmap release."
+        raise ValueError(message)
+    return RoadmapRef(release.tag_name, oid)
+
+
 @dc.dataclass(frozen=True, slots=True)
 class GitHubRoadmaps:
     """Read commits and text for one roadmap refresh, for example of a/b.
 
-    ``head`` and ``text`` fit the ports of the same names in
-    ``ResolutionPorts``. Each call spends GraphQL quota.
+    ``text`` fits the port of that name in ``ResolutionPorts``, and ``ref`` does
+    once it is bound to a ``RoadmapRevision``. Each call spends quota.
     """
 
     transport: GitHubAppTransport
     store: RemoteCacheStore
 
-    async def head(self, repository: str) -> str | None:
-        """Return the default-branch commit without downloading roadmap text.
+    async def ref(
+        self, revision: RoadmapRevision, repository: str
+    ) -> RoadmapRef | None:
+        """Resolve a branch or release before downloading any text.
 
         Returns
         -------
-        str or None
-            Commit object ID, or None for an empty repository.
+        RoadmapRef or None
+            Its name and commit, or None when the repository lacks it.
         """
-        return decode_head(await self._query(repository, HEAD_QUERY), repository)
+        body = await self._query(repository, REVISION_QUERIES[revision])
+        return decode_revision(body, repository, revision)
 
     async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
         """Read one path at the keyed commit.

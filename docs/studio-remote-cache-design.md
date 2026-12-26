@@ -1234,7 +1234,7 @@ sequenceDiagram
             GH-->>API: New blob_oid and/or committed_export_oid (plus changed bytes)
             opt blob_oid changed or uncached
                 API->>MS: mapsplice export --format json (bounded)
-                MS-->>API: Canonical JSON (format_version 2 or 3)
+                MS-->>API: Canonical JSON (format_version 2, 3 or 4)
             end
             opt committed_export_oid present
                 API->>GH: Fetch committed roadmap.export.json bytes (bounded)
@@ -1496,20 +1496,22 @@ consulting a worker-local copy of twelve documents for fifteen minutes.
 `refresh=1` bypasses that copy only. Failure returns 503, absence returns 404.
 Complete UTF-8 blobs are limited to one mebibyte.
 
-Past the worker-local copy, a read asks GitHub only for the default-branch
-commit (`object(expression: "HEAD") { oid }`), which downloads no text. The
-`roadmap_exports` table in `remote-cache.sqlite3` keeps one row per repository,
-keyed for reuse by that commit and the SHA-256 of the `mapsplice` executable
-found on the worker's path. When both match, the stored Markdown and export are
-served as `revalidated`, also after a restart. Otherwise the worker fetches
-`<commit>:docs/roadmap.md`, then `<commit>:roadmap.md`, so the text always
-belongs to the commit in the key, exports it, and replaces the row. A row with
-no path records that neither file exists at that commit. A rejected export is
-stored like a successful one, because the same binary would reject the same
-text again; a timeout or spawn failure is served but not stored. The exporter
-rehashes the binary only when its path, inode, size or modification time
-changes. Adding the table raised the cache `schema_version` to 2, which resets
-existing caches as section 4 describes.
+Past the worker-local copy, a read first asks GitHub only for the commit of the
+requested revision, which downloads no text. `head` resolves the default branch,
+`main` resolves `refs/heads/main` and `release` resolves the commit of the
+latest release's tag. The `roadmap_exports` table in `remote-cache.sqlite3`
+keeps one row per repository, keyed for reuse by that commit and the SHA-256 of
+the `mapsplice` executable found on the worker's path. When both match, the
+stored Markdown and export are served as `revalidated`, also after a restart.
+Otherwise the worker fetches `<commit>:docs/roadmap.md`, then
+`<commit>:roadmap.md`, so the text always belongs to the commit in the key,
+exports it, and replaces the row. A row with no path records that neither file
+exists at that commit. A rejected export is stored like a successful one,
+because the same binary would reject the same text again; a timeout or spawn
+failure is served but not stored. The exporter rehashes the binary only when
+its path, inode, size or modification time changes. Adding the table raised the
+cache `schema_version` to 2, which resets existing caches as section 4
+describes.
 
 `roadmap_resolution.py` holds this policy and calls GitHub, SQLite and the
 exporter through ports. `Roadmaps.recent` answers from the worker-local copy
@@ -1529,10 +1531,44 @@ Mapsplice runs once per new cache key under the worker's roadmap lock. It is
 the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final
 rejection, like an incompatible export. A private temporary Markdown file is
-closed and removed on every exit path. The browser validates the version 2
-hierarchy with Effect. It calculates progress from numbered tasks in the source
-document. Selection cannot change completion. The Markdown outline remains
-available on parser failure.
+closed and removed on every exit path. The browser validates the version 2, 3
+or 4 hierarchy with Effect. It calculates progress from numbered tasks in the
+source document. Selection cannot change completion. The Markdown outline
+remains available on parser failure.
+
+The roadmap route accepts a `revision` argument from a closed set. The default
+`head` retains default-branch discovery. For external projects, `main` resolves
+`refs/heads/main` and `release` resolves GitHub's `latestRelease.tagCommit`.
+Any other value returns HTTP 400. The worker separates recent responses by
+repository and revision. Each response identifies the revision, resolved ref
+name and commit. The persistent row can be replaced when switching revisions
+because reuse requires an exact commit and binary match. A missing release
+never falls back to a branch.
+
+Version 4 separates local edges from task-level `external_requires`. The viewer
+binds an external project to one unique linked repository and checks workspace,
+repository and revision before accepting a snapshot. Reads stop after one hop.
+Only local edges determine graph layout. The ledger, inspector and graph share
+the same external evidence. Open tasks block readiness and absent evidence
+remains unverified. Selection changes neither the export nor Lody evidence.
+
+A requirement names a task, a numbered detail, a section or a range within an
+external roadmap. A range is an inclusive slice of that roadmap in source
+order, over its tasks and numbered details. A phase or step stands for its
+first task at the start of a range and its last task at the end. The slice is
+judged as follows:
+
+- Each task in the slice is judged by its own checkbox.
+- A detail counts when it is an endpoint of the range, or when the range does
+  not include its task. So `2.1.9.1–2.1.9.3` judges all three details, but
+  `2.1.9.2–2.1.12` does not add the details of `2.1.10` or `2.1.11`.
+- A selector for a single detail is judged by that detail's checkbox only.
+- `2.1.8–2.1.9.1` also requires task `2.1.9`, because it precedes the detail
+  in source order.
+- A missing or reversed endpoint, such as `2.1.9.1–2.1.9`, leaves the
+  requirement unverified.
+
+Details never enter local progress totals.
 
 The progress picker reads every other linked repository when the page mounts,
 serially, sharing the existing GET route. Only one read is in flight, so the

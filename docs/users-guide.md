@@ -1159,7 +1159,7 @@ payloads and provider error text.
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
 repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
 the default branch, then `roadmap.md`. The worker needs `mapsplice` with
-version 2 or 3 JSON export on its executable path. Ishiban keeps each
+version 2, 3 or 4 JSON export on its executable path. Ishiban keeps each
 structured roadmap until the default branch moves or a different `mapsplice`
 binary is installed, so reopening a project usually costs one quick check of
 the latest commit. Without `mapsplice`, the page offers a simpler numbered
@@ -1193,12 +1193,28 @@ it in the ledger. Referenced phases, steps and numbered details also appear as
 graph boxes and can be inspected from their ledger anchors. **Canonical JSON**
 shows the original export, and the footer names its Mapsplice format version.
 
-The page reads Mapsplice export format versions 2 and 3. Version 3 exports
+The page reads Mapsplice export format versions 2, 3 and 4. Version 3 exports
 tables written in phase and step content. They appear in the ledger and, with
 their column headers, in the inspector. Notes written after a step's last task
 or a phase's last step, such as a deferred-scope table, appear beneath them. An
 installed Mapsplice that still exports version 2 keeps working, without tables;
 install a current Mapsplice to see them.
+
+Version 4 adds external prerequisites. Link the upstream repository in the same
+workspace. For example, `OrthoConfig` matches `ortho-config` regardless of
+case, hyphens, underscores and dots. The name must identify one other linked
+repository. In **Structured Ledger** or **Dependency Graph (DAG)**, choose
+**main HEAD** (the default) or **Latest release** for each project. The latter
+uses the tag of GitHub's latest published release. Follow the commit link to
+check the exact source. Choices carry across both views while the page is open.
+
+Select a task to see which upstream tasks remain open. A section covers its
+tasks and a range includes both ends in roadmap order. If a repository, release
+or anchor is missing, the prerequisite stays **unverified**. Any known open
+prerequisite still blocks the task. Completed tasks keep their checkmarks. A
+numbered detail counts when the requirement names it as an end of its range, or
+when the range does not include the detail's task. Otherwise the task's own
+checkbox decides. External tasks never count towards local progress.
 
 When a session in the selected repository uses a generated branch beginning
 with a task number, the ledger links it to that task even if the session title

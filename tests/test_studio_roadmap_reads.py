@@ -2,6 +2,8 @@
 
 import asyncio
 import contextlib
+import functools
+import itertools
 import typing as typ
 from unittest import mock
 
@@ -9,10 +11,19 @@ import pytest
 import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
 from falcon import asgi, testing
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from sqlalchemy import exc as sa_exc
-from studio_support import studio_transport
+from studio_support import linked_reader, studio_service, studio_transport
 
 from ishiban.github_app_config import GitHubRateLimitError
+from ishiban.roadmap_resolution import (
+    Resolution,
+    RoadmapRef,
+    RoadmapRevision,
+    RoadmapSource,
+    UnknownRevisionError,
+)
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
@@ -172,7 +183,25 @@ async def test_each_failure_has_a_fixed_label(
         Roadmaps("w", store, support.ScriptedExporter()), github
     )
     assert result.status == "unavailable", "Keep a failure distinct from absence."
-    message = f"Studio roadmap read unavailable category={category}"
+    message = f"Studio roadmap read unavailable category={category} revision=head"
+    assert_warning_contract(
+        caplog, [("ishiban.studio_roadmap", message)], secrets=[_PRIVATE, "a/b"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_release_names_its_revision(
+    store: RemoteCacheStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A release without a tag and commit is a protocol failure, not absence."""
+    result = await Roadmaps("w", store, support.ScriptedExporter()).refresh(
+        support.scripted_github(support.head_frame(_PRIVATE)),
+        "a/b",
+        is_forced=False,
+        revision=RoadmapRevision.RELEASE,
+    )
+    assert result.status == "unavailable", "Do not report a bad release as missing."
+    message = "Studio roadmap read unavailable category=protocol revision=release"
     assert_warning_contract(
         caplog, [("ishiban.studio_roadmap", message)], secrets=[_PRIVATE, "a/b"]
     )
@@ -240,3 +269,93 @@ async def test_route_maps_each_outcome(result: RoadmapRead, status: int) -> None
         "Return the document with the status for its outcome."
     )
     assert response.headers["cache-control"] == "no-store", "Never cache a roadmap."
+
+
+@pytest.mark.asyncio
+async def test_service_refuses_an_unknown_revision(tmp_path: pathlib.Path) -> None:
+    """A value outside the closed set must not select a GitHub query."""
+    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
+    revision = typ.cast("RoadmapRevision", "nightly")
+    try:
+        with (
+            mock.patch.object(service, "_read_roadmap") as read,
+            pytest.raises(UnknownRevisionError),
+        ):
+            await service.get_roadmap(
+                "leynos/ishiban", refresh=False, revision=revision
+            )
+    finally:
+        await service.close()
+    assert not read.called, "Refuse before the access check and any GitHub call."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("revision", ["nightly", "HEAD", "refs/heads/main"])
+async def test_route_rejects_an_unknown_revision(revision: str) -> None:
+    """Only the three revision names reach the service."""
+    service = mock.Mock(get_roadmap=mock.AsyncMock())
+    app = asgi.App()
+    mount_studio(app, service)
+    async with testing.ASGIConductor(app) as client:
+        response = await client.get(
+            "/api/v1/studio/roadmap", params={"repo": "a/b", "revision": revision}
+        )
+    assert response.status_code == 400, "An unknown revision is a bad request."
+    assert response.json["description"] == "Unknown roadmap revision.", (
+        "Name the rejected parameter without echoing it."
+    )
+    assert not service.get_roadmap.called, "The service must not be asked."
+
+
+@settings(max_examples=25, deadline=None)
+@given(
+    reads=st.lists(
+        st.tuples(
+            st.sampled_from(["a/b", "a/c"]), st.sampled_from(list(RoadmapRevision))
+        ),
+        max_size=8,
+    )
+)
+def test_copies_are_keyed_by_repository_and_revision(
+    reads: list[tuple[str, RoadmapRevision]],
+) -> None:
+    """For any order of reads, a copy answers only for the pair that made it."""
+    reader = Roadmaps("w", mock.Mock(), support.ScriptedExporter())
+
+    def resolved(revision: RoadmapRevision, repository: str) -> Resolution:
+        """Name the pair in the text, so that a borrowed copy is visible.
+
+        Returns
+        -------
+        Resolution
+            A reusable result that needs no adapter.
+        """
+        source = RoadmapSource("roadmap.md", "abc", f"{repository} {revision}")
+        ref = RoadmapRef(revision, support.FIRST_COMMIT)
+        return Resolution(source, "refreshed", ref=ref)
+
+    def ports(_transport: object, revision: RoadmapRevision) -> mock.Mock:
+        """Bind the scripted resolution as the reader binds GitHub.
+
+        Returns
+        -------
+        mock.Mock
+            Ports whose refresh answers for this revision only.
+        """
+        answer = functools.partial(resolved, revision)
+        return mock.Mock(refresh=mock.AsyncMock(side_effect=answer))
+
+    async def run() -> None:
+        """Refresh each pair in turn."""
+        for repository, revision in reads:
+            await reader.refresh(
+                mock.Mock(), repository, revision=revision, is_forced=True
+            )
+
+    with mock.patch.object(reader, "_ports", ports):
+        asyncio.run(run())
+    for pair in itertools.product(["a/b", "a/c"], RoadmapRevision):
+        copy = reader.recent(*pair)
+        assert (copy is not None) == (pair in reads), "Keep one copy for each pair."
+        if copy is not None:
+            assert copy.document["markdown"] == " ".join(pair), "Borrow no copy."
