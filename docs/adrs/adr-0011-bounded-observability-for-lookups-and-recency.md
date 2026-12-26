@@ -797,12 +797,13 @@ The paced queue in
 [ADR 0015](adr-0015-collector-enrichment-and-sse.md#2026-12-26-paced-queue-for-quiet-sessions)
 adds three records from `ishiban.quiet_polls`:
 
-- `operation=quiet_poll` is INFO, once for each poll, so at most six can appear
-  in a minute. It carries `kind`, `outcome`, `sessions`, `elapsed_ms` and
-  `wait_seconds`, the quiet time before the session's next poll. `sessions` is
-  the number of live sessions, not a list of them. An `outcome` of `declined`
-  means that an update or a pause stopped the poll. `skipped` means that no
-  read could start, for example because the provider was away.
+- `operation=quiet_poll` is INFO, once for each poll, so each provider's queue
+  writes at most six in a minute. It carries `kind`, `outcome`, `sessions`,
+  `elapsed_ms` and `wait_seconds`, the quiet time before the session's next
+  poll. `sessions` is the number of live sessions, not a list of them. An
+  `outcome` of `declined` means that an update or a pause stopped the poll.
+  `skipped` means that no read could start, for example because the provider
+  was away.
 - `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>` is
   WARNING, once when a pause starts. A repeated report extends the pause
   without another record.
