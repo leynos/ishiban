@@ -14,7 +14,6 @@ import pytest
 from sqlalchemy import event
 from storage_support import opened_store
 
-from ishiban import diagnostics
 from ishiban.collector_health import stop_if_confirmed
 from ishiban.observation_journal import SupersededGenerationError
 
@@ -87,7 +86,6 @@ async def test_shutdown_reports_persistent_contention(
         target = store if owner == "primary" else store.journal("local")
         generation = await target.begin_generation()
         before = await store.snapshot()
-        diagnostics.get_logger("root").flush_handlers()
         caplog.clear()
         with contextlib.closing(sqlite3.connect(tmp_path / "ishiban.sqlite3")) as busy:
             busy.execute("BEGIN IMMEDIATE")
@@ -95,7 +93,6 @@ async def test_shutdown_reports_persistent_contention(
                 await stop_if_confirmed(
                     target, generation, has_confirmed_generation=True
                 )
-        diagnostics.get_logger("root").flush_handlers()
         assert caplog.messages == [
             "Collector stopped health could not be persisted."
         ], "Report the failed final write once without exposing a database path."

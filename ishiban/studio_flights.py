@@ -11,8 +11,8 @@ from ishiban.studio_responses import cached_outcome
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import logging
 
+    from ishiban.diagnostics import LoggerSink
     from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.studio_lody import SyncOutcome
 
@@ -28,7 +28,7 @@ def _observe(task: asyncio.Task[SyncOutcome]) -> None:
 
 
 def log_failed_sync(
-    logger: logging.Logger, log_prefix: str, task: asyncio.Task[SyncOutcome]
+    logger: LoggerSink, log_prefix: str, task: asyncio.Task[SyncOutcome]
 ) -> None:
     """Log one finished sync's failure, whether or not a request still waits.
 
@@ -48,7 +48,7 @@ def log_failed_sync(
     else:
         category = "unexpected"
     if category is not None:
-        logger.warning("%s category=%s", log_prefix, category)
+        logger.warning(f"{log_prefix} category={category}")
 
 
 class SyncFlights:

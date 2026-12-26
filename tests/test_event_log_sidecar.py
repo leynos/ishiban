@@ -114,8 +114,7 @@ async def test_a_corrupt_index_is_unavailable(tmp_path: Path) -> None:
 async def test_a_refused_read_is_logged_once_until_it_recovers(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Repeated reads repeat neither the warning nor the recovery."""
-    caplog.set_level("INFO", "ishiban.event_log_api")
+    """Repeated reads repeat neither record, at the levels that ``serve`` uses."""
     async with (
         opened_store(tmp_path) as store,
         testing.ASGIConductor(create_app(store)) as client,

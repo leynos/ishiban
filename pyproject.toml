@@ -559,8 +559,8 @@ members = [
 reason = "Both test modules share the conventional third-party import header (`hypothesis`, `pytest`, `falcon.testing`, `hypothesis.strategies`) and the shared `journal_url` helper import. They verify independent persistence and history contracts, and reordering the imports to dodge the detector would obscure their provenance. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/workspace_console.py", "tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
-reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; the console sets the runtime levels and each test configures an independent scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/command_diagnostics.py", "tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
+reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; the owning command sets the runtime levels and each test configures an independent scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = [
@@ -1093,6 +1093,10 @@ members = ["tests/test_collector_stale_active_ready.py", "tests/test_github_tran
 reason = "The shared fragment is the standard test module preamble (docstring, stdlib imports and `pytest`); each test file exercises an unrelated boundary and a shared import facade would obscure which surface failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_stale_active_review_remediation.py", "tests/test_stale_active_wake.py"]
+reason = "Only standard-library and fixture imports match. The suites test sweep bounds and catalogue wake-ups, and the fixtures already have one owner in tests/stale_active_reader_support.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["tests/test_stale_active_review_remediation.py", "tests/test_collector_stale_active_publication.py"]
 reason = "Keep explicit imports for the store-guarded reconciliation remediation and collector-publication suites; each module exercises a different public boundary and shared fixtures already live in stale_active_reader_support.py. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
 
@@ -1193,6 +1197,8 @@ members = [
   "ishiban/activity_enrichment.py",
   "ishiban/enrichment_sweep.py",
   "ishiban/studio_roadmap.py",
+  "tests/test_collector_storage_recovery.py",
+  "tests/test_enrichment_boundary.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 

@@ -108,6 +108,12 @@ name = "diagnostics"
 prefixes = ["ishiban.diagnostics"]
 allowed = ["diagnostics", "logging"]
 
+# Only the commands own a handler or a signal action. Modules that log may not.
+[[tool.hecate.groups]]
+name = "command_diagnostics"
+prefixes = ["ishiban.command_diagnostics"]
+allowed = ["command_diagnostics", "diagnostics"]
+
 [[tool.hecate.groups]]
 name = "tasks"
 prefixes = ["ishiban.task_ownership"]
@@ -148,7 +154,7 @@ allowed = ["cache_clock"]
 [[tool.hecate.groups]]
 name = "roadmap_storage"
 prefixes = ["ishiban.storage.remote_cache_roadmaps"]
-allowed = ["roadmap_storage", "storage", "roadmap_facts", "codec", "database"]
+allowed = ["roadmap_storage", "storage", "roadmap_facts", "codec", "database", "diagnostics"]
 
 [[tool.hecate.groups]]
 name = "storage"
@@ -264,6 +270,7 @@ allowed = [
   "failures",
   "paths",
   "ports",
+  "diagnostics",
 ]
 
 [[tool.hecate.groups]]
@@ -355,6 +362,7 @@ allowed = [
   "storage",
   "tasks",
   "codec",
+  "command_diagnostics",
   "diagnostics",
   "database",
   "cli_tools",
@@ -446,6 +454,7 @@ allowed = [
   "messages",
   "codec",
   "ports",
+  "diagnostics",
 ]
 
 # Decoders turn provider formats into facts. Nothing they return names a format.
@@ -468,7 +477,7 @@ allowed = [
 [[tool.hecate.groups]]
 name = "studio_payloads"
 prefixes = ["ishiban.studio_payloads"]
-allowed = ["studio_payloads", "github_facts", "issue_text", "roadmap_picker"]
+allowed = ["studio_payloads", "github_facts", "issue_text", "roadmap_picker", "diagnostics"]
 
 # The configuration names the default adapters and binds the roadmap reader, so
 # it alone may see them all.
@@ -514,6 +523,7 @@ allowed = [
   "failures",
   "paths",
   "codec",
+  "diagnostics",
 ]
 
 # Roadmap reads send decoded queries and record quota. They sync nothing.
@@ -540,6 +550,7 @@ allowed = [
   "github",
   "codec",
   "database",
+  "diagnostics",
 ]
 
 [[tool.hecate.groups]]
@@ -566,6 +577,7 @@ allowed = [
   "github",
   "codec",
   "database",
+  "diagnostics",
 ]
 
 # The routes parse requests and call the service. Only the decoding layer may

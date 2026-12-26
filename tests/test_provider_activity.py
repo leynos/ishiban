@@ -129,7 +129,6 @@ async def test_rejected_peer_evidence_is_quiet(
         recency = await route.enrich_recency(
             RecencyCandidate("public", 0, root_archived=False, last_message_at=1.0)
         )
-        diagnostics.get_logger("root").flush_handlers()
     commits.assert_not_called()
     assert (activity, recency) == (0, 0), "Reject both stale payloads."
     assert not caplog.records, "Only the injected reporter can log rejected reads."

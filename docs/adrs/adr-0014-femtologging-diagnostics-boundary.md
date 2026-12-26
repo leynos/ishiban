@@ -147,6 +147,53 @@ installs a handler would silently drop their warnings. This also applies to a
 module that `collect` shares. A module that only `collect` runs uses the
 boundary, whatever its name.
 
+### 2026-12-25: `serve` owns a handler, and every Ishiban logger moves
+
+This amendment implements [issue #182][issue-182]. It replaces the governed set
+in the decision, both earlier amendments that keep loggers on the standard
+library, and the recorded gap in the server path.
+
+- `ishiban serve` now applies the level policy and installs the same bounded
+  handler as `ishiban collect`, through
+  `command_diagnostics.owned_stderr_handler()`. That module owns the handler's
+  lifetime, the shutdown limit and the SIGTERM action. Those are process-wide
+  effects, so a module that only logs may not import it.
+- `ishiban collect` now owns the handler from before discovery until its GitHub
+  client closes. It used to install the handler after opening the store, which
+  would have lost the store's own warnings once their loggers moved.
+- Every Ishiban logger comes from `diagnostics.get_logger`. The ones that move
+  here are governed at `WARNING`, the level at which `serve` reported them
+  before. Logger names, messages, levels and redaction do not change.
+- A test rejects a module that imports `logging` or names an ungoverned logger,
+  so a new logger cannot lose its records.
+- The handler is flushed and closed after a normal stop, a failed startup,
+  SIGINT and SIGTERM. Exit statuses do not change.
+- Shutdown now repeats a timed-out flush, so a reader that pauses briefly still
+  receives every accepted record. It starts no flush after five seconds. With
+  the last two-second flush and a one-second close, it ends within about eight.
+  A reader that stays stalled loses the remaining records, because it must not
+  hang the command. A second SIGTERM ends the process at once.
+- `shut_down()` returns whether every record was confirmed. If not, the command
+  writes `Diagnostic records abandoned at shutdown` directly to standard error
+  and waits at most half a second for room. A pipe that stays full cannot carry
+  that line either. No exit status or file reports it, because the exit status
+  is part of the contract and a second log would need its own owner.
+- Ishiban exports no counter for overflow or abandonment. It has no metrics
+  backend, and the counts end with the process. The metrics RFC may add one.
+
+Three effects are visible to an operator. A `serve` record now starts with its
+logger name and level, for example `ishiban.studio_service [WARN]`; Python's
+fallback handler printed only the message. A burst larger than the handler's
+1,024-record queue drops and counts records instead of delaying a request.
+`collect` also writes its queued records on SIGTERM, which used to end it
+without a flush.
+
+One limitation remains. Femtologging writes a record and its newline
+separately, so a line from Uvicorn can sometimes follow a record without a
+break. Both messages are complete.
+
+Third-party loggers stay on the standard library.
+
 ## Related records
 
 - [ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md), whose
@@ -156,3 +203,4 @@ boundary, whatever its name.
   and the vendored [Femtologging users' guide](../femtologging-users-guide.md).
 
 [issue-119]: https://github.com/leynos/ishiban/issues/119
+[issue-182]: https://github.com/leynos/ishiban/issues/182

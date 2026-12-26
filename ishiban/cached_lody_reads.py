@@ -2,11 +2,11 @@
 
 import collections
 import dataclasses
-import logging
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.protocol import ProtocolError
 from ishiban.task_ownership import (
@@ -15,7 +15,7 @@ from ishiban.task_ownership import (
     singleflight_task,
 )
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 CAPACITY_WARNING_INTERVAL_SECONDS = 30.0
 
 if typ.TYPE_CHECKING:
@@ -118,8 +118,8 @@ class CachedLodyReads[Key, Value]:
             return
         if self._suppressed_capacity_warnings:
             LOGGER.warning(
-                "Lody metadata unavailable category=capacity suppressed=%d",
-                self._suppressed_capacity_warnings,
+                "Lody metadata unavailable category=capacity "
+                f"suppressed={self._suppressed_capacity_warnings}",
             )
         else:
             LOGGER.warning("Lody metadata unavailable category=capacity")

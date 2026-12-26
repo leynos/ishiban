@@ -5,7 +5,7 @@ import typing as typ
 
 import pytest
 from default_store_support import FailingReadStore, FailingWriteStore
-from diagnostic_assertions import assert_warning_contract, drain
+from diagnostic_assertions import assert_warning_contract
 from test_pull_requests import RecordingStore
 
 from ishiban import diagnostics
@@ -110,7 +110,6 @@ async def test_reconcile_emits_fixed_default_cache_outcomes(
             Catalogue(ok=True, workspace_id="workspace", sessions=[])
         )
 
-    drain()
     diagnostics = [
         record.getMessage()
         for record in caplog.records

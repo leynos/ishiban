@@ -2,12 +2,12 @@
 
 import asyncio
 import functools
-import logging
 import typing as typ
 
 import msgspec
 from sqlalchemy.exc import SQLAlchemyError
 
+from ishiban import diagnostics
 from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_plans import plan_branches, plan_filename
 from ishiban.studio_responses import StudioResponse
@@ -20,7 +20,7 @@ if typ.TYPE_CHECKING:
     from ishiban.github_app_http import GitHubRateLimitSnapshot
     from ishiban.github_app_transport import GitHubAppTransport
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 _REFS = """
 query PlanBranches($owner:String!, $name:String!, $slug:String!, $number:String!) {
@@ -154,7 +154,7 @@ def _unavailable(category: str) -> StudioResponse:
     StudioResponse
         A result that the browser may retry.
     """
-    LOGGER.warning("Studio plan lookup unavailable category=%s", category)
+    LOGGER.warning(f"Studio plan lookup unavailable category={category}")
     return StudioResponse({}, "unavailable")
 
 
@@ -243,7 +243,7 @@ class ExecPlans:
         except (GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError) as error:
             return _unavailable(failure_category(error))
         outcome = "absent" if plan is None else "found"
-        LOGGER.debug("Studio plan lookup outcome=%s", outcome)
+        LOGGER.debug(f"Studio plan lookup outcome={outcome}")
         return StudioResponse({
             "workspaceId": workspace,
             "repository": self.repository,

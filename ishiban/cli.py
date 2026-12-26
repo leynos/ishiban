@@ -20,7 +20,12 @@ if typ.TYPE_CHECKING:
 
     from ishiban.observation import CataloguePage
 
-from ishiban import workspace_console, workspace_identity, workspace_state
+from ishiban import (
+    command_diagnostics,
+    workspace_console,
+    workspace_identity,
+    workspace_state,
+)
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
@@ -125,39 +130,41 @@ async def collect(
     """
     dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "collect")
-    gh_transport = None
-    companions = ()
-    if github:
-        resolved_config_dir = select_config_directory(
-            dirs.config_directory, environ=os.environ, command_chain=("collect",)
-        )
-        gh_transport = build_collector_github_transport(
-            resolved_config_dir, environ=os.environ
-        )
-        access = RoadmapAccess(
-            gh_transport,
-            cache_directory=select_cache_directory(
-                dirs.cache_directory,
-                environ=os.environ,
-                command_chain=("collect",),
-            ),
-        )
-        companions = (functools.partial(roadmap_worker, access),)
-    try:
-        await collect_workspace(
-            directory,
-            workspace,
-            CollectorOptions(
-                github=github,
-                github_transport=(
-                    gh_transport.read_pr_batch if gh_transport is not None else None
+    # Discovery and store start-up can warn, so own the handler before both.
+    with command_diagnostics.owned_stderr_handler():
+        gh_transport = None
+        companions = ()
+        if github:
+            resolved_config_dir = select_config_directory(
+                dirs.config_directory, environ=os.environ, command_chain=("collect",)
+            )
+            gh_transport = build_collector_github_transport(
+                resolved_config_dir, environ=os.environ
+            )
+            access = RoadmapAccess(
+                gh_transport,
+                cache_directory=select_cache_directory(
+                    dirs.cache_directory,
+                    environ=os.environ,
+                    command_chain=("collect",),
                 ),
-                companions=companions,
-            ),
-        )
-    finally:
-        if gh_transport is not None:
-            await gh_transport.close()
+            )
+            companions = (functools.partial(roadmap_worker, access),)
+        try:
+            await collect_workspace(
+                directory,
+                workspace,
+                CollectorOptions(
+                    github=github,
+                    github_transport=(
+                        gh_transport.read_pr_batch if gh_transport is not None else None
+                    ),
+                    companions=companions,
+                ),
+            )
+        finally:
+            if gh_transport is not None:
+                await gh_transport.close()
 
 
 async def _discover_workspace(
@@ -236,15 +243,15 @@ async def collect_workspace(
         async with _prepared_store(directory, saved, requested) as outcome:
             if isinstance(outcome, WorkspaceConflict):
                 workspace_console.reject_conflict(directory, outcome)
-            with workspace_console.reporting(has_catalogue=catalogue is not None):
-                worker = Collector.primary(outcome, workspace, options=options)
-                async with (
-                    log_worker(outcome.log.writer),
-                    contextlib.AsyncExitStack() as running,
-                ):
-                    for companion in options.companions:
-                        await running.enter_async_context(companion(outcome, workspace))
-                    await worker.run(catalogue)
+            workspace_console.announce_ready(has_catalogue=catalogue is not None)
+            worker = Collector.primary(outcome, workspace, options=options)
+            async with (
+                log_worker(outcome.log.writer),
+                contextlib.AsyncExitStack() as running,
+            ):
+                for companion in options.companions:
+                    await running.enter_async_context(companion(outcome, workspace))
+                await worker.run(catalogue)
 
 
 @app.command
@@ -357,18 +364,19 @@ def _serve_board(
 
     For example, keep extracted assets alive until the server stops.
     """
-    store = Store(database_url(state_directory), config.workspace_id)
-    uvicorn.run(
-        create_app(
-            store,
-            app_config,
-            sources=ApiReaders(workspace_slug=config.selector),
-        ),
-        host="127.0.0.1",
-        port=port,
-        workers=1,
-        timeout_graceful_shutdown=3,
-    )
+    with command_diagnostics.owned_stderr_handler():
+        store = Store(database_url(state_directory), config.workspace_id)
+        uvicorn.run(
+            create_app(
+                store,
+                app_config,
+                sources=ApiReaders(workspace_slug=config.selector),
+            ),
+            host="127.0.0.1",
+            port=port,
+            workers=1,
+            timeout_graceful_shutdown=3,
+        )
 
 
 if __name__ == "__main__":

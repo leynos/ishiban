@@ -749,6 +749,16 @@ out of the cache reader. `ishiban.studio_payloads` now logs
 roadmap read, export and prompt diagnostics names the logger before that move.
 The message and its meaning are unchanged.
 
+### 2026-12-25: One library beneath every record
+
+Every Ishiban logger now uses Femtologging, in `serve` as well as `collect`.
+The last amendment to [ADR 0014](adr-0014-femtologging-diagnostics-boundary.md)
+extends the collector-only selection that the status section records. The
+allowlist gains one warning, which `ishiban.command_diagnostics` writes
+directly to standard error:
+`Diagnostic records abandoned at shutdown reason=deadline elapsed_ms=<n>`.
+Logger names, messages, levels and redaction are otherwise unchanged.
+
 ### 2026-12-25: Event log reads
 
 `ishiban.event_log_api` reports a change in whether the index can be read, and
@@ -759,11 +769,8 @@ not each refused request:
 - `operation=event_log.read outcome=recovered` is an INFO record.
 
 The page reads once for each request that a person makes, and any other client
-may poll, so a record for each refusal could repeat. `serve` prints the INFO
-record only once it has its own handler, which
-[#182](https://github.com/leynos/ishiban/issues/182) adds. Until then a
-recovery is not visible, although the warning is. Counters remain deferred, as
-above.
+may poll, so a record for each refusal could repeat. `serve` prints both
+records. Counters remain deferred, as above.
 
 ### 2026-12-25: Uneven roadmap tables
 

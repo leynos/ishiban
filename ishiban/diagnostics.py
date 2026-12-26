@@ -18,7 +18,7 @@ Ownership and reuse policy
   inherit a parent level. :func:`configure_levels` is the single place that
   encodes it.
 - Handlers are installed only at an owning CLI boundary through
-  :func:`install_stderr_handler`, never on import. A library import must not
+  ``ishiban.command_diagnostics``, never on import. A library import must not
   start a worker thread or write to a stream.
 
 Messages are final strings: Femtologging has no ``%``-style lazy formatting, so
@@ -32,6 +32,9 @@ import threading
 import typing as typ
 
 import femtologging
+
+# Name the handler here, so that its owner needs no Femtologging import.
+type StderrHandler = femtologging.FemtoStreamHandler
 
 
 def increment_outcome(counts: dict[str, int], outcome: str) -> None:
@@ -76,15 +79,13 @@ class LoggerSink(typ.Protocol):
 
 
 # The collector reconciliation and enrichment sweep summaries are cumulative
-# and identity-free, so they are useful at INFO; every other collector
-# diagnostic is a warning. Both preserve the levels the standard-library
-# loggers used before adoption.
+# and identity-free, so they are useful at INFO; every other logger reports
+# warnings. Both preserve the levels the standard-library loggers used before
+# adoption.
 #
-# Only loggers reached exclusively from ``ishiban collect`` are governed here.
-# ``ishiban.github_pr`` and ``ishiban.github_transport`` are shared with
-# ``ishiban serve`` and stay on the standard library until serve adoption is
-# justified; adding them here without configuring serve would silently drop
-# their serve-side diagnostics.
+# Name every Ishiban logger here, whichever command reaches it. ``collect`` and
+# ``serve`` both apply this policy. An unnamed logger keeps Femtologging's own
+# default level; ``tests/test_diagnostics_ownership.py`` rejects one.
 COLLECTOR = "ishiban.collector"
 COLLECTOR_LEVEL = "INFO"
 DEFAULT_LEVEL = "WARNING"
@@ -93,17 +94,41 @@ _INFO_LOGGERS = (
     "ishiban.activity_enrichment",
     "ishiban.collector_log",
     "ishiban.collector_roadmaps",
+    "ishiban.event_log_api",
     "ishiban.stale_active_reconciler",
 )
 _WARNING_LOGGERS = (
-    "ishiban.background_tasks",
+    "ishiban.annotation_sse",
     "ishiban.background_schedule",
     "ishiban.background_state",
+    "ishiban.background_tasks",
+    "ishiban.board_api",
+    "ishiban.cached_lody_reads",
+    "ishiban.github_app_transport",
+    "ishiban.github_pr",
+    "ishiban.inspector_api",
     "ishiban.live_background_probe",
     "ishiban.observer_backoff",
     "ishiban.observer_diagnostics",
+    "ishiban.pull_request_details",
+    "ishiban.roadmap_exporter",
+    "ishiban.roadmap_prompt_api",
+    "ishiban.session_reads",
+    "ishiban.session_recency_api",
+    "ishiban.session_show",
     "ishiban.session_status",
     "ishiban.stale_active_scheduler",
+    "ishiban.storage.activity_cache",
+    "ishiban.storage.annotations",
+    "ishiban.storage.database",
+    "ishiban.storage.remote_cache",
+    "ishiban.storage.remote_cache_roadmaps",
+    "ishiban.studio_execplan",
+    "ishiban.studio_github",
+    "ishiban.studio_payloads",
+    "ishiban.studio_roadmap",
+    "ishiban.studio_service",
+    "ishiban.task_annotations_api",
 )
 # 1,024 records is Femtologging's own default handler capacity. The queue is
 # bounded on purpose: a saturated handler drops and counts rather than stalling
@@ -177,7 +202,8 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
     Returns
     -------
     femtologging.FemtoStreamHandler
-        The installed handler, which the caller passes to :func:`shut_down`.
+        The installed handler, which the caller passes to
+        ``command_diagnostics.shut_down``.
 
     Notes
     -----
@@ -191,24 +217,6 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
     )
     get_logger("root").add_handler(handler)
     return handler
-
-
-def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
-    """Flush accepted diagnostics once, then close ``handler``.
-
-    Normal shutdown drains the records already queued when the flush starts.
-    The flush has Femtologging's fixed two-second deadline, so a stalled sink
-    cannot hang the process; delivery is not promised on forced termination.
-
-    Parameters
-    ----------
-    handler : femtologging.FemtoStreamHandler
-        The handler returned by :func:`install_stderr_handler`.
-    """
-    root = get_logger("root")
-    root.flush_handlers()
-    root.remove_handler(handler)
-    handler.close()
 
 
 def identity_tag(value: str) -> str:

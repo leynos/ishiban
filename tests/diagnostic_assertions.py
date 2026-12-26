@@ -22,24 +22,6 @@ if typ.TYPE_CHECKING:
     import pytest
 
 
-def drain() -> None:
-    """Wait for queued Femtologging records to reach the ``caplog`` bridge.
-
-    Ishiban emits diagnostics on a shared dispatch worker, so a test must flush
-    the root logger before reading ``caplog``. Call this once, after the code
-    under test and before any direct ``caplog`` read such as ``caplog.text``.
-    :func:`assert_warning_contract` already drains, so a test that only uses it
-    needs no separate call.
-
-    Examples
-    --------
-    >>> drain()  # after exercising the code under test
-    """
-    from ishiban import diagnostics
-
-    diagnostics.get_logger("root").flush_handlers()
-
-
 LOGGER_PREFIX = "ishiban."
 # The embedded command fixture logs its own IPC parse traceback for malformed
 # fixture input. That diagnostic belongs to the test tool, not the product
@@ -282,7 +264,6 @@ def assert_warning_contract(
         Private sentinels that must not appear in a message or logging
         argument.
     """
-    drain()
     records = contract_records(caplog)
     observed = [(record.name, _normalized_warning(record)) for record in records]
     _require(

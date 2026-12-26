@@ -10,7 +10,6 @@ from the read-only Studio routes in ``studio_api``.
 
 import asyncio
 import dataclasses as dc
-import logging
 import typing as typ
 
 import falcon
@@ -18,6 +17,7 @@ import msgspec
 import yaml
 from jinja2 import TemplateError
 
+from ishiban import diagnostics
 from ishiban.request_body import is_json_content_type, read_bounded_body
 from ishiban.roadmap_bank import (
     SaveProfile,
@@ -37,7 +37,7 @@ if typ.TYPE_CHECKING:
     from ishiban.roadmap_bank import BankStore
 
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 
 @dc.dataclass(frozen=True, slots=True)

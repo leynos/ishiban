@@ -1,10 +1,16 @@
-"""Register verified command doubles for tests that need ordinary CLI responses."""
+"""Register shared fixtures for commands, state directories and diagnostics.
+
+``cmd_mox`` supplies verified command doubles for ordinary CLI responses. The
+diagnostics bridge copies Femtologging records into ``caplog`` and drains the
+queue before each read, so no test needs a flush or a delay.
+"""
 
 import contextlib
 import logging
 import typing as typ
 
 import pytest
+from diagnostic_drain import drain
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -43,22 +49,25 @@ def isolated_xdg_state_home(
 
 @pytest.fixture(autouse=True)
 def _bridge_ishiban_diagnostics(
-    caplog: pytest.LogCaptureFixture,
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> cabc.Iterator[None]:
     """Route Ishiban's Femtologging records into pytest's ``caplog``.
 
     Ishiban emits operator diagnostics through Femtologging, whose registry is
     separate from the standard library, so ``caplog`` cannot see them on its
-    own. Two pieces make the existing assertions work unchanged:
+    own. Three pieces make ordinary ``caplog`` assertions work:
 
     - A ``StdlibHandlerAdapter`` wrapping ``caplog.handler`` delivers each
-      record as a real ``LogRecord`` on the shared dispatch worker; an explicit
-      ``flush_handlers`` after the test drains the queue before ``caplog`` is
-      read.
-    - ``caplog.at_level`` sets a standard-library logger level, which does not
-      govern a Femtologging logger. The fixture wraps it so it also sets the
-      matching Femtologging loggers, so a test that narrows capture to a level
-      and owner keeps that meaning.
+      record as a real ``LogRecord`` on the shared dispatch worker.
+    - Every read of ``caplog.records``, ``caplog.text`` or
+      ``caplog.get_records`` first drains that worker, so an assertion cannot
+      run before its record arrives. ``messages`` and ``record_tuples`` read
+      ``records``. A worker that never drains fails the test, because an
+      incomplete capture could satisfy an assertion that expects no record.
+    - ``caplog.at_level`` and ``caplog.set_level`` set a standard-library
+      logger level, which does not govern a Femtologging logger. The fixture
+      wraps both so they also set the matching Femtologging loggers, so a test
+      that narrows capture to a level and owner keeps that meaning.
 
     Yields
     ------
@@ -73,7 +82,9 @@ def _bridge_ishiban_diagnostics(
     diagnostics.configure_levels()
 
     original_at_level = caplog.at_level
+    original_set_level = caplog.set_level
     original_clear = caplog.clear
+    _drain_before_reads(monkeypatch)
 
     @contextlib.contextmanager
     def at_level(level: int | str, logger: str | None = None) -> cabc.Iterator[None]:
@@ -84,29 +95,24 @@ def _bridge_ishiban_diagnostics(
         None
             Control returns to the block with the narrowed levels applied.
         """
-        captured = diagnostics.known_logger_names() if logger is None else (logger,)
-        previous = {
-            name: diagnostics.get_logger(name).level
-            for name in captured
-            if name in diagnostics.known_logger_names()
-        }
-        femto_level = _femto_level(level)
-        for name in previous:
-            diagnostics.get_logger(name).set_level(femto_level)
+        previous = _set_femto_levels(level, logger)
         try:
             with original_at_level(level, logger):
                 yield
         finally:
             # Delivery is asynchronous, so drain before the test reads records.
-            for name in previous:
-                diagnostics.get_logger(name).flush_handlers()
-            root.flush_handlers()
+            drain(root.flush_handlers)
             for name, prior in previous.items():
                 diagnostics.get_logger(name).set_level(prior)
 
+    def set_level(level: int | str, logger: str | None = None) -> None:
+        """Set both levels; teardown restores the owned level policy."""
+        _set_femto_levels(level, logger)
+        original_set_level(level, logger)
+
     def clear() -> None:
         """Drain in-flight records, then forget the captured ones."""
-        root.flush_handlers()
+        drain(root.flush_handlers)
         original_clear()
 
     # ``at_level`` and ``clear`` are bound methods; rebind them on the instance
@@ -114,12 +120,76 @@ def _bridge_ishiban_diagnostics(
     # Instance rebinding keeps the standard fixture's own signature, which a
     # plain assignment cannot satisfy under both ruff and ty.
     caplog.__dict__["at_level"] = at_level
+    caplog.__dict__["set_level"] = set_level
     caplog.__dict__["clear"] = clear
     try:
         yield
     finally:
-        root.flush_handlers()
-        root.remove_handler(adapter)
+        try:
+            drain(root.flush_handlers)
+        finally:
+            root.remove_handler(adapter)
+            diagnostics.configure_levels()
+
+
+def _drain_before_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make every ``caplog`` read wait for queued records, for one test."""
+    for name in ("records", "text"):
+        read = getattr(pytest.LogCaptureFixture, name).fget
+        monkeypatch.setattr(pytest.LogCaptureFixture, name, property(_drained(read)))
+    monkeypatch.setattr(
+        pytest.LogCaptureFixture,
+        "get_records",
+        _drained(pytest.LogCaptureFixture.get_records),
+    )
+
+
+def _drained[**Arguments, Captured](
+    read: cabc.Callable[typ.Concatenate[pytest.LogCaptureFixture, Arguments], Captured],
+) -> cabc.Callable[typ.Concatenate[pytest.LogCaptureFixture, Arguments], Captured]:
+    """Wrap one ``caplog`` read so that it waits for queued records.
+
+    Returns
+    -------
+    collections.abc.Callable
+        The same read, after the dispatch worker is drained.
+    """
+    from ishiban import diagnostics
+
+    def _read(
+        capture: pytest.LogCaptureFixture,
+        *args: Arguments.args,
+        **kwargs: Arguments.kwargs,
+    ) -> Captured:
+        """Flush, then read the captured value.
+
+        Returns
+        -------
+        Captured
+            Whatever the original property returns.
+        """
+        drain(diagnostics.get_logger("root").flush_handlers)
+        return read(capture, *args, **kwargs)
+
+    return _read
+
+
+def _set_femto_levels(level: int | str, logger: str | None) -> dict[str, str]:
+    """Set one governed logger, or all of them, to a capture level.
+
+    Returns
+    -------
+    dict of str to str
+        The previous level of each logger that changed.
+    """
+    from ishiban import diagnostics
+
+    known = diagnostics.known_logger_names()
+    names = [name for name in known if logger in {None, name}]
+    previous = {name: diagnostics.get_logger(name).level for name in names}
+    for name in names:
+        diagnostics.get_logger(name).set_level(_femto_level(level))
+    return previous
 
 
 def _femto_level(level: int | str) -> str:

@@ -4,7 +4,6 @@ import contextlib
 import logging
 import typing as typ
 
-import diagnostic_assertions
 import pytest
 
 from ishiban.roadmap_resolution import RoadmapRevision
@@ -52,7 +51,6 @@ async def test_each_answer_names_its_outcome_and_revision(
         with caplog.at_level(logging.DEBUG, logger="ishiban.studio_roadmap"):
             for _ in range(3):
                 await reader.refresh(github, "a/b", is_forced=True, revision=revision)
-            diagnostic_assertions.drain()
     messages = [r.getMessage() for r in caplog.records if r.name.endswith("_roadmap")]
     refreshed, revalidated, absent = (
         f"Studio roadmap read outcome={outcome} revision={revision}"

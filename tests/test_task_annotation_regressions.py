@@ -2,15 +2,15 @@
 
 import asyncio
 import logging
+import signal
 import sqlite3
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - isolated interpreter probe for default logging.
-import sys
 import typing as typ
 from unittest import mock
 
 import pytest
 from board_replay_support import replay_events
 from falcon import testing
+from serve_process_support import finish, start_collect
 from task_annotation_support import journal_url, open_annotation_stream
 from test_task_annotations import (
     _put_annotation,
@@ -272,8 +272,8 @@ def _seed_legacy_annotation_sidecar(tmp_path: pathlib.Path) -> pathlib.Path:
     pathlib.Path
         Journal path whose sibling ``.annotations.sqlite3`` lacks ``revision``.
     """
-    journal = tmp_path / "legacy.sqlite3"
-    sidecar_path = tmp_path / "legacy.sqlite3.annotations.sqlite3"
+    journal = tmp_path / "observatory.sqlite3"
+    sidecar_path = tmp_path / "observatory.sqlite3.annotations.sqlite3"
     with sqlite3.connect(sidecar_path) as connection:
         connection.execute(
             "CREATE TABLE task_annotations ("
@@ -332,39 +332,21 @@ async def test_legacy_annotation_sidecar_adds_revision_before_clock(
     )
 
 
-def test_legacy_annotation_sidecar_migration_warns_under_default_logging(
+@pytest.mark.asyncio
+async def test_collect_reports_the_legacy_migration_once(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Default stdlib logging emits the redacted migration warning on stderr."""
-    journal = _seed_legacy_annotation_sidecar(tmp_path)
-    probe = (
-        "import asyncio, pathlib\n"
-        "from ishiban.storage import Store\n"
-        f"journal = pathlib.Path({str(journal)!r})\n"
-        "url = 'sqlite+aiosqlite:///' + journal.as_posix()\n"
-        "async def main():\n"
-        "    store = Store(url, 'ws-legacy')\n"
-        "    await store.initialize()\n"
-        "    await store.close()\n"
-        "asyncio.run(main())\n"
-    )
-    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - isolated interpreter and fixed probe, no shell.
-        [sys.executable, "-c", probe],
-        capture_output=True,
-        check=True,
-        text=True,
-        timeout=30,
-    )
-    assert (
-        "task_annotation_revision_column_added workspace_id=ws-legacy"
-        in completed.stderr
-    ), "Store startup must emit the migration warning under default stdlib logging."
-    assert "root-1" not in completed.stderr, (
-        "Default startup stderr output must omit task IDs."
-    )
-    assert "Legacy note" not in completed.stderr, (
-        "Default startup stderr output must omit note text."
-    )
+    """The command owns its handler before the store opens and may warn."""
+    _seed_legacy_annotation_sidecar(tmp_path)
+    process = await start_collect(tmp_path, workspace_id="ws-legacy")
+    process.send_signal(signal.SIGTERM)
+    _, stderr = await finish(process, 20)
+    report = stderr.decode()
+    assert process.returncode == -signal.SIGTERM, "Keep the signal's exit status."
+    warning = "task_annotation_revision_column_added workspace_id=ws-legacy"
+    assert report.count(f"ishiban.storage.annotations [WARN] {warning}") == 1, report
+    assert "root-1" not in report, "Startup diagnostics must omit task IDs."
+    assert "Legacy note" not in report, "Startup diagnostics must omit note text."
 
 
 @pytest.mark.asyncio

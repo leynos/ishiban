@@ -10,7 +10,6 @@ databases.
 
 import asyncio
 import contextlib
-import logging
 import sqlite3
 import typing as typ
 from pathlib import Path
@@ -22,6 +21,8 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
+
+from ishiban import diagnostics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -35,7 +36,7 @@ type SidecarInitializeOperation = typ.Literal[
     "ensure_sidecar_table", "upgrade_annotations"
 ]
 type SidecarRetryOutcome = typ.Literal["retry", "exhausted"]
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = diagnostics.get_logger(__name__)
 
 
 class SidecarRetryDiagnostics:
@@ -290,22 +291,16 @@ async def retry_sidecar_initialization(
             if attempt + 1 >= SIDECAR_INITIALIZE_ATTEMPTS:
                 diagnostics.record(operation_name, "exhausted")
                 _LOGGER.warning(
-                    "sidecar_initialize_exhausted operation=%s sidecar_suffix=%s "
-                    "attempt=%d sqlite_error_code=%d",
-                    operation_name,
-                    sidecar_suffix,
-                    attempt + 1,
-                    error_code,
+                    f"sidecar_initialize_exhausted operation={operation_name} "
+                    f"sidecar_suffix={sidecar_suffix} attempt={attempt + 1} "
+                    f"sqlite_error_code={error_code}",
                 )
                 raise
             diagnostics.record(operation_name, "retry")
             _LOGGER.warning(
-                "sidecar_initialize_retry operation=%s sidecar_suffix=%s "
-                "attempt=%d sqlite_error_code=%d",
-                operation_name,
-                sidecar_suffix,
-                attempt + 1,
-                error_code,
+                f"sidecar_initialize_retry operation={operation_name} "
+                f"sidecar_suffix={sidecar_suffix} attempt={attempt + 1} "
+                f"sqlite_error_code={error_code}",
             )
             # WAL setup and read-to-write upgrades can contend before the
             # idempotent DDL commits. Yield so the other connection finishes.

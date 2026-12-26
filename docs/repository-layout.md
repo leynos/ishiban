@@ -220,7 +220,7 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
 - `ishiban/workspace_console.py` presents legacy migration notices, marker
-  errors, startup readiness and command-line diagnostics.
+  errors and startup readiness.
 - `ishiban/workspace_identity.py` selects the collector identity and decides
   whether the requested workspace can replace the saved one.
 - `ishiban/workspace_state.py` reads and publishes workspace markers and

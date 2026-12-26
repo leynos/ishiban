@@ -265,8 +265,9 @@ writers must respect the collector lock, which covers discovery, publication,
 collection and shutdown.
 
 `ishiban/workspace_console.py` owns the command-specific marker errors,
-conflict message and readiness announcement. Its `reporting` context manager
-installs the diagnostics handler after publication and shuts it down on exit.
+conflict message and readiness announcement. The `collect` command owns the
+diagnostics handler before discovery and store initialization, because both can
+warn.
 
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns
@@ -468,15 +469,15 @@ composition. Construct the board explicitly for peer capabilities.
 `StorageUnavailableError`. Both board queries propagate that error without
 publishing a partial mapping. The Falcon adapters report one warning per failed
 response through `board_api.report_owner_failure`. This server-only warning
-uses the standard library logger `ishiban.board_api` because only `collect`
-installs the Femtologging handler under
-[ADR 0014](adrs/adr-0014-femtologging-diagnostics-boundary.md). Search for
-`operation=session_binding.owners` and `category=storage_unavailable`.
-`batch_size` counts the projections in the affected response or replay batch.
-The workspace tag permits correlation without logging identities. Snapshot and
-dashboard export share `board_api._board_snapshot`. They and session detail
-return HTTP 503. An open SSE stream ends before acknowledging the failed batch,
-so clients can replay it from the last received cursor.
+uses the `ishiban.board_api` logger from the
+[diagnostics boundary](#operator-diagnostics-and-the-femtologging-boundary).
+Search for `operation=session_binding.owners` and
+`category=storage_unavailable`. `batch_size` counts the projections in the
+affected response or replay batch. The workspace tag permits correlation
+without logging identities. Snapshot and dashboard export share
+`board_api._board_snapshot`. They and session detail return HTTP 503. An open
+SSE stream ends before acknowledging the failed batch, so clients can replay it
+from the last received cursor.
 
 `diagnostics.read_outcome_counts()` exposes process-local totals keyed by
 `session_binding.owners.<surface>`. The four surfaces are `snapshot`, `session`,
@@ -1399,10 +1400,10 @@ refresh. There is no metrics or tracing backend.
 `DefaultBranchCache.outcome_counts()` returns only four process-local
 saturating counts with `default_branch_cache.hit|miss|expired|evicted` keys.
 Reconciliation logs one cumulative, identity-free summary at INFO. The
-`collect` command configures the collector logger at INFO and every other
-collector diagnostic at WARNING, then attaches one bounded stderr handler at
-its own boundary, so the summary appears by default and the handler is flushed
-and closed on every exit path. See
+`collect` command applies the level policy, which puts the collector logger at
+INFO, and attaches one bounded stderr handler at its own boundary, so the
+summary appears by default and the handler is flushed and closed on every exit
+path. See
 [Operator diagnostics and the Femtologging boundary](#operator-diagnostics-and-the-femtologging-boundary)
 for the ownership and level policy.
 
@@ -2047,17 +2048,16 @@ clear advances that revision without advancing the observation journal cursor.
 `Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
 annotation `updatedAt` uses the same controllable UTC time source as other
 store writes. The sidecar logs a revision-column migration at warning level so
-it remains visible under default standard-library logging during both `collect`
-and `serve` startup without replacing the root logger. Sidecar initialization
-retries and exhaustion log bounded warnings with operation, sidecar suffix,
-attempt and SQLite error code, never the journal path. The annotation API logs
-a capacity rejection at warning level with workspace and limit, and one warning
-per overflowing broadcast with subscriber and overflow counts and the fixed
-queue bound. Neither signal contains a task ID or note. Process-local
-saturating counters `sidecar_retry.<operation>.<outcome>`,
-`task_annotation_api.capacity_rejected` and
-`task_annotation_api.broadcast_overflow_reset` use only fixed labels and are
-held by owned, injectable recorder instances rather than module-level state.
+the default level policy reports it during both `collect` and `serve` startup.
+Sidecar initialization retries and exhaustion log bounded warnings with
+operation, sidecar suffix, attempt and SQLite error code, never the journal
+path. The annotation API logs a capacity rejection at warning level with
+workspace and limit, and one warning per overflowing broadcast with subscriber
+and overflow counts and the fixed queue bound. Neither signal contains a task
+ID or note. Process-local saturating counters
+`sidecar_retry.<operation>.<outcome>`, `task_annotation_api.capacity_rejected`
+and `task_annotation_api.broadcast_overflow_reset` use only fixed labels and
+are held by owned, injectable recorder instances rather than module-level state.
 `AnnotationRevisions` is specific to the browser annotation transport: it
 tracks ordered SSE progress and only local responses still awaiting that
 stream. Authoritative stream or baseline progress prunes those pending entries,
@@ -3666,25 +3666,43 @@ its bounded transport and cleanup coverage.
 
 `ishiban/diagnostics.py` is the only module that imports Femtologging
 (`femtologging==0.2.0b1`), as decided in
-[ADR 014](adrs/adr-0014-femtologging-diagnostics-boundary.md). It owns three
-things:
+[ADR 014](adrs/adr-0014-femtologging-diagnostics-boundary.md). It owns the
+first two of these, and builds the handler for the third:
 
 - **Logger acquisition.** Call sites keep their module logger names, such as
   `"ishiban.collector"` or `"ishiban.cached_lody_reads"`, because those names
   are part of the ADR 0011 contract, but they acquire the logger through
   `diagnostics.get_logger(name)` so only the boundary imports Femtologging.
 - **Level policy.** Femtologging loggers keep their own level and never inherit
-  a parent's, so `configure_levels()` names every governed logger: the
-  collector, its enrichment, reconciliation and roadmap workers at INFO, and
-  the other collector diagnostics at WARNING. The list is
-  `known_logger_names()`; serve-only loggers and the shared
-  `github_pr`/`github_transport` pair are deliberately absent until serve
-  adoption, because configuring them for `collect` without `serve` would drop
-  their serve-side records.
-- **Handler lifecycle.** `install_stderr_handler()` attaches one bounded
-  stderr handler to the Femtologging root at the `collect` CLI boundary, never
-  on import, and `shut_down()` flushes (bounded to Femtologging's two-second
-  deadline) then closes it on every exit path.
+  a parent's, so `configure_levels()` names every Ishiban logger: the
+  collector, its enrichment, reconciliation, roadmap and event log workers, and
+  the event log route at INFO, and every other logger at WARNING. The list is
+  `known_logger_names()`, and both commands apply all of it. Add a new logger
+  there. `tests/test_diagnostics_ownership.py` fails when a module imports
+  `logging`, imports Femtologging outside the boundary, or acquires an unlisted
+  name. It can read only a direct `diagnostics.get_logger(...)` call, so it
+  also rejects an imported or renamed `get_logger`.
+- **Handler lifecycle.** `ishiban/command_diagnostics.py` owns this part.
+  `collect` and `serve` each run inside its `owned_stderr_handler()`, which
+  attaches one bounded stderr handler to the Femtologging root, never on
+  import. On every exit path, including a failed startup, it repeats
+  Femtologging's two-second flush and then closes the handler. It starts no
+  flush after five seconds, so the flushes and the close take at most about
+  eight. `shut_down()` returns whether every record was confirmed, and takes a
+  clock and a sleep that a test can control. After a `False` result, the owner
+  writes one `Diagnostic records abandoned at shutdown` line directly to
+  standard error, and waits at most half a second for room. Uvicorn sends
+  SIGTERM again after a graceful stop, which would end the process before a
+  `finally` block. The owner therefore closes the handler on SIGTERM and then
+  lets the default action end the process, so the exit status does not change.
+  A second SIGTERM ends the process at once. It leaves an ignored signal, or
+  another handler, in place. `tests/test_serve_diagnostics.py` and
+  `tests/test_diagnostics_process.py` check this with real processes.
+
+  Those tests share `tests/serve_process_support.py`. `serve_command` and
+  `start_collect` start a real command, and `finish` collects its output within
+  a time limit. After a failure, it drains and reaps the child and keeps the
+  original error. Use it for any test that stops a real command.
 
 Design constraints that must hold:
 
@@ -3699,11 +3717,14 @@ Design constraints that must hold:
   does not block the caller or the event loop, and its own drop warnings go
   straight to stderr rather than back through the application queue.
 - `tests/conftest.py` bridges Femtologging records into pytest's `caplog`
-  through `StdlibHandlerAdapter`, and wraps `caplog.at_level` so a narrowed
-  level also governs the Femtologging loggers. Tests that read `caplog.records`
-  or `caplog.text` directly call `diagnostic_assertions.drain()` first; tests
-  that use `assert_warning_contract` need no separate call because it drains.
-  This keeps every allowlist, redaction and level assertion unchanged.
+  through `StdlibHandlerAdapter`. It wraps `caplog.at_level` and
+  `caplog.set_level` so a narrowed level also governs the Femtologging loggers.
+  Every read of `caplog.records`, `messages`, `record_tuples`, `text` or
+  `get_records` first drains the queue, so tests need no flush or delay.
+  `tests/diagnostic_drain.py` repeats a timed-out flush and fails the test
+  after ten seconds, because an incomplete capture could satisfy an assertion
+  that expects no record. A test that attaches its own handler must pass
+  `flush_handlers` to `drain` itself.
 
 ### Lookup and recency diagnostic contract
 
@@ -3815,15 +3836,13 @@ installation siblings. `GitHubAppTransport` supplies its HTTP requests, retry
 and concurrency limits; `github_app_diagnostics.py` classifies their result and
 records identity-free timing. A missing requested alias or pull request counts
 as partial even when GraphQL returns no errors. These helpers are internal to
-the App transport and are not general HTTP or telemetry APIs. A collector-owned
-message is built as a final f-string, for example
+the App transport and are not general HTTP or telemetry APIs. A message is
+built as a final f-string, for example
 `LOGGER.warning(f"... suppressed={count}")`, because Femtologging has no
-`%`-style lazy formatting; the shared serve-side loggers still use
-parameterized logging until serve adoption. Either way a message carries no
-argument tuple or string concatenation at the call site. The suppressed value
-is a positive integer: the warning that starts a new interval either omits it
-or reports the count from the previous interval. No other variable data enters
-a message.
+`%`-style lazy formatting. It carries no argument tuple or string concatenation
+at the call site. The suppressed value is a positive integer: the warning that
+starts a new interval either omits it or reports the count from the previous
+interval. No other variable data enters a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than
