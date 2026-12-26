@@ -175,7 +175,11 @@ class _Serve(typ.NamedTuple):
     compose: mock.Mock
     listener: mock.Mock
 
-    def run(self, config_directory: pathlib.Path | None) -> AppConfig:
+    def run(
+        self,
+        config_directory: pathlib.Path | None,
+        cache_directory: pathlib.Path | None,
+    ) -> AppConfig:
         """Start the command and return the configuration it gave the app.
 
         Returns
@@ -184,8 +188,11 @@ class _Serve(typ.NamedTuple):
             Second argument of the command's only ``create_app`` call.
         """
         cli.serve(
-            state_directory=self.state,
-            config_directory=config_directory,
+            directories=cli.ServeDirectories(
+                state_directory=self.state,
+                config_directory=config_directory,
+                cache_directory=cache_directory,
+            ),
             web_root=self.assets,
         )
         self.listener.assert_called_once()
@@ -238,14 +245,19 @@ def test_serve_composes_the_selected_directories(
     """``serve`` hands its directories, selector and signing key to the app."""
     xdg = tmp_path / "xdg"
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg-cache"))
     expected = tmp_path / "chosen" if is_explicit else xdg / "ishiban"
+    cache = tmp_path / ("cache" if is_explicit else "xdg-cache/ishiban")
     write_test_github_app_config(expected)
-    config = serving.run(expected if is_explicit else None)
+    config = serving.run(
+        expected if is_explicit else None, cache if is_explicit else None
+    )
     assert dc.replace(config, github_transport=None) == AppConfig(
         assets=serving.assets,
         workspace_slug="leynos",
         cookie_secret=load_signing_key(serving.state),
-    ), "The app must receive the assets, selector and key the command resolved."
+        cache_directory=cache,
+    ), "The app must receive the assets, selector, key and cache the command resolved."
     asyncio.run(_build(config).close())
     (expected / "config.toml").unlink()
     with pytest.raises(GitHubAppAuthError, match="not configured"):
@@ -258,6 +270,6 @@ def test_serve_starts_without_a_usable_configuration_directory(
     """Only a GitHub lookup needs the directory, so only a lookup reports it."""
     unusable = {"XDG_CONFIG_HOME": "", "HOME": "relative"}
     with mock.patch.dict(os.environ, unusable):
-        config = serving.run(None)
+        config = serving.run(None, serving.state / "cache")
         with pytest.raises(GitHubAppAuthError, match="could not be resolved"):
             _build(config)

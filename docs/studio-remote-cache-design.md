@@ -1,7 +1,8 @@
 # Ishiban studio capabilities: remote data caching and source design
 
-- **Status:** Draft design (pre-implementation; no runtime code changed).
-- **Date:** 2026-12-11.
+- **Status:** Capability 01 implemented. Capabilities 02 and 03 remain
+  proposals.
+- **Date:** 2026-12-12.
 - **Scope:** Remote data sourcing, XDG Base Directory Specification storage
   layout, and disposable SQLite cache schema for three proposed Ishiban studio
   capabilities: GitHub Issue-to-Prompt, Goal-Idea-Step-Task (GIST) Roadmap
@@ -195,7 +196,17 @@ Device Flow disabled) authenticating strictly as an **app installation**
   repositories whose owner has not installed the App (or where the repository
   is excluded from a `'selected'` installation) are marked
   `access_status = 'not_installed'` and have any cached private issues and
-  roadmaps purged transactionally, without failing other repositories.
+  roadmaps purged transactionally, without failing other repositories. The
+  purge also drops the issue watermarks and ETags, so issues are fetched again
+  when access returns. Each check covers every cached repository, including
+  those no longer linked to a workspace, so a later link cannot restore purged
+  access. Until a private repository's access is proven, an issue sync reports
+  `not_installed` and stores neither issues nor an ETag.
+
+  An issue list and its ETag commit in one transaction. After a
+  `304 Not Modified`, the sync extends the watermark only if the ETag that it
+  sent is still stored. If a purge removed it in the meantime, the sync reads
+  the list in full, which the access check may then refuse.
 
 ### 2.2 Capability 01: GitHub Issue-to-Prompt
 
@@ -260,7 +271,12 @@ workspace catalogues:
      `--agent-role` overrides `--machine`, `--agent-config`, `--mode`,
      `--model`, and `--config-option` (`GAP-004`). Caching `lody_projects`
      (`kind: 'local' | 'github'`) allows the UI to enable `--worktree` only
-     when a local project is selected.
+     when a local project is selected. A session created with `--parent` reuses
+     its parent's repository, project and branch, so the builder then omits
+     `--repo`, `--local-project`, `--worktree` and `--branch`, and the prompt
+     omits its `Branch:` line. The builder offers only parents whose upstream
+     identity the board proves for the original Lody provider and this
+     workspace. The command copies that upstream ID, never the public ID.
   3. `lody machine list --json` returns `availability`, `protocolCapabilities`,
      and `quota` (`provider`, `agentConfigId`, `usedPercent`, `exhausted`,
      `resetsAt`), which directly informs machine selection in the dispatch rail.
@@ -529,8 +545,10 @@ startup, if the stored `schema_version` differs from the code's expected
 version – or if SQLite integrity checks fail – Ishiban atomically replaces the
 cache file with a fresh database at the current schema version. If
 `github_app_id` or `github_host` changes, Ishiban purges all GitHub App
-installation and private repository rows before serving new requests so cached
-private data never crosses App identities.
+installations, cached issues and GitHub watermarks, and forgets each
+repository's proven access, before serving new requests. Cached data therefore
+never crosses App identities or hosts. A cache rebuilt after damage is bound to
+the current App and host again.
 
 ### 4.1 Entity-relationship overview
 
@@ -1232,6 +1250,10 @@ Concurrent browser requests for the same `(resource_kind, scope_key)` coalesce
 onto one in-flight asyncio task so a rapid reload never spawns duplicate GitHub
 HTTPS requests or duplicate `lody` or `mapsplice` children.
 
+`RemoteCacheStore.clock` is the only time source for cache timestamps, expiry
+and backoff. `StudioServiceConfig.clock` replaces it, so tests can move time
+without waiting. It is separate from the journal's injected clock.
+
 ### 5.2 TTLs, invalidation triggers, and capacity bounds
 
 | Resource                                                         | Default TTL                                                         | Revalidation validator                                                                                        | Hard row / size bound                                                | Eviction policy                                    |
@@ -1336,15 +1358,15 @@ _Table 6: Baseline versus target architecture classification._
 
 ### 6.2 Actionable gap register
 
-| Gap ID    | Linked requirement   | Baseline evidence                                                                                                                                                                                                                     | Missing capability or mismatch                                                                                                                                        | Disposition               | Unblock condition                                                                                                                       |
-| --------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `GAP-001` | `REQ-002`, `REQ-003` | Installed `/home/leynos/.cargo/bin/mapsplice` is `0.1.0` without `export`; source tree `39b5baf` emits `format_version: 1` (mockup assumed `2`).                                                                                      | Host `mapsplice` binary must be rebuilt/released with `export`, and browser Effect schemas must validate `format_version: 1`.                                         | Proposed work             | Install `mapsplice` >= `39b5baf` and probe `mapsplice export --help` on startup; fall back to `tool_unavailable` otherwise.             |
-| `GAP-002` | `REQ-002`            | `lody 0.118.1` `lody session history --json` returns `{index, id, role, author, timestamp, text}` only.                                                                                                                               | Tool-call traces, command exit codes, and stdout drawers shown in `lody-session-viewer.html` have no public Lody CLI source.                                          | Accepted / deferred scope | Upstream Lody CLI adds structured tool-call events to `session history` or a new public read command.                                   |
-| `GAP-003` | `REQ-002`, `REQ-003` | `lody {agent-role,machine,agent-config,project,mcp} list --json` prints `[<ws>] Remote Streams transport attached/detached` on stdout.                                                                                                | `CatalogueFramer` rejects leading non-`{` bytes.                                                                                                                      | Proposed work             | Add a line-skipping JSON-object framing adapter for Lody resource-list commands with negative tests for corrupted streams.              |
-| `GAP-004` | `REQ-002`            | `lody session create --help` restricts `--worktree` to `--local-project` and makes `--agent-role` override machine/config/model flags.                                                                                                | `issue-to-prompt.html` mockup pairs `--repo` with `--worktree` and allows simultaneous `--agent-role` + `--machine`.                                                  | Proposed work             | Align future Issue Studio UI validation with actual `lody 0.118.1` flag precedence using cached `lody_projects` and `lody_agent_roles`. |
-| `GAP-005` | `REQ-005`            | `AGENTS.md` and ADR 009 prohibit task dispatch and session mutation.                                                                                                                                                                  | Clicking Dispatch / Send / Cancel in Capabilities 01 and 03 requires an approved opt-in write boundary.                                                               | Blocked (governance)      | Author and accept a dedicated write-boundary ADR amending ADR 009 before implementing any `POST` dispatch routes.                       |
-| `GAP-006` | `REQ-001`, `REQ-006` | `ishiban/github_app_*.py` and `ishiban/xdg_paths.py` now implement the bounded `httpx2` + `joserfc` GitHub App client, `[github_app]` config, `0o600` PEM guard, and installation routing; `remote-cache.sqlite3` does not exist yet. | Remaining work is limited to binding `cache_meta.github_app_id` and purging private cached rows on `app_id` change or uninstall when `remote-cache.sqlite3` is added. | Partially implemented     | Bind `cache_meta.github_app_id` and private-row purge inside the Studio remote-cache slice.                                             |
-| `GAP-007` | `REQ-003`, `REQ-006` | `ishiban/github_transport.py` now executes board PR title, default-branch, and CodeRabbit review batches through `GitHubAppTransport` with zero `gh` subprocess calls.                                                                | None; board PR lookups now use the isolated `ishiban-observatory` installation rate-limit pool.                                                                       | Implemented               | Completed on `github-app-transport` (see `docs/execplans/github-app-transport.md`).                                                     |
+| Gap ID    | Linked requirement   | Baseline evidence                                                                                                                                                      | Missing capability or mismatch                                                                                                | Disposition               | Unblock condition                                                                                                           |
+| --------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GAP-001` | `REQ-002`, `REQ-003` | Installed `/home/leynos/.cargo/bin/mapsplice` is `0.1.0` without `export`; source tree `39b5baf` emits `format_version: 1` (mockup assumed `2`).                       | Host `mapsplice` binary must be rebuilt/released with `export`, and browser Effect schemas must validate `format_version: 1`. | Proposed work             | Install `mapsplice` >= `39b5baf` and probe `mapsplice export --help` on startup; fall back to `tool_unavailable` otherwise. |
+| `GAP-002` | `REQ-002`            | `lody 0.118.1` `lody session history --json` returns `{index, id, role, author, timestamp, text}` only.                                                                | Tool-call traces, command exit codes, and stdout drawers shown in `lody-session-viewer.html` have no public Lody CLI source.  | Accepted / deferred scope | Upstream Lody CLI adds structured tool-call events to `session history` or a new public read command.                       |
+| `GAP-003` | `REQ-002`, `REQ-003` | Lody resource lists can include transport messages.                                                                                                                    | Studio reuses the bounded JSON reader with transport logging enabled.                                                         | Implemented               | Keep the six workspace decoders and child framing tests.                                                                    |
+| `GAP-004` | `REQ-002`            | Lody 0.118.1 defines role and local project precedence.                                                                                                                | The command preview omits conflicting options.                                                                                | Implemented               | Retain shell quoting and flag property tests.                                                                               |
+| `GAP-005` | `REQ-005`            | `AGENTS.md` and ADR 009 prohibit task dispatch and session mutation.                                                                                                   | Clicking Dispatch / Send / Cancel in Capabilities 01 and 03 requires an approved opt-in write boundary.                       | Blocked (governance)      | Author and accept a dedicated write-boundary ADR amending ADR 009 before implementing any `POST` dispatch routes.           |
+| `GAP-006` | `REQ-001`, `REQ-006` | GitHub App credentials stay in memory.                                                                                                                                 | The cache binds the App ID before reads and removes private issues on identity change or access revocation.                   | Implemented               | Recheck binding and cascading comment deletion when changing the schema.                                                    |
+| `GAP-007` | `REQ-003`, `REQ-006` | `ishiban/github_transport.py` now executes board PR title, default-branch, and CodeRabbit review batches through `GitHubAppTransport` with zero `gh` subprocess calls. | None; board PR lookups now use the isolated `ishiban-observatory` installation rate-limit pool.                               | Implemented               | Completed on `github-app-transport` (see `docs/execplans/github-app-transport.md`).                                         |
 
 _Table 7: Actionable gap register with empirical evidence and unblock
 conditions._
@@ -1383,25 +1405,31 @@ _Table 8: Design-level verification obligations and non-vacuity controls._
 
 ### 7.1 ExecPlan handoff and readiness
 
-- **Read-only cache layer (Capabilities 01–03 reads, `REQ-001` through
-  `REQ-004`, `REQ-006`, `GAP-001`, `GAP-003`, `GAP-006`, `GAP-007`):** **Ready
-  for implementation ExecPlans.** Suggested vertical slices:
-  1. XDG directory helper (`XDG_CACHE_HOME` + `XDG_CONFIG_HOME`) and
-     `remote-cache.sqlite3` store initialization with `VER-001`–`VER-003`.
-  2. ~~GitHub App installation authentication, in-memory RS256 JWT / `ghs_*`
-     token lifecycle, installation routing, and bounded HTTPS transport~~
-     (implemented in `ishiban/github_app_*.py`; Studio cache slice only needs to
-     persist `github_app_installations` metadata and bind
-     `cache_meta.github_app_id`).
-  3. Lody workspace catalogue readers (`GAP-003`, `VER-005`) and Lody session
-     transcript cache (`Capability 03` read-only view).
-  4. GitHub issue/comment cache + pure Markdown CodeRabbit prompt extractor
-     (`Capability 01` read-only studio).
-  5. GitHub roadmap blob-OID sync + bounded `mapsplice` export pipeline +
-     `$XDG_CONFIG_HOME/ishiban/` `.proj.md`/Jinja2 renderer (`Capability 02`).
-  6. ~~Migration of existing board PR/review lookups in
-     `ishiban/github_transport.py` onto the shared GitHub App installation
-     transport (`GAP-007`)~~ (implemented on `github-app-transport`).
+The [Issue Studio implementation](execplans/issue-to-prompt-studio.md) delivers
+slices 1, 2, 4 and 6 and the catalogue portion of slice 3. Session history and
+roadmap export remain outside this implementation.
+
+The API worker shares one refresh per resource and scope. It reuses linked
+repositories and installation access for 30 minutes, dispatch catalogues for 10
+minutes and issues and comments for five minutes. Retry delays take precedence
+over a manual refresh. The browser reads four GET resources under
+`/api/v1/studio/` for the active workspace.
+
+- `repositories` reconciles Lody links with GitHub App installations.
+- `issues` accepts `repo`, `label` and `q`. Without a repository it searches
+  linked cached rows only. For one repository a conditional REST read can
+  revalidate the stored list. A changed response triggers a GraphQL read of the
+  50 most recently updated open issues.
+- `issue` requires `repo` and a positive `number`. It loads the last 20 comments
+  and extracts a combined plan from CodeRabbit comments.
+- `lody-catalogues` replaces five workspace lists together. At most two child
+  processes run concurrently, each bounded to 30 seconds and 4 MiB.
+
+Each route accepts `refresh=1`. A warm failure returns stale evidence with a
+fixed error category. A failed cold read without usable rows returns HTTP 503.
+The CLI preview stays in the browser. Demo mode skips all four resources and
+the board snapshot.
+
 - **Explicit write dispatch (`lody session create`, `chat`, `cancel`):**
   **Blocked on governance (`GAP-005`)** until a dedicated write-boundary ADR
   amends ADR 009.

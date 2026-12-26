@@ -13,7 +13,9 @@ updating a build.
 For the pre-release ownership change, follow the
 [0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md). Review the
 [board and inspector changes](ishiban-v0-2-0-migration-guide.md#board-and-inspector-changes)
-before using copied IDs or updating an inspector client.
+before using copied IDs or updating an inspector client. The guide also
+introduces the
+[Issue-to-Prompt Studio](ishiban-v0-2-0-migration-guide.md#issue-to-prompt-studio).
 
 Ishiban is unreleased. The `0.1.0` value in `pyproject.toml` is package
 metadata: no GitHub release, Git tag, or PyPI package is published, so no
@@ -210,6 +212,54 @@ with a clear remediation message if either is missing or unreadable; pass
 `--no-github` to run without GitHub lookups. `ishiban serve` continues to serve
 the local board cleanly when GitHub App configuration is absent, or when no
 configuration directory can be found.
+
+## Draft a prompt from GitHub issues
+
+Choose **Issue → Prompt** or open `/studio/issues` on the local server. Select
+**Demo data** before opening Studio to try it without connecting to GitHub or
+Lody. **Observatory** returns to the board.
+
+1. In live mode, choose a linked repository that the GitHub App can read.
+   Studio lists up to 50 recently updated open issues. Search by number, title,
+   label or body, or filter by label. Choose a title for a single issue or use
+   the checkboxes to bundle related issues from that repository.
+2. Review each **Issue brief**. Studio checks the latest 20 comments for a
+   combined CodeRabbit plan. The badge indicates when one is available. Check
+   for truncated bodies and stale data before relying on the draft. Studio also
+   says when a listed issue has closed since the list was read.
+3. Choose a recipe and the needed context. Edit **Composed prompt** directly.
+   Skill changes update the opening sentence and preserve manual edits. **Reset
+   template** replaces the draft with the current recipe and context. Studio
+   keeps the draft and branch of each bundle when selecting other issues or
+   repositories, refreshing, switching data sources, or visiting the
+   Observatory. Copy work to keep before closing or reloading the page.
+4. Use **Copy prompt** for the text alone. For a command, choose an agent role
+   or configure the machine, agent and model directly. A role overrides those
+   settings. Only a local project can use a worktree. **Parent session** lists
+   only sessions whose Lody identity is known in this workspace, so another
+   provider's sessions never appear. Child sessions never appear, because Lody
+   rejects nested children. A chosen parent replaces the work context. The
+   command then passes `--parent` and omits `--repo`, `--local-project`,
+   `--worktree` and `--branch`, because the new session reuses the parent's
+   repository, project and branch. **Project**, **Local worktree** and
+   **Branch** are disabled while a parent is chosen, and their earlier choices
+   return when the parent is cleared. The generated prompt also drops its
+   `Branch:` line, and Studio warns when a manual draft still has one. Machine,
+   agent and model settings are still sent, so Lody rejects a machine that
+   differs from the parent's. If a chosen parent disappears, choose it again.
+   Review the branch, parent session and complete command before using **Copy
+   CLI command**.
+
+Studio never starts a session or changes an issue. Running a copied command
+creates a Lody session. Review all issue and comment text first.
+
+**Refresh data** requests new reads. A provider retry delay still applies. When
+a read fails, Studio can display a stale result with a diagnostic category. The
+cache can contain private Markdown. Use a dedicated directory with
+`ishiban serve --cache-directory PATH`. The default is
+`$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. To reset it, stop the server,
+remove `remote-cache.sqlite3` and its `-wal` and `-shm` companions from that
+directory, then restart. The journal and task annotations remain intact.
 
 ## Choose the state directory
 
@@ -665,6 +715,13 @@ received event ID to retry that batch.
   read uses watermark zero and leaves other members unaffected. Clients must
   reject stale or foreign results. These reads do not advance the journal
   cursor or pulse the board.
+- `GET /api/v1/studio/repositories`, `/api/v1/studio/issues`,
+  `/api/v1/studio/issue` and `/api/v1/studio/lody-catalogues` serve the bundled
+  Studio page. They read GitHub and Lody through a disposable cache and change
+  neither. `refresh=1` requests a new read, subject to a provider's retry
+  delay. An unknown repository or issue returns HTTP 404. A failed read returns
+  the last cached data marked `stale`, or HTTP 503 when none is cached. These
+  routes can change with the page.
 - `GET /api/v1/interface-state` returns the browser's decoded density and
   presentation, for example `{"density":"overview","presentation":"panorama"}`.
   Missing, expired or invalid signed cookies return those defaults with HTTP

@@ -25,6 +25,7 @@ from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
+from ishiban.cli_directories import ServeDirectories, working_directory
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
 from ishiban.github_app_config import (
@@ -43,6 +44,7 @@ from ishiban.xdg_paths import (
     STATE_DIRECTORY_PARAMETER,
     STATE_SPEC,
     default_xdg_directory,
+    select_cache_directory,
     select_config_directory,
     select_state_directory,
 )
@@ -103,9 +105,8 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
     )
     if directory is not None:
         return selected
-    try:
-        cwd = pathlib.Path.cwd()
-    except OSError:
+    cwd = working_directory()
+    if cwd is None:
         print(
             "Cannot read the working directory. Skipping the legacy state check.",
             file=sys.stderr,
@@ -272,12 +273,7 @@ async def collect_workspace(
 @app.command
 def serve(
     *,
-    state_directory: typ.Annotated[
-        pathlib.Path | None, STATE_DIRECTORY_PARAMETER
-    ] = None,
-    config_directory: typ.Annotated[
-        pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
-    ] = None,
+    directories: ServeDirectories | None = None,
     port: int = 8765,
     web_root: pathlib.Path | None = None,
 ) -> None:
@@ -293,7 +289,11 @@ def serve(
     cyclopts.ValidationError
         If the collector identity or the browser assets are missing.
     """
-    directory = _command_directory(state_directory, "serve")
+    dirs = directories or ServeDirectories()
+    directory = _command_directory(dirs.state_directory, "serve")
+    resolved_cache_dir = select_cache_directory(
+        dirs.cache_directory, environ=os.environ, command_chain=("serve",)
+    )
     config = workspace_console.read_marker(directory, "serve")
     if config is None:
         message = (
@@ -301,19 +301,22 @@ def serve(
             "'ishiban collect --workspace leynos' before serving the board."
         )
         _validation_error(message)
-    app_kwargs = {
-        "workspace_slug": config.selector,
-        "cookie_secret": load_signing_key(directory),
-        # The builder resolves an omitted directory, so a missing home fails a
-        # GitHub lookup and not the board.
-        "github_transport": functools.partial(
-            build_github_app_transport, config_directory, environ=os.environ
-        ),
-    }
+    signing_key = load_signing_key(directory)
+    # The builder resolves an omitted directory, so a missing home fails a
+    # GitHub lookup and not the board.
+    github_transport = functools.partial(
+        build_github_app_transport, dirs.config_directory, environ=os.environ
+    )
     if web_root is not None:
         _serve_board(
             config,
-            AppConfig(assets=_require_web_root(web_root), **app_kwargs),
+            AppConfig(
+                assets=_require_web_root(web_root),
+                workspace_slug=config.selector,
+                cookie_secret=signing_key,
+                github_transport=github_transport,
+                cache_directory=resolved_cache_dir,
+            ),
             directory,
             port,
         )
@@ -321,7 +324,16 @@ def serve(
     try:
         with packaged_web_root() as assets:
             _serve_board(
-                config, AppConfig(assets=assets, **app_kwargs), directory, port
+                config,
+                AppConfig(
+                    assets=assets,
+                    workspace_slug=config.selector,
+                    cookie_secret=signing_key,
+                    github_transport=github_transport,
+                    cache_directory=resolved_cache_dir,
+                ),
+                directory,
+                port,
             )
     except WebResourceError as error:
         message = str(error)

@@ -525,6 +525,47 @@ Keys, RS256 App JWTs, `ghs_*` installation access tokens, installation IDs, and
 repository URLs remain strictly excluded from diagnostics. The developer guide
 Table 1 and `tests/diagnostic_assertions.py` carry the same allowlist.
 
+### 2026-12-11: Issue-to-Prompt Studio remote-cache diagnostics
+
+The disposable Studio remote cache (`remote-cache.sqlite3`) and read-only
+`/api/v1/studio/*` routes reuse the same fixed redacted category vocabulary and
+register these allowlisted messages:
+
+- `Remote cache reset category=storage` (`ishiban.storage.remote_cache`);
+- `Studio GitHub sync unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|partial|storage|unexpected`
+  (`ishiban.studio_service`); and
+- `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage|unexpected`
+  (`ishiban.studio_service`).
+
+Each failed sync logs one of these once, however many requests share it, and
+even if all of them have left. `unexpected` marks a defect rather than a
+provider failure. Waiting requests still receive that error, and the record
+never includes its text.
+
+The cache also reports rows that it deletes before they expire. These warnings
+carry a fixed reason and at most a row count, never a repository, an App ID or
+a host:
+
+- `Remote cache purged reason=identity` (`ishiban.storage.remote_cache`), when
+  the GitHub App or its host changes;
+- `Remote cache purged reason=eviction rows=<n>`
+  (`ishiban.storage.remote_cache`), when the cache exceeds its issue limit; and
+- `Remote cache purged reason=access_revoked rows=<n>`
+  (`ishiban.studio_github`), when the App loses access to a private repository.
+
+The `partial` category means that at least one installation's selected
+repositories could not be listed. Accessible repositories remain readable.
+
+Studio adds no metrics or traces. The board's constraints apply to it too: one
+local process without a receiver, and identities that must stay out of
+telemetry. [Issue #113](https://github.com/leynos/ishiban/issues/113) tracks
+that work, and [PR #180](https://github.com/leynos/ishiban/pull/180) proposes a
+design.
+
+Issue bodies, CodeRabbit comment text, tokens, keys, and local paths remain
+strictly excluded from diagnostics. The developer guide Table 1 and
+`tests/diagnostic_assertions.py` carry the same allowlist.
+
 ### 2026-12-12: GitHub App batch timing parity
 
 The GitHub App transport retains the earlier GraphQL timing contract at the

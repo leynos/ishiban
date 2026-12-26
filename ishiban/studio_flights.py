@@ -1,0 +1,138 @@
+"""Share one running provider sync between concurrent Studio requests."""
+
+import asyncio
+import dataclasses as dc
+import typing as typ
+
+from sqlalchemy import exc as sa_exc
+
+from ishiban.storage.remote_cache import is_cache_damage
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import logging
+
+    from ishiban.storage.remote_cache import RemoteCacheStore
+    from ishiban.studio_lody import SyncOutcome
+
+
+def _observe(task: asyncio.Task[SyncOutcome]) -> None:
+    """Read a sync's error, for example after its only request was cancelled.
+
+    asyncio reports an unread error with a traceback, which bypasses Studio's
+    redacted diagnostics. Waiting requests still receive the error themselves.
+    """
+    if not task.cancelled():
+        task.exception()
+
+
+def log_failed_sync(
+    logger: logging.Logger, log_prefix: str, task: asyncio.Task[SyncOutcome]
+) -> None:
+    """Log one finished sync's failure, whether or not a request still waits.
+
+    The caller supplies its own logger, because ADR 0011 assigns each message to
+    one owner. For example, ``Studio GitHub sync unavailable category=deadline``.
+    A damaged cache is reported by the read that rebuilds it. Any other error is
+    ``unexpected``. Reading it here silences asyncio's own report, so without a
+    record nobody would learn of it once the last request has left.
+    """
+    if task.cancelled():
+        return
+    error = task.exception()
+    if error is None:
+        category = task.result().error_category
+    elif isinstance(error, sa_exc.SQLAlchemyError | OSError):
+        category = None if is_cache_damage(error) else "storage"
+    else:
+        category = "unexpected"
+    if category is not None:
+        logger.warning("%s category=%s", log_prefix, category)
+
+
+class SyncFlights:
+    """Keep at most one sync per resource while any request waits for it.
+
+    ``StudioService`` owns the only instance. A cancelled request leaves the
+    sync running, so another waiter still receives its result. ``close`` also
+    refuses new syncs, so none can fill a cache that is being discarded.
+    """
+
+    def __init__(self, cache: RemoteCacheStore) -> None:
+        """Bind the watermarks that date each finished sync."""
+        self._cache = cache
+        self._running: dict[tuple[str, str], asyncio.Task[SyncOutcome]] = {}
+        self._is_open = True
+
+    async def run(
+        self,
+        key: tuple[str, str],
+        runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
+        on_end: cabc.Callable[[asyncio.Task[SyncOutcome]], None] = _observe,
+    ) -> SyncOutcome:
+        """Join the sync for a key such as ``("lody_machines", "ws-1")``.
+
+        ``on_end`` runs once for a sync that this call starts. It must read the
+        task's error, as the default does, and must not raise.
+
+        Returns
+        -------
+        SyncOutcome
+            The shared result with the time of the last successful read.
+
+        Raises
+        ------
+        CancelledError
+            If the waiting request is cancelled.
+        InterruptedError
+            If ``close`` stopped the sync, or refused to start it.
+        """
+        # The cache closed under this sync. The request itself goes on.
+        message = "Studio sync stopped with its cache."
+        if not self._is_open:
+            raise InterruptedError(message)
+        task = self._running.get(key)
+        if task is None:
+            task = asyncio.create_task(self._fly(key, runner))
+            task.add_done_callback(on_end)
+            self._running[key] = task
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if not task.cancelled():
+                raise
+            raise InterruptedError(message) from None
+
+    async def close(self) -> None:
+        """Refuse new syncs, then cancel each running one and wait for it."""
+        self._is_open = False
+        tasks = list(self._running.values())
+        self._running.clear()
+        for task in tasks:
+            task.cancel()
+        # A sync may have failed already. Its own waiters receive that error.
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    def reopen(self) -> None:
+        """Admit syncs again once the replacement cache is ready."""
+        self._is_open = True
+
+    async def _fly(
+        self,
+        key: tuple[str, str],
+        runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
+    ) -> SyncOutcome:
+        """Execute one sync and remove its key on completion.
+
+        Returns
+        -------
+        SyncOutcome
+            Completed sync outcome.
+        """
+        try:
+            result = await runner()
+            wm = await self._cache.read_watermark(*key)
+            return dc.replace(result, synced_at=wm.fetched_at if wm else None)
+        finally:
+            if self._running.get(key) is asyncio.current_task():
+                del self._running[key]

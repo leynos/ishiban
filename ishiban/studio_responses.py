@@ -1,0 +1,171 @@
+"""Describe what each Studio read found, without choosing an HTTP status.
+
+For example, ``missing_issue_response`` reports ``absent`` when the provider
+answered and ``unavailable`` when it did not. ``studio_api`` maps both.
+"""
+
+import dataclasses as dc
+import typing as typ
+
+from ishiban.studio_lody import SyncOutcome
+from ishiban.studio_lody_sync import PARTIAL_ACCESS
+
+if typ.TYPE_CHECKING:
+    from ishiban.storage.remote_cache import SyncWatermark
+
+_FRESH_STATUSES = frozenset({"ok", "not_modified"})
+
+
+def cached_outcome(
+    wm: SyncWatermark | None, now: str, *, force: bool
+) -> SyncOutcome | None:
+    """Return a cached or backed-off outcome, or None when a refresh is due.
+
+    Returns
+    -------
+    SyncOutcome or None
+        Reusable outcome respecting provider backoff even when forced.
+    """
+    if wm is None:
+        return None
+    if wm.retry_after_at and now < wm.retry_after_at:
+        is_partial = wm.last_status == PARTIAL_ACCESS
+        return SyncOutcome(
+            freshness="stale",
+            error_category=PARTIAL_ACCESS if is_partial else wm.last_error_category,
+            synced_at=wm.fetched_at,
+        )
+    if force or wm.last_status not in _FRESH_STATUSES:
+        return None
+    if now < wm.expires_at:
+        return SyncOutcome(freshness="cached", synced_at=wm.fetched_at)
+    return None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StudioResponse:
+    """Read-only Studio JSON payload paired with what the read found.
+
+    ``absent`` means that the resource is unknown. ``unavailable`` means that a
+    failed read left nothing to show.
+    """
+
+    payload: dict[str, object]
+    result: typ.Literal["found", "absent", "unavailable"] = "found"
+
+
+def pick_freshness(
+    outcomes: tuple[SyncOutcome | None, ...],
+) -> tuple[str, str | None]:
+    """Combine sync outcomes into one freshness label and optional error code.
+
+    Returns
+    -------
+    tuple[str, str | None]
+        Freshness label and first redacted error category when degraded.
+    """
+    first_freshness = "cached"
+    for item in outcomes:
+        if item is None:
+            continue
+        if item.error_category is not None:
+            return "stale", item.error_category
+        if first_freshness == "cached" and item.freshness != "cached":
+            first_freshness = item.freshness
+    return first_freshness, None
+
+
+def missing_issue_response(
+    outcome: SyncOutcome | None, link_failures: tuple[SyncOutcome, ...] = ()
+) -> StudioResponse:
+    """Tell a failed cold issue lookup from an issue that does not exist.
+
+    Only the lookup decides that. ``link_failures`` qualify the freshness, for
+    example when Lody could not list repositories but GitHub answered.
+
+    Returns
+    -------
+    StudioResponse
+        Empty issue payload marked unavailable or absent.
+    """
+    freshness, category = pick_freshness((outcome, *link_failures))
+    is_unread = outcome is not None and outcome.error_category is not None
+    return StudioResponse(
+        {"freshness": freshness, "errorCategory": category, "issue": None},
+        result="unavailable" if is_unread else "absent",
+    )
+
+
+def studio_response(
+    fields: dict[str, object],
+    outcomes: tuple[SyncOutcome | None, ...],
+    *,
+    is_empty: bool,
+) -> StudioResponse:
+    """Build one :class:`StudioResponse` with its freshness.
+
+    Returns
+    -------
+    StudioResponse
+        JSON payload, unavailable only when a failed read left it empty.
+    """
+    freshness, category = pick_freshness(outcomes)
+    return StudioResponse(
+        payload={
+            "freshness": freshness,
+            "errorCategory": category,
+            "syncedAt": min(
+                (item.synced_at for item in outcomes if item and item.synced_at),
+                default=None,
+            ),
+            **fields,
+        },
+        result="unavailable" if is_empty and category is not None else "found",
+    )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LinkedRepositories:
+    """Repositories that Studio may read, and how well it knows them.
+
+    Lody supplies the links and GitHub supplies the access. For example, a
+    repository missing from ``names`` is absent only if Lody answered.
+    """
+
+    names: frozenset[str]
+    links: SyncOutcome | None
+    access: SyncOutcome | None
+
+    def listable(self, rows: list[dict[str, object]]) -> list[dict[str, object]]:
+        """Keep the cached rows that this workspace may list.
+
+        Judge availability by these rows. The cache also holds issues of other
+        workspaces, which must not make a failed read look answered.
+
+        Returns
+        -------
+        list[dict[str, object]]
+            Rows of the linked repositories, in their given order.
+        """
+        return [row for row in rows if row["repository"] in self.names]
+
+    @property
+    def failures(self) -> tuple[SyncOutcome, ...]:
+        """Failed refreshes, without the sync times of data that they describe."""
+        return tuple(
+            dc.replace(item, synced_at=None)
+            for item in (self.links, self.access)
+            if item is not None and item.error_category is not None
+        )
+
+    def unlisted(self, payload: dict[str, object]) -> StudioResponse:
+        """Answer for a repository outside ``names``.
+
+        Returns
+        -------
+        StudioResponse
+            Absent, or unavailable when Lody could not list the links.
+        """
+        if self.links is None or self.links.error_category is None:
+            return StudioResponse(payload, "absent")
+        return studio_response(payload, (self.links,), is_empty=True)

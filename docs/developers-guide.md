@@ -1090,17 +1090,35 @@ diagnostic.
   views.
 - `cookie_secret`: the signing key for interface-state cookies.
 - `github_transport`: a factory for the GitHub App client that inspector title
-  lookups use. Without it, those lookups report `auth`.
+  lookups and Studio use. Without it, those reads report `auth`.
+- `cache_directory`: the root of Studio's disposable cache. Without it, Studio
+  uses the XDG cache directory.
+- `studio_service`: a ready `StudioService`, which tests supply with scripted
+  readers. Otherwise `create_app` builds one from the other settings.
 
 The `cookie_secret` argument of `create_app` applies only when `AppConfig`
 omits one. `default_cookie_secret(cfg)` returns the configured secret, or
 generates 32 random bytes when it is absent or empty; generated keys do not
-survive a restart. `Lifecycle` receives the `AppPullRequestLookup` and closes
-it at ASGI shutdown, which releases its GitHub connections.
+survive a restart. `Lifecycle(store, readers)` runs
+`store.initialize(migrate=False)` at ASGI startup. At shutdown it closes the
+readers in the order given and then the store, even when one fails to close.
+The readers include `AppPullRequestLookup` and `StudioService`, which release
+their GitHub connections.
 
-Modules in the `composition` architecture group may import the `github` group,
-as they may import `lody` and `storage`, because they build the client. Other
-HTTP modules still receive it through the title reader.
+`ServeDirectories` in `ishiban/cli_directories.py` flattens the
+`--state-directory`, `--config-directory` and `--cache-directory` options of
+`serve`. `working_directory` in the same module returns `None` when the process
+directory no longer exists.
+
+Modules in the `composition` architecture group, including
+`ishiban.cli_directories`, may import the `github` group, as they may import
+`lody`, `storage` and `studio`, because they build the client. Other HTTP
+modules still receive it through the title reader.
+
+Two more groups cover the Studio. `studio` holds its routes, service, provider
+syncs and prompt extraction. `studio_rows` holds only the typed catalogue rows
+and their decoders. `storage` may import `studio_rows` to persist those rows,
+but not `studio`, so the cache cannot reach a provider.
 
 `tests/test_app_composition.py` checks these contracts and the values that
 `ishiban serve` supplies.
@@ -2510,6 +2528,121 @@ Test seams:
   teardown, deadlines and cancellation, where command-response doubles cannot
   exercise the contract.
 
+## Verify Issue Studio
+
+Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
+behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
+catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
+Browser tests call `expectReadOnly` after their interactions, because a
+component can catch a rejected request without failing the test.
+
+Studio reads share the bounded Lody process adapter with the board. They also
+share `AppConfig.github_transport`, the GitHub App client factory. The Studio
+calls it for its first GitHub read, and closes that client at shutdown. Without
+a factory its GitHub reads report `auth`; it never looks for settings itself.
+The Studio service owns its clients and cache for one API worker. See the
+[cache design](studio-remote-cache-design.md).
+
+### Service and cache
+
+- `StudioServiceConfig` names the workspace, cache directory, client factory,
+  Lody reader and clock. Tests replace the last three.
+- `CacheClock` stamps every cache row. Use `read()`, `now_iso()` and
+  `after_iso(seconds)` instead of the system time, so tests can fix the time.
+- `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
+  one App on one host, and drops all GitHub rows when either changes.
+- `put_watermark` writes a watermark in the caller's transaction. Use it with
+  the rows that the watermark describes. `renew_watermark` answers a 304, and
+  returns False when the ETag has gone and the caller must read in full.
+  `put_failed_watermark` records a failure, and drops an ETag that has gone.
+- `SyncFlights` shares one running sync between requests. A request that waits
+  when the cache closes receives an `InterruptedError`. Its `on_end` callback
+  runs once when the sync finishes, even if every request has left.
+  `StudioService` passes `log_failed_sync` there, with its own logger.
+- `LinkedRepositories.listable` selects the cached rows that a workspace may
+  list. Judge availability by those rows, not by everything in the cache.
+- Apply `recovers_cache` to each public read. When SQLite reports a damaged
+  file, it rebuilds the cache once and reads again. It also repeats a read
+  whose cache another request replaced. A lock never discards the cache.
+
+### Lody reader
+
+- `StudioLodyReader._read_catalogue` lists and decodes every workspace-scoped
+  catalogue. `list_machines` stays public for the transport framing tests.
+- `StudioLodyReader._read_dispatch_batch` runs the five catalogue reads
+  concurrently and returns only a complete `LodyCatalogueBatch`.
+- `decode_github_repositories` validates its own envelope, because the
+  repository list has a different shape from the catalogues.
+- `decode_agent_roles` normalizes negative counts and revisions after it has
+  checked the workspace.
+
+### Cache replacement
+
+- `replace_lody_catalogues` and `replace_workspace_repositories` each replace a
+  whole workspace slice in one transaction.
+- `_insert_bounded_rows` applies `MAX_LODY_CATALOGUE_ROWS` to all five
+  catalogues. An oversized snapshot raises `ProtocolError` and rolls back, so
+  the last complete snapshot stays. Never store a truncated one.
+- `_base_catalogue_values` holds the columns shared by machine and agent
+  configuration rows. It takes the typed row, because the two use different ID
+  fields.
+
+### Sync outcomes
+
+- `LodySyncTarget` binds a catalogue's watermark kind to its lifetime.
+  `refreshed_lody_outcome` and `stale_lody_outcome` write the watermark. The
+  failure category comes from `read_failure_category`.
+- `upsert_issues` and `save_issue_detail` return `False` when they keep a
+  private repository's issues out because access is unproven. Each checks
+  access in the transaction that writes. `upsert_issues` checks every
+  repository in the batch, and one refusal keeps the whole batch out. The sync
+  then records a `not_installed` failure without an ETag.
+- An installation check that cannot read every selection is `partial`. Its
+  watermark holds the longest delay that any owner asked for, so later reads
+  wait. A repository of unknown access forces a check before its first read.
+  Proven access clears its `not_installed` failures, but not a rate limit.
+- `github_app_limits.py` recognizes a `RATE_LIMITED` error in an HTTP 200
+  GraphQL response. A complete response that spends the last point is still
+  valid.
+- The conditional list request uses `state=all`. With open issues only, a
+  closure could leave the page unchanged and return `304`.
+- Run `FORGET_ISSUE_SYNC` in the transaction that purges a repository's issues.
+  An ETag that outlives its rows turns the next `304` into an empty list.
+
+### Prompt helpers
+
+`ishiban/issue_prompt.py` holds pure text functions for untrusted Markdown.
+
+- `extract_combined_agent_prompt` returns CodeRabbit's combined prompt from one
+  comment, or `None` when the comment has none.
+- `clean_issue_markdown` prepares an issue body for a prompt.
+- `extract_roadmap_anchors` returns the GIST roadmap numbers in a text.
+
+### Browser boundary
+
+- Read Studio data through `readStudio` in `src/studio-contracts.ts`. It never
+  uses the browser's HTTP cache, rejects a response that is not OK, and decodes
+  the body with the caller's Effect schema.
+- `useRead` in `src/ui/use-studio-read.ts` wraps `readStudio` for a component.
+  It aborts on a change of URL and never returns an older URL's frame.
+- `src/ui/issue-studio/issue-studio.tsx` reads the workspace projections and
+  chooses the repository. `issue-ledger.tsx` reads that repository's issues and
+  owns their filters and selection.
+- `commandParents` in `src/ui/issue-studio/command-parents.ts` offers only
+  sessions whose upstream identity the board proves for the original Lody
+  provider and this workspace. A command copies the upstream ID. The public ID
+  identifies the option in the page, and must never reach a command.
+- `buildLodyCreateCommand` in `src/ui/issue-studio/cli-builder.ts` quotes every
+  value for the shell. With a parent, it omits the work-context flags that Lody
+  rejects.
+- `IssueComposer` owns the parent choice, because the prompt and the command
+  must agree. Pass `branch: null` to `buildStudioPrompt` and
+  `promptBranchMismatch` when a parent supplies the branch.
+- `useComposerMemory` in `src/ui/issue-studio/composer-memory.ts` holds drafts
+  and branches by `bundleKey`: the workspace, the repository and the issues in
+  selection order. They survive navigation, selection changes and the switch
+  between Live and Demo, which keep separate state. A page reload loses them.
+
 ## Duplication review
 
 The React suites in `tests/session-inspector.test.tsx`,
@@ -2556,6 +2689,13 @@ exact membership list. Moving these imports into shared runtime code would
 couple the sweep to the concrete writer. Recheck the whole family whenever a
 member changes. Remove an allowance if its match disappears. It cannot cover
 executable logic.
+
+The Studio adds allowances for matching declarations only. They cover the
+dataclass fields and type imports of `ishiban/api_routes.py`, the constructors
+of `observer_diagnostics.py` and `studio_github.py`, and the imports that
+`tests/studio_support.py` shares with its suites. `tests/studio_support.py`
+owns the shared Studio service, client and reader, so extend it rather than an
+allowance.
 
 The separate [PR #91](https://github.com/leynos/ishiban/pull/91) allowance
 pairs the two storage modules with
@@ -3312,61 +3452,67 @@ therefore emit one transport timing warning and one PR lookup warning. A failed
 native probe and its unavailable retained source can also emit one tracker
 transition warning.
 
-| Owning logger                     | Condition                                                                        | Exact message                                                                                                                                                                                         |
-| --------------------------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ishiban.cached_lody_reads`       | Admission rejects a new key; first capacity warning in the interval              | `Lody metadata unavailable category=capacity`                                                                                                                                                         |
-| `ishiban.cached_lody_reads`       | A later capacity warning reports the rejections suppressed since the previous    | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                                                                          |
-| `ishiban.cached_lody_reads`       | A load raises `TimeoutError`                                                     | `Lody metadata unavailable category=deadline`                                                                                                                                                         |
-| `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                      | `Lody metadata unavailable category=protocol`                                                                                                                                                         |
-| `ishiban.cached_lody_reads`       | A load raises `OSError`                                                          | `Lody metadata unavailable category=cli`                                                                                                                                                              |
-| `ishiban.session_show`            | `session show` returns an `ok` value other than true                             | `Lody metadata unavailable category=negative`                                                                                                                                                         |
-| `ishiban.board_api`               | A board owner batch cannot be read                                               | `operation=session_binding.owners category=storage_unavailable surface=<surface> batch_size=<n> workspace_tag=<tag>`                                                                                  |
-| `ishiban.session_reads`           | An agent GET fails to read its initial projection                                | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
-| `ishiban.session_reads`           | A single-session activity GET fails in storage                                   | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
-| `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                      | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                            |
-| `ishiban.session_reads`           | The session registry cannot resolve ownership due to a storage failure           | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                |
-| `ishiban.session_reads`           | A generation or projection check fails                                           | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                      |
-| `ishiban.session_reads`           | The owner read exceeds its deadline                                              | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                 |
-| `ishiban.session_reads`           | An owner reader raises an operating system error                                 | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                        |
-| `ishiban.session_reads`           | An owner reader reports a protocol or decoding failure                           | `operation=session_read category=protocol provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                   |
-| `ishiban.session_recency_api`     | A projection read raises `StorageUnavailableError`                               | `Session recency unavailable category=storage`                                                                                                                                                        |
-| `ishiban.pull_request_details`    | A GitHub lookup raises `TimeoutError`                                            | `PR titles unavailable category=deadline`                                                                                                                                                             |
-| `ishiban.pull_request_details`    | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`                  | `PR titles unavailable category=protocol`                                                                                                                                                             |
-| `ishiban.pull_request_details`    | A GitHub lookup raises `OSError`                                                 | `PR titles unavailable category=cli`                                                                                                                                                                  |
-| `ishiban.pull_request_details`    | GitHub App configuration, PEM mode, or token authentication fails                | `PR titles unavailable category=auth`                                                                                                                                                                 |
-| `ishiban.pull_request_details`    | No active GitHub App installation covers the requested owner                     | `PR titles unavailable category=not_installed`                                                                                                                                                        |
-| `ishiban.pull_request_details`    | GitHub installation rate limit is exceeded                                       | `PR titles unavailable category=rate_limited`                                                                                                                                                         |
-| `ishiban.pull_request_details`    | GitHub HTTPS endpoint returns an HTTP or transport failure                       | `PR titles unavailable category=http`                                                                                                                                                                 |
-| `ishiban.pull_request_details`    | The adapter reports a partial result                                             | `PR titles incomplete category=partial`                                                                                                                                                               |
-| `ishiban.github_pr`               | A GitHub PR batch raises `TimeoutError`                                          | `GitHub PR lookup unavailable category=deadline`                                                                                                                                                      |
-| `ishiban.github_pr`               | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`                | `GitHub PR lookup unavailable category=protocol`                                                                                                                                                      |
-| `ishiban.github_pr`               | A GitHub PR batch raises `OSError`                                               | `GitHub PR lookup unavailable category=cli`                                                                                                                                                           |
-| `ishiban.github_pr`               | GitHub App configuration, PEM mode, or token authentication fails                | `GitHub PR lookup unavailable category=auth`                                                                                                                                                          |
-| `ishiban.github_pr`               | No active GitHub App installation covers the requested owner                     | `GitHub PR lookup unavailable category=not_installed`                                                                                                                                                 |
-| `ishiban.github_pr`               | GitHub installation rate limit is exceeded                                       | `GitHub PR lookup unavailable category=rate_limited`                                                                                                                                                  |
-| `ishiban.github_pr`               | GitHub HTTPS endpoint returns an HTTP or transport failure                       | `GitHub PR lookup unavailable category=http`                                                                                                                                                          |
-| `ishiban.github_pr`               | The lookup reports a partial result                                              | `GitHub PR lookup incomplete category=partial`                                                                                                                                                        |
-| `ishiban.github_app_transport`    | A GitHub App GraphQL batch completes, is cancelled, is partial, or fails         | `operation=github_transport command_class=graphql deadline_class=45s outcome=<ok\|partial\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|cli\|error> elapsed_ms=<0..60000>` |
-| `ishiban.github_app_transport`    | GitHub refuses a request because of a rate limit                                 | `operation=github_transport event=rate_limited retry_after_seconds=<unknown\|0..999999> remaining=<unknown\|0..999999>`                                                                               |
-| `ishiban.github_app_transport`    | The one attempt after a rejected token ends (`ok` at DEBUG, `cancelled` at INFO) | `operation=github_transport event=token_retry attempt=2 outcome=<ok\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|error>`                                                  |
-| `ishiban.collector`               | A primary base ref is classified without a repository default branch             | `PR target default branch unavailable category=fallback`                                                                                                                                              |
-| `ishiban.collector`               | A shared default-branch read raises `OperationalError`                           | `Shared default branches unavailable category=storage`                                                                                                                                                |
-| `ishiban.collector`               | A shared default-branch write raises `OperationalError`                          | `Shared default branches not saved category=storage`                                                                                                                                                  |
-| `ishiban.inspector_api`           | A shared default-branch read raises `OperationalError`                           | `PR target defaults unavailable category=storage`                                                                                                                                                     |
-| `ishiban.background_tasks`        | An automation read fails or its daemon is unavailable                            | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                                                                                      |
-| `ishiban.background_schedule`     | A schedule read fails                                                            | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                                                                                     |
-| `ishiban.background_schedule`     | A checkpoint or verification is invalidated                                      | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                                                                         |
-| `ishiban.background_schedule`     | A standalone scan exceeds retained match bounds                                  | `Background schedule scan discarded category=capacity`                                                                                                                                                |
-| `ishiban.background_state`        | A previously available source becomes unavailable                                | `Background source unavailable category=<automation\|schedule>`                                                                                                                                       |
-| `ishiban.live_background_probe`   | A bounded sweep has failed or unusable status reads                              | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                                                                            |
-| `ishiban.observer_diagnostics`    | A Lody diagnostic record was absorbed                                            | `Lody observer error: <bounded headline>; still following the observer.`                                                                                                                              |
-| `ishiban.observer_diagnostics`    | A diagnostic health write raises `OperationalError`                              | `Observer diagnostic health unavailable; continuing.`                                                                                                                                                 |
-| `ishiban.observer_backoff`        | Lody refused the observer and a reconnect delay was chosen                       | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
-| `ishiban.stale_active_scheduler`  | A stale-active sweep could not reach storage                                     | `Stale-active reconciliation storage unavailable; retrying.`                                                                                                                                          |
-| `ishiban.stale_active_reconciler` | A stale-active sweep completed (INFO, one per sweep)                             | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
-| `ishiban.activity_enrichment`     | A collector enrichment sweep completed (INFO, one per non-empty sweep)           | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
-| `ishiban.session_status`          | A confirmed-idle status probe failed or returned unusable facts                  | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
-| `ishiban.collector`               | An auxiliary collector task ended with an unexpected exception                   | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                                                                                    |
+| Owning logger                     | Condition                                                                         | Exact message                                                                                                                                                                                         |
+| --------------------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ishiban.cached_lody_reads`       | Admission rejects a new key; first capacity warning in the interval               | `Lody metadata unavailable category=capacity`                                                                                                                                                         |
+| `ishiban.cached_lody_reads`       | A later capacity warning reports the rejections suppressed since the previous     | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                                                                          |
+| `ishiban.cached_lody_reads`       | A load raises `TimeoutError`                                                      | `Lody metadata unavailable category=deadline`                                                                                                                                                         |
+| `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                       | `Lody metadata unavailable category=protocol`                                                                                                                                                         |
+| `ishiban.cached_lody_reads`       | A load raises `OSError`                                                           | `Lody metadata unavailable category=cli`                                                                                                                                                              |
+| `ishiban.session_show`            | `session show` returns an `ok` value other than true                              | `Lody metadata unavailable category=negative`                                                                                                                                                         |
+| `ishiban.board_api`               | A board owner batch cannot be read                                                | `operation=session_binding.owners category=storage_unavailable surface=<surface> batch_size=<n> workspace_tag=<tag>`                                                                                  |
+| `ishiban.session_reads`           | An agent GET fails to read its initial projection                                 | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
+| `ishiban.session_reads`           | A single-session activity GET fails in storage                                    | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
+| `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                       | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                            |
+| `ishiban.session_reads`           | The session registry cannot resolve ownership due to a storage failure            | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                |
+| `ishiban.session_reads`           | A generation or projection check fails                                            | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                      |
+| `ishiban.session_reads`           | The owner read exceeds its deadline                                               | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                 |
+| `ishiban.session_reads`           | An owner reader raises an operating system error                                  | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                        |
+| `ishiban.session_reads`           | An owner reader reports a protocol or decoding failure                            | `operation=session_read category=protocol provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                   |
+| `ishiban.session_recency_api`     | A projection read raises `StorageUnavailableError`                                | `Session recency unavailable category=storage`                                                                                                                                                        |
+| `ishiban.pull_request_details`    | A GitHub lookup raises `TimeoutError`                                             | `PR titles unavailable category=deadline`                                                                                                                                                             |
+| `ishiban.pull_request_details`    | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`                   | `PR titles unavailable category=protocol`                                                                                                                                                             |
+| `ishiban.pull_request_details`    | A GitHub lookup raises `OSError`                                                  | `PR titles unavailable category=cli`                                                                                                                                                                  |
+| `ishiban.pull_request_details`    | GitHub App configuration, PEM mode, or token authentication fails                 | `PR titles unavailable category=auth`                                                                                                                                                                 |
+| `ishiban.pull_request_details`    | No active GitHub App installation covers the requested owner                      | `PR titles unavailable category=not_installed`                                                                                                                                                        |
+| `ishiban.pull_request_details`    | GitHub installation rate limit is exceeded                                        | `PR titles unavailable category=rate_limited`                                                                                                                                                         |
+| `ishiban.pull_request_details`    | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `PR titles unavailable category=http`                                                                                                                                                                 |
+| `ishiban.pull_request_details`    | The adapter reports a partial result                                              | `PR titles incomplete category=partial`                                                                                                                                                               |
+| `ishiban.github_pr`               | A GitHub PR batch raises `TimeoutError`                                           | `GitHub PR lookup unavailable category=deadline`                                                                                                                                                      |
+| `ishiban.github_pr`               | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`                 | `GitHub PR lookup unavailable category=protocol`                                                                                                                                                      |
+| `ishiban.github_pr`               | A GitHub PR batch raises `OSError`                                                | `GitHub PR lookup unavailable category=cli`                                                                                                                                                           |
+| `ishiban.github_pr`               | GitHub App configuration, PEM mode, or token authentication fails                 | `GitHub PR lookup unavailable category=auth`                                                                                                                                                          |
+| `ishiban.github_pr`               | No active GitHub App installation covers the requested owner                      | `GitHub PR lookup unavailable category=not_installed`                                                                                                                                                 |
+| `ishiban.github_pr`               | GitHub installation rate limit is exceeded                                        | `GitHub PR lookup unavailable category=rate_limited`                                                                                                                                                  |
+| `ishiban.github_pr`               | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `GitHub PR lookup unavailable category=http`                                                                                                                                                          |
+| `ishiban.github_pr`               | The lookup reports a partial result                                               | `GitHub PR lookup incomplete category=partial`                                                                                                                                                        |
+| `ishiban.github_app_transport`    | A GitHub App GraphQL batch completes, is cancelled, is partial, or fails          | `operation=github_transport command_class=graphql deadline_class=45s outcome=<ok\|partial\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|cli\|error> elapsed_ms=<0..60000>` |
+| `ishiban.github_app_transport`    | GitHub refuses a request because of a rate limit                                  | `operation=github_transport event=rate_limited retry_after_seconds=<unknown\|0..999999> remaining=<unknown\|0..999999>`                                                                               |
+| `ishiban.github_app_transport`    | The one attempt after a rejected token ends (`ok` at DEBUG, `cancelled` at INFO)  | `operation=github_transport event=token_retry attempt=2 outcome=<ok\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|error>`                                                  |
+| `ishiban.collector`               | A primary base ref is classified without a repository default branch              | `PR target default branch unavailable category=fallback`                                                                                                                                              |
+| `ishiban.collector`               | A shared default-branch read raises `OperationalError`                            | `Shared default branches unavailable category=storage`                                                                                                                                                |
+| `ishiban.collector`               | A shared default-branch write raises `OperationalError`                           | `Shared default branches not saved category=storage`                                                                                                                                                  |
+| `ishiban.inspector_api`           | A shared default-branch read raises `OperationalError`                            | `PR target defaults unavailable category=storage`                                                                                                                                                     |
+| `ishiban.background_tasks`        | An automation read fails or its daemon is unavailable                             | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                                                                                      |
+| `ishiban.background_schedule`     | A schedule read fails                                                             | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                                                                                     |
+| `ishiban.background_schedule`     | A checkpoint or verification is invalidated                                       | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                                                                         |
+| `ishiban.background_schedule`     | A standalone scan exceeds retained match bounds                                   | `Background schedule scan discarded category=capacity`                                                                                                                                                |
+| `ishiban.background_state`        | A previously available source becomes unavailable                                 | `Background source unavailable category=<automation\|schedule>`                                                                                                                                       |
+| `ishiban.live_background_probe`   | A bounded sweep has failed or unusable status reads                               | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                                                                            |
+| `ishiban.observer_diagnostics`    | A Lody diagnostic record was absorbed                                             | `Lody observer error: <bounded headline>; still following the observer.`                                                                                                                              |
+| `ishiban.observer_diagnostics`    | A diagnostic health write raises `OperationalError`                               | `Observer diagnostic health unavailable; continuing.`                                                                                                                                                 |
+| `ishiban.observer_backoff`        | Lody refused the observer and a reconnect delay was chosen                        | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
+| `ishiban.stale_active_scheduler`  | A stale-active sweep could not reach storage                                      | `Stale-active reconciliation storage unavailable; retrying.`                                                                                                                                          |
+| `ishiban.stale_active_reconciler` | A stale-active sweep completed (INFO, one per sweep)                              | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
+| `ishiban.activity_enrichment`     | A collector enrichment sweep completed (INFO, one per non-empty sweep)            | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
+| `ishiban.session_status`          | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
+| `ishiban.collector`               | An auxiliary collector task ended with an unexpected exception                    | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                                                                                    |
+| `ishiban.storage.remote_cache`    | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                                                                                                                 |
+| `ishiban.storage.remote_cache`    | The GitHub App or its host changed, so the cache forgot its GitHub rows           | `Remote cache purged reason=identity`                                                                                                                                                                 |
+| `ishiban.storage.remote_cache`    | The cache evicted its least recently used issues                                  | `Remote cache purged reason=eviction rows=<n>`                                                                                                                                                        |
+| `ishiban.studio_github`           | The App lost a private repository, so its cached text was deleted                 | `Remote cache purged reason=access_revoked rows=<n>`                                                                                                                                                  |
+| `ishiban.studio_service`          | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
+| `ishiban.studio_service`          | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
