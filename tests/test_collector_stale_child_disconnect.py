@@ -25,6 +25,7 @@ from lody_process_support import (
     tracked_fake_lody_children,
     wait_for_targeted_start,
 )
+from quiet_poll_support import VirtualTime
 from storage_support import opened_store
 
 from ishiban import collector as observation
@@ -114,6 +115,7 @@ async def _collector_with_stale_session(
             executable=str(executable),
             github=False,
             sleep=_hold_catalogue_refresh,
+            poll_pacer=VirtualTime().pacer(),
             background_reader=mock.AsyncMock(return_value=BackgroundTaskLookup()),
         ),
     )
@@ -159,7 +161,7 @@ async def test_collector_reaps_inflight_targeted_child_before_new_generation(
                     if event.phase == "exit" and is_targeted_observe(event, executable)
                 ]
                 assert len(targeted) == 1, (
-                    "The stale-active sweep must own exactly one targeted child."
+                    "The stale-active poll must own exactly one targeted child."
                 )
                 assert targeted[0].exit_code is not None, (
                     "The in-flight targeted child must exit before generation restart."

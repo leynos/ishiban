@@ -229,7 +229,7 @@ def test_unlisted_framework_is_rejected(module: str) -> None:
         "session_reads",
         "session_read_fence",
         "provider_sweep",
-        "native_sweep_batch",
+        "native_probe",
         "activity_resolution",
         "session_read_results",
     ],

@@ -57,6 +57,8 @@ prefixes = [
   "ishiban.enrichment_families",
   "ishiban.health_projection",
   "ishiban.public_projection",
+  "ishiban.quiet_queue",
+  "ishiban.quiet_selection",
   "ishiban.runtime_evidence",
   "ishiban.stale_active_candidates",
   "ishiban.turn_fields",
@@ -633,7 +635,7 @@ allowed = [
 
 [[tool.hecate.groups]]
 name = "native_sweep"
-prefixes = ["ishiban.native_sweep_batch"]
+prefixes = ["ishiban.native_probe"]
 allowed = ["native_sweep", "domain", "reads", "tasks", "diagnostics", "integration"]
 
 [[tool.hecate.groups]]
@@ -682,12 +684,12 @@ prefixes = [
   "ishiban.collector_catalogue",
   "ishiban.collector_defaults",
   "ishiban.collector_enrichment",
+  "ishiban.collector_polls",
   "ishiban.collector_publication",
   "ishiban.collector_wiring",
   "ishiban.enrichment_idle",
   "ishiban.enrichment_readers",
   "ishiban.enrichment_selection",
-  "ishiban.enrichment_sidecar",
   "ishiban.enrichment_sweep",
   "ishiban.session_read_diagnostics",
   "ishiban.enrichment_sweep_logging",
@@ -698,14 +700,18 @@ prefixes = [
   "ishiban.observer_backoff",
   "ishiban.observer_generation",
   "ishiban.pull_request_details",
+  "ishiban.poll_admission",
+  "ishiban.quiet_polls",
+  "ishiban.read_pacer",
   "ishiban.session_agent",
   "ishiban.session_show",
   "ishiban.session_status",
   "ishiban.session_status_decode",
+  "ishiban.shared_admission",
+  "ishiban.source_budgets",
   "ishiban.source_workers",
   "ishiban.stale_active_diagnostics",
   "ishiban.stale_active_reconciler",
-  "ishiban.stale_active_scheduler",
 ]
 allowed = [
   "integration",

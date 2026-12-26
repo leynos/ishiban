@@ -1,0 +1,145 @@
+"""Read the live sessions that the collector may poll, without the archive.
+
+A workspace keeps every archived session, so decoding a full snapshot for each
+scan would cost far more than the few hundred live rows. This adapter filters
+in SQLite and returns typed facts for ``ishiban.quiet_selection``. It holds the
+rule that archived and removed sessions are never polled, and performs no
+writes. ``ishiban.quiet_selection`` holds every other rule of eligibility.
+"""
+
+import datetime as dt
+import typing as typ
+
+import sqlalchemy as sa
+
+from ishiban.quiet_selection import QuietRow
+from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.storage.models import sessions, settled_sessions, source_events
+from ishiban.storage.projection_evidence import projection_evidence
+from ishiban.storage.serialization import decode_object, optional_string_field
+from ishiban.storage.session_activity import activity_key, session_activity
+
+if typ.TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+    from ishiban.quiet_queue import SessionActivity
+
+
+def _received_ms(value: str | None) -> float | None:
+    """Convert a journal receipt time to epoch milliseconds.
+
+    Returns
+    -------
+    float or None
+        None without a usable time.
+    """
+    try:
+        return dt.datetime.fromisoformat(value or "").timestamp() * 1000
+    except ValueError:
+        return None
+
+
+def quiet_row(
+    row: dict[str, object],
+    settled_key: str | None = None,
+    changed_at: str | None = None,
+) -> QuietRow | None:
+    """Decode one stored projection into polling facts.
+
+    ``settled_key`` is the activity that last had a final answer, if any, and
+    ``changed_at`` the receipt time of the last journalled execution event.
+
+    Returns
+    -------
+    QuietRow or None
+        None for a row without a usable session ID.
+    """
+    session_id = optional_string_field(row, "sessionId")
+    if not session_id:
+        return None
+    evidence = projection_evidence(row)
+    sources = row.get("backgroundTaskSources")
+    activity = session_activity(row)
+    return QuietRow(
+        provider=optional_string_field(row, "providerInstance") or LEGACY_PROVIDER,
+        session_id=session_id,
+        activity=activity,
+        evidence=evidence,
+        stage=optional_string_field(row, "stage"),
+        has_background_work=isinstance(sources, list)
+        and "native_background" in sources,
+        is_settled=settled_key == activity_key(activity),
+        changed_at=_received_ms(changed_at),
+    )
+
+
+def _is_live(workspace_id: str) -> sa.ColumnElement[bool]:
+    """Match the sessions of one workspace that a poll may read.
+
+    Returns
+    -------
+    ColumnElement
+        False in SQL for an archived or removed session.
+    """
+    projection = sessions.c.projection_json
+    return sa.and_(
+        sessions.c.workspace_id == workspace_id,
+        sa.func.json_extract(projection, "$.archived").is_not(sa.true()),
+        sa.func.json_extract(projection, "$.removed").is_not(sa.true()),
+    )
+
+
+async def load_live_activity(
+    engine: AsyncEngine, workspace_id: str, session_id: str
+) -> SessionActivity | None:
+    """Read one session's activity again after a poll has waited for its turn.
+
+    Returns
+    -------
+    SessionActivity or None
+        None once the session is archived, removed or absent.
+    """
+    query = sa.select(sessions.c.projection_json).where(
+        _is_live(workspace_id), sessions.c.session_id == session_id
+    )
+    async with engine.connect() as connection:
+        stored = (await connection.execute(query)).scalar_one_or_none()
+    return None if stored is None else session_activity(decode_object(stored))
+
+
+async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietRow]:
+    """Load every session that is neither archived nor removed.
+
+    Returns
+    -------
+    list[QuietRow]
+        Typed facts in session order.
+    """
+    query = (
+        sa
+        .select(
+            sessions.c.projection_json,
+            settled_sessions.c.activity_key,
+            source_events.c.received_at,
+        )
+        .outerjoin(
+            settled_sessions,
+            sa.and_(
+                settled_sessions.c.workspace_id == sessions.c.workspace_id,
+                settled_sessions.c.session_id == sessions.c.session_id,
+            ),
+        )
+        .outerjoin(
+            source_events,
+            source_events.c.id
+            == sa.func.json_extract(
+                sessions.c.projection_json, "$.lastActivityEventId"
+            ),
+        )
+        .where(_is_live(workspace_id))
+        .order_by(sessions.c.session_id)
+    )
+    async with engine.connect() as connection:
+        stored = (await connection.execute(query)).all()
+    rows = (quiet_row(decode_object(value), *facts) for value, *facts in stored)
+    return [row for row in rows if row is not None]

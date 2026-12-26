@@ -3,8 +3,7 @@
 ``ishiban.background_schedule`` and ``ishiban.background_tasks`` use the
 fixed source and failure labels. ``ishiban.native_status_reader`` classifies
 failures with the same categories from ``ishiban.read_failure`` but does not
-log; ``ishiban.native_sweep_batch`` aggregates those outcomes and emits one
-warning per category for each sweep.
+log; ``ishiban.native_probe`` emits one warning for a failed probe.
 """
 
 import typing as typ

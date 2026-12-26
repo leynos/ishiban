@@ -11,6 +11,7 @@ from unittest import mock
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from quiet_poll_support import shared_permits
 from storage_support import opened_store
 from test_observation_ports import MemorySource
 
@@ -92,7 +93,7 @@ async def test_injected_source_only_starts_refresh(
         monkeypatch.setattr("ishiban.collector.read_background_tasks", probe)
         worker = Collector.primary(store, "selector", options=options)
         worker.generation = await store.begin_generation()
-        with mock.patch("ishiban.collector.source_tasks") as sweeps:
+        with mock.patch("ishiban.collector.observed_task") as sweeps:
             async with asyncio.TaskGroup() as tasks:
                 follow = tasks.create_task(worker._follow())
                 await asyncio.wait_for(refreshed.wait(), timeout=3)
@@ -127,9 +128,9 @@ async def test_reader_resources_belong_to_one_collector(tmp_path: Path) -> None:
         assert first.live_background.tracker is first.background_tasks, (
             "Use shared membership."
         )
-        assert first.live_background.semaphore is first.lody_semaphore, (
-            "Budget native reads."
-        )
+        assert first.lody_semaphore is shared_permits(
+            first.live_background.semaphore
+        ), "Budget native reads."
         assert first.activity_enrichment.semaphore is first.lody_semaphore, (
             "Budget enrichment."
         )
@@ -177,8 +178,7 @@ async def test_source_tasks_match_reader_availability_and_policy(
         expected = [worker._refresh.__qualname__]
         if mode == "default":
             expected.extend([
-                "run_live_sweeps",
-                worker.stale_active.run_forever.__qualname__,
+                worker.polls.run.__qualname__,
                 worker.activity_enrichment.run_forever.__qualname__,
             ])
         tasks = worker._source_tasks(None, SourceHealth())

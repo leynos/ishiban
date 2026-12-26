@@ -10,6 +10,7 @@ original bytes so the journal can preserve provenance.
 
 import contextlib
 import dataclasses as dc
+import re
 import typing as typ
 
 import msgspec
@@ -24,6 +25,25 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.observation import CataloguePage
+
+# ``observer_error_summary`` cuts the headline at its first parenthesis, so only
+# its own allowlisted suffix can match here.
+_RATE_LIMITED = re.compile(
+    r" \((?:HTTP 429(?:, [a-z_]+)?|(?:HTTP \d{3}, )?rate_limited)\)\Z"
+)
+
+
+def _diagnostic(summary: str) -> observation.SourceDiagnostic:
+    """Mark a sanitized Lody headline that reports a rate limit.
+
+    Returns
+    -------
+    observation.SourceDiagnostic
+        For example, an ``HTTP 429`` suffix sets ``is_rate_limited``.
+    """
+    return observation.SourceDiagnostic(
+        summary, is_rate_limited=_RATE_LIMITED.search(summary) is not None
+    )
 
 
 async def _translated(
@@ -41,7 +61,7 @@ async def _translated(
     async for line in lines:
         summary = observer_error_summary(line)
         if summary is not None:
-            yield observation.SourceDiagnostic(summary)
+            yield _diagnostic(summary)
             continue
         event = decode_event(line, workspace_id, position)
         yield observation.Observation(

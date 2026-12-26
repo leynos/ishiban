@@ -2,7 +2,7 @@
 
 ``ishiban.background_policy`` classifies verified machine presence, and this
 read boundary translates Lody's wire payload into that domain policy.
-``ishiban.native_sweep_batch`` is the only caller of
+``ishiban.native_probe`` is the only caller of
 ``read_native_status_outcome`` and owns the aggregate warning for each fixed
 failure category, so this module never logs per-session failure detail.
 """
@@ -75,7 +75,7 @@ async def read_native_status_outcome(
 ) -> NativeStatusOutcome:
     """Read one bounded native status without logging session-specific failures.
 
-    The bounded sweep batch owns failure logging, so a direct read returns its
+    The native probe owns failure logging, so a direct read returns its
     fixed category to the caller instead of emitting a per-session warning.
 
     Returns

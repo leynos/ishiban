@@ -1,0 +1,353 @@
+"""Run quiet polls from stored sessions to real ``lody`` processes."""
+
+import asyncio
+import dataclasses as dc
+import typing as typ
+from unittest import mock
+
+import msgspec
+import pytest
+import storage_support
+from lody_process_support import create_fake_lody
+from quiet_poll_support import VirtualTime
+from sqlalchemy import event as sql_event
+from test_collector_upstream_backoff import _exiting_lody
+
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_polls import PollGeneration
+from ishiban.domain import CatalogueEntry
+from ishiban.live_background_probe import epoch_ms
+from ishiban.quiet_polls import RATE_LIMIT_PAUSE_SECONDS
+from ishiban.quiet_queue import BASE_WAIT_SECONDS, PollKind, PollOutcome
+from ishiban.quiet_selection import quiet_seconds
+from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
+from ishiban.storage import Store
+from ishiban.storage.poll_facts import PollFacts
+from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
+from ishiban.task_ownership import cancel_and_reap
+
+if typ.TYPE_CHECKING:
+    import pathlib
+
+    from ishiban.domain import NativeUpdate
+
+HOUR_MS = 3_600_000
+HOUR_SECONDS = 3600
+REFRESH_INTERVAL_SECONDS = 300
+# One status answer that shows background work for whichever session is asked.
+STATUS_RESPONSE = """
+import json
+payload = json.dumps({
+    "ok": True,
+    "sessionId": args[-1],
+    "status": {"type": "idle"},
+    "liveStatus": {"state": "running", "source": "machine"},
+    "activeTurn": None,
+})
+"""
+
+
+def _entry(session_id: str, *, archived: bool = False) -> CatalogueEntry:
+    """Build an unmerged session whose last message is an hour old.
+
+    Returns
+    -------
+    CatalogueEntry
+        A complete catalogue row.
+    """
+    return CatalogueEntry(
+        session_id=session_id,
+        machine_id="m1",
+        title=session_id,
+        archived=archived,
+        repo_full_name=None,
+        branch_name=None,
+        pull_requests=[],
+        stage="building",
+        stage_reason="No pull request",
+        last_message_at=epoch_ms() - HOUR_MS,
+    )
+
+
+async def _seed(
+    store: Store, entries: dict[str, CatalogueEntry], *, first_sequence: int = 1
+) -> None:
+    """Store sessions that were last observed idle."""
+    for sequence, (session_id, entry) in enumerate(
+        entries.items(), start=first_sequence
+    ):
+        session = msgspec.structs.replace(
+            storage_support.observed_session(state="idle"), session_id=session_id
+        )
+        event = msgspec.structs.replace(
+            storage_support.envelope(
+                sequence, options=storage_support.EventOptions(session=session)
+            ),
+            session_id=session_id,
+        )
+        await store.ingest(event, 1)
+        await store.catalogue(entry, 1)
+
+
+@pytest.mark.asyncio
+async def test_archived_and_removed_sessions_never_leave_storage(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The scan drops these rows before any rule or reader sees them."""
+    entries = {
+        key: _entry(key, archived=key == "old") for key in ("gone", "live", "old")
+    }
+    async with storage_support.opened_store(tmp_path) as store:
+        await store.begin_generation()
+        await _seed(store, entries)
+        removal = msgspec.structs.replace(
+            storage_support.envelope(
+                4,
+                options=storage_support.EventOptions(event_type="session.removed"),
+            ),
+            session_id="gone",
+        )
+        await store.ingest(removal, 1)
+        engine = store.registry.engine
+        rows = await load_quiet_rows(engine, "w1")
+        live = [key for key in entries if await load_live_activity(engine, "w1", key)]
+    assert [row.session_id for row in rows] == ["live"], "Scan live sessions only."
+    assert live == ["live"], "The check before a process must agree with the scan."
+
+
+async def _poll_until_saved(
+    collector: Collector, expected: frozenset[str]
+) -> list[tuple[str, bool]]:
+    """Run the collector's queue until every expected session is committed.
+
+    Returns
+    -------
+    list of tuple
+        Each session offered to storage, and whether storage accepted it.
+    """
+    offered: list[tuple[str, bool]] = []
+    is_done = asyncio.Event()
+
+    async def persist(update: NativeUpdate) -> bool:
+        """Commit through the collector's own fence and record the order.
+
+        Returns
+        -------
+        bool
+            Whether the collector accepted the update.
+        """
+        has_saved = await collector._persist_catalogue_entry(update)
+        offered.append((update.entry.session_id, has_saved))
+        if expected <= {session_id for session_id, _ in offered}:
+            is_done.set()
+        return has_saved
+
+    generation = PollGeneration(
+        number=collector.generation,
+        persist_native=persist,
+        readers=collector._observer.readers,
+    )
+    polls = asyncio.create_task(collector.polls.run(generation))
+    try:
+        async with asyncio.timeout(20):
+            await is_done.wait()
+    finally:
+        await cancel_and_reap((polls,))
+    return offered
+
+
+@pytest.mark.asyncio
+async def test_a_collector_polls_live_sessions_one_at_a_time(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Quiet sessions reach the CLI in order and their answers reach storage."""
+    executable, calls = create_fake_lody(tmp_path / "bin", STATUS_RESPONSE)
+    entries = {
+        "a": _entry("a"),
+        "b": _entry("b"),
+        "old": _entry("old", archived=True),
+    }
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = Collector.primary(
+            store,
+            "w1",
+            options=CollectorOptions(
+                github=False,
+                executable=str(executable),
+                poll_pacer=VirtualTime().pacer(),
+            ),
+        )
+        collector.generation = await store.begin_generation()
+        await _seed(store, entries)
+        collector.live_background.note_catalogue(entries)
+        offered = await _poll_until_saved(collector, frozenset({"a", "b"}))
+        rows = await load_quiet_rows(store.registry.engine, "w1")
+    assert offered == [("a", True), ("b", True)], "Commit each answer once, in order."
+    assert all(row.has_background_work for row in rows), "The board shows the work."
+    assert "old" not in calls.read_text("utf-8"), "Never ask about archived work."
+
+
+@pytest.mark.asyncio
+async def test_a_refused_observer_pauses_the_collectors_queue(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Lody's HTTP 429 record stops optional reads across the reconnect."""
+    time = VirtualTime()
+    is_waiting = asyncio.Event()
+
+    async def hold(delay: float) -> None:
+        """Hold the collector at its reconnect wait, and at every refresh."""
+        if delay != REFRESH_INTERVAL_SECONDS:
+            is_waiting.set()
+        await asyncio.Event().wait()
+
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'refused.sqlite3'}", "workspace")
+    await store.initialize()
+    try:
+        collector = Collector.primary(
+            store,
+            "workspace",
+            options=CollectorOptions(
+                github=False,
+                executable=str(_exiting_lody(tmp_path, has_error=True)),
+                sleep=hold,
+                poll_pacer=time.pacer(),
+            ),
+        )
+        running = asyncio.create_task(collector.run())
+        try:
+            async with asyncio.timeout(20):
+                await is_waiting.wait()
+        finally:
+            await cancel_and_reap((running,))
+    finally:
+        await store.close()
+    pacer = collector.polls.poller.pacer
+    time.now += READ_INTERVAL_SECONDS
+    assert not pacer.try_start(), "The pause outlasts the normal interval."
+    time.now += RATE_LIMIT_PAUSE_SECONDS
+    assert pacer.try_start(), "The queue resumes after the pause."
+
+
+@pytest.mark.asyncio
+async def test_a_settled_unknown_is_not_read_after_a_restart(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second collector on the same journal keeps the final answer."""
+    time = VirtualTime()
+
+    async def sleep(delay: float) -> None:
+        """End the queue after a virtual hour.
+
+        Raises
+        ------
+        asyncio.CancelledError
+            Past the horizon, as when the collector stops.
+        """
+        await time.sleep(delay)
+        if time.now > HOUR_SECONDS:
+            raise asyncio.CancelledError
+
+    options = CollectorOptions(
+        github=False, poll_pacer=ReadPacer(lambda: time.now, sleep)
+    )
+    answer = mock.AsyncMock(return_value=PollOutcome.SETTLED)
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.catalogue(_entry("s1"), generation)
+        first = Collector.primary(store, "w1", options=options)
+        (session,) = (await first.polls.scan(generation)).sessions
+        monkeypatch.setattr(first.activity_enrichment, "enrich_session", answer)
+        first.live_background.note_catalogue({"s1": _entry("s1")})
+        with pytest.raises(asyncio.CancelledError):
+            await first.polls.run(
+                PollGeneration(
+                    number=generation,
+                    persist_native=mock.AsyncMock(),
+                    readers=first._observer.readers,
+                )
+            )
+        restarted = Collector.primary(store, "w1", options=options)
+        (kept,) = (await restarted.polls.scan(generation)).sessions
+        moved = msgspec.structs.replace(_entry("s1"), last_message_at=epoch_ms())
+        await store.catalogue(moved, generation)
+        (changed,) = (await restarted.polls.scan(generation)).sessions
+    assert session.kind is PollKind.ACTIVITY, "Start from an unknown session."
+    assert not session.is_settled, "Nothing has been asked yet."
+    answer.assert_awaited_once()
+    assert kept.is_settled, "Remember the answer across collectors."
+    assert not changed.is_settled, "A newer message opens the question again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_read_overtaken", [False, True])
+async def test_a_settled_answer_ends_when_a_session_is_found_again(
+    tmp_path: pathlib.Path, *, is_read_overtaken: bool
+) -> None:
+    """Removal and rediscovery restore the same facts but not the old answer."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        entries = {"s1": _entry("s1")}
+        await _seed(store, entries)
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        (session,) = (await polls.scan(generation)).sessions
+        if not is_read_overtaken:
+            assert await polls.facts.settle(session), "Store a valid answer."
+            (kept,) = (await polls.scan(generation)).sessions
+            assert kept.is_settled, "The answer holds until something changes."
+        removal = storage_support.envelope(
+            2, options=storage_support.EventOptions(event_type="session.removed")
+        )
+        await store.ingest(
+            msgspec.structs.replace(removal, session_id="s1"), generation
+        )
+        await _seed(store, entries, first_sequence=3)
+        if is_read_overtaken:
+            assert not await polls.facts.settle(session), "Drop an overtaken answer."
+        (found,) = (await polls.scan(generation)).sessions
+    visible = dc.replace(found.activity, fence=session.activity.fence)
+    assert visible == session.activity, "The visible facts are the same."
+    assert not found.is_settled, "Ask again about a rediscovered session."
+
+
+@pytest.mark.asyncio
+async def test_a_recent_change_is_found_behind_an_old_message(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The scan reads when the last execution event arrived."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await _seed(store, {"s1": _entry("s1")})
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        scan = await polls.scan(generation)
+    (session,) = scan.sessions
+    assert quiet_seconds(session, scan.now_ms) < BASE_WAIT_SECONDS, (
+        "An hour-old message must not make a new state look quiet."
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_poll_queries_only_read(tmp_path: pathlib.Path) -> None:
+    """A scan and a last check must never change the journal."""
+    statements: list[str] = []
+
+    def record(*call: object) -> None:
+        """Keep the SQL text, which is the third event argument."""
+        statements.append(str(call[2]))
+
+    async with storage_support.opened_store(tmp_path) as store:
+        await store.begin_generation()
+        await _seed(store, {"s1": _entry("s1")})
+        facts = PollFacts(store)
+        engine = store.registry.engine.sync_engine
+        sql_event.listen(engine, "before_cursor_execute", record)
+        rows = await facts.load()
+        activity = await facts.observe("s1")
+        sql_event.remove(engine, "before_cursor_execute", record)
+    assert [row.activity for row in rows] == [activity], "Both queries find it."
+    verbs = [text.split()[0] for text in statements]
+    assert verbs == ["BEGIN", "SELECT"] * 2, "Each query is one read."

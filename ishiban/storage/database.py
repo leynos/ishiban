@@ -29,7 +29,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-EXPECTED_SCHEMA_HEAD = "0006_source_health"
+EXPECTED_SCHEMA_HEAD = "0007_settled_sessions"
 SIDECAR_INITIALIZE_ATTEMPTS = 5
 _MAX_DIAGNOSTIC_COUNT = 2_147_483_647
 type SidecarInitializeOperation = typ.Literal[

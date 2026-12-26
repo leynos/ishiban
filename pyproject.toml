@@ -452,18 +452,28 @@ reason = "The benchmark hands these objects to Femtologging and to sys.stderr as
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor.create_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor.run_sweep"]
-reason = "CollectorEnricher.enrich_once calls run_sweep on its _executor result; run_sweep calls the public create_readers callback through opened_reader_ports. Skylos misses the factory return type and callback edge."
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor.run_recency", "ishiban.enrichment_sweep.EnrichmentSweepExecutor.enrich_activity"]
+reason = "CollectorEnricher calls these methods on its _executor result. Skylos misses the factory return type."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
-reason = "The run_sweep counted worker closures call these guarded per-candidate units; run_bounded_workers receives those closures as callbacks."
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
+reason = "The run_recency counted worker calls this guarded per-candidate unit; run_bounded_workers receives that worker as a callback."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
 full_name = ["ishiban.enrichment_sweep._read_activity_observation", "ishiban.enrichment_sweep._read_recency_metadata"]
 reason = "The per-candidate unit methods call these typed observation adapters; Skylos does not follow the worker callback reachability."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ishiban.enrichment_sweep._CountedWorker"]
+reason = "EnrichmentSweepExecutor.run_recency constructs this worker; Skylos does not reach it through the registered method."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.read_pacer.ReadPacer.pause"]
+reason = "QuietPoller.note_rate_limit calls this on its injected pacer field; Skylos does not infer the field's type."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -473,7 +483,7 @@ reason = "collector_roadmaps.collect_pass passes this bound method to RoadmapCol
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.enrichment_idle.IdleContradictionPolicy.resolve"]
-reason = "EnrichmentSweepExecutor._enrich_activity_one constructs this policy and awaits resolve; Skylos does not follow the per-candidate callback reachability."
+reason = "EnrichmentSweepExecutor.enrich_activity constructs this policy and awaits resolve; Skylos does not follow the per-candidate callback reachability."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -483,7 +493,7 @@ reason = "EnrichmentSweepExecutor awaits these commit units from its worker call
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.enrichment_sweep_logging.SweepSummary.log"]
-reason = "EnrichmentSweepExecutor.run_sweep constructs SweepSummary and calls log in its finally block; Skylos misses this value-method edge."
+reason = "EnrichmentSweepExecutor.run_recency constructs SweepSummary and calls log in its finally block; Skylos misses this value-method edge."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
@@ -570,6 +580,7 @@ members = [
   "migrations/versions/0004_session_bindings.py",
   "migrations/versions/0005_source_replay.py",
   "migrations/versions/0006_source_health.py",
+  "migrations/versions/0007_settled_sessions.py",
 ]
 reason = "The matched fragment is the standard Alembic revision header (`branch_labels`, `depends_on`). Every migration must declare those attributes, and a shared helper would obscure each migration's fixed identity and down-revision chain. See docs/developers-guide.md#duplication-review."
 
@@ -1093,10 +1104,6 @@ members = ["tests/test_collector_stale_active_ready.py", "tests/test_github_tran
 reason = "The shared fragment is the standard test module preamble (docstring, stdlib imports and `pytest`); each test file exercises an unrelated boundary and a shared import facade would obscure which surface failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_stale_active_review_remediation.py", "tests/test_stale_active_wake.py"]
-reason = "Only standard-library and fixture imports match. The suites test sweep bounds and catalogue wake-ups, and the fixtures already have one owner in tests/stale_active_reader_support.py. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["tests/test_stale_active_review_remediation.py", "tests/test_collector_stale_active_publication.py"]
 reason = "Keep explicit imports for the store-guarded reconciliation remediation and collector-publication suites; each module exercises a different public boundary and shared fixtures already live in stale_active_reader_support.py. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
 
@@ -1184,7 +1191,7 @@ members = [
   "ishiban/collector_enrichment.py",
   "ishiban/collector_retry.py",
   "ishiban/inspector_api.py",
-  "ishiban/native_sweep_batch.py",
+  "ishiban/native_probe.py",
   "ishiban/session_history.py",
   "ishiban/session_history_api.py",
   "ishiban/session_reads.py",
@@ -1199,6 +1206,9 @@ members = [
   "ishiban/studio_roadmap.py",
   "tests/test_collector_storage_recovery.py",
   "tests/test_enrichment_boundary.py",
+  "tests/enrichment_boundary_support.py",
+  "tests/quiet_poll_support.py",
+  "ishiban/storage/source_journal.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1395,5 +1405,9 @@ members = ["tests/test_session_history_owners.py", "tests/test_provider_activity
 reason = "Owner-routed history and secondary activity tests import the same read ports; no executable logic matches. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/native_sweep_batch.py", "ishiban/enrichment_sweep.py"]
-reason = "Both sweeps import the shared bounded-worker helper and independent annotation types; the worker logic itself already has one owner. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/enrichment_readers.py", "tests/test_collector_enrichment_review.py"]
+reason = "The reader adapters and their review tests import the same show-reader types; no executable logic matches. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_collector.py", "tests/test_collector_stale_child_disconnect.py"]
+reason = "Only fixture and collector imports match; both suites start real fake-CLI children through tests/lody_process_support.py. See docs/developers-guide.md#duplication-review."

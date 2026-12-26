@@ -45,19 +45,19 @@ serves `--web-root PATH` only when that directory is supplied explicitly. See
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure.
 
-This pre-release build changes the journal schema head to `0006_source_health`.
-Stop both processes before upgrading. The first `collect` startup applies the
-migration automatically and preserves existing session IDs, event IDs and
-replay cursors. Start `serve` afterwards. It checks the schema and cannot
-upgrade an older journal.
+This pre-release build changes the journal schema head to
+`0007_settled_sessions`. Stop both processes before upgrading. The first
+`collect` startup applies the migration automatically and preserves existing
+session IDs, event IDs and replay cursors. Start `serve` afterwards. It checks
+the schema and cannot upgrade an older journal.
 
-Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. Reverse 0006
-first in development. This drops live source status while preserving replay
-ownership. The downgrade for 0005 refuses if a secondary source has a recorded
-generation, event or skipped snapshot. Reverse 0005 before attempting the 0004
-downgrade, which drops only `session_bindings` and refuses if the earlier
-schema cannot reconstruct every owner. Keep the newer state if either check
-refuses. Earlier downgrades can destroy journal data.
+Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. Reverse 0007
+and then 0006 first in development. This drops live source status while
+preserving replay ownership. The downgrade for 0005 refuses if a secondary
+source has a recorded generation, event or skipped snapshot. Reverse 0005
+before attempting the 0004 downgrade, which drops only `session_bindings` and
+refuses if the earlier schema cannot reconstruct every owner. Keep the newer
+state if either check refuses. Earlier downgrades can destroy journal data.
 
 A sweep summary with `category=foreign_owner` counts refused reads or writes in
 `foreign_owner_count`. The collector leaves those sessions with their recorded
@@ -765,21 +765,20 @@ recovered from an Ishiban-local cursor, though on reconnect the collector runs
 bounded targeted `lody session observe` refreshes for earlier-generation active
 sessions whose catalogue row now reports `idle`, replacing stale `running`
 projections with synced persisted turn outcomes once verified. A reconnect
-waits for a fresh catalogue before attempting these targeted reads. Each later
-catalogue ends the wait for the next check, and otherwise one runs every 60
-seconds. A check that is already running finishes first. A finished session
-therefore leaves the active state soon after Lody reports it. Temporary read
-failure retains the last-known state, while later eligible sessions continue to
-receive bounded checks. If the catalogue changes during a targeted read, the
-check stops, its result is discarded, and the next check fetches fresh
-evidence. A targeted read that omits the latest turn cannot clear a previously
-recorded failed outcome. The collector keeps that state until a later read
-supplies enough evidence. The session catalogue is not a complete repository or
-work-item inventory. GitHub enrichment is periodic, and the application does
-not evaluate CI, review approval, issues, or dependencies. The collector
-attaches its observer before GitHub enrichment so a slow PR lookup does not
-delay observation. Failed enrichment can leave associations stale while live
-session updates continue.
+waits for a fresh catalogue before attempting these targeted reads. They go
+through the queue that [checks quiet sessions](#checks-on-quiet-sessions), one
+at a time, about a minute after the catalogue reports the session idle. The
+wait is longer when many sessions are due. Temporary read failure retains the
+last-known state, and the session is checked again later. If the catalogue
+changes during a targeted read, the check stops, its result is discarded, and
+the next check fetches fresh evidence. A targeted read that omits the latest
+turn cannot clear a previously recorded failed outcome. The collector keeps
+that state until a later read supplies enough evidence. The session catalogue
+is not a complete repository or work-item inventory. GitHub enrichment is
+periodic, and the application does not evaluate CI, review approval, issues, or
+dependencies. The collector attaches its observer before GitHub enrichment so a
+slow PR lookup does not delay observation. Failed enrichment can leave
+associations stale while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -1020,7 +1019,7 @@ If a session's original provider is offline, its saved projection remains
 visible. Live details may be unavailable. Ishiban never looks up the same
 session ID on a different provider to fill a gap. If the provider reconnects
 during a collector read, Ishiban discards the old result and can refresh the
-session on a later sweep.
+session in a later read.
 
 In live mode a signed cookie saves density and presentation. New windows in the
 same browser profile restore the last saved choices; the footer explains the
@@ -1123,21 +1122,43 @@ A selected tab carried in the web link's query keeps its exact ID. Resolved
 on-demand activity survives metadata-only collector refreshes and reconnect
 snapshots; newer execution evidence still replaces it.
 
-Each attached observer checks at most 64 unknown-activity candidates and 64
-family recency candidates per sweep, rotating through candidates across sweeps.
-A busy provider cannot fill another observer's activity page. Each observer
-runs at most two enrichment workers at once. All observers share four slots for
-enrichment, stale-active and live-background probes. One provider can use all
-four slots when it is the only reader. With two providers, each has two slots
-so a stalled status check cannot block the other provider. A sweep for
-background work queues at most four status checks at a time, so other reads
-wait behind a few checks instead of a full page of them. The long-lived streams
-and catalogue reads run outside that budget. A rotation advances only after the
-selected sweep succeeds, so a failed sweep retries the same page. Each
-candidate can complete independently, so one unavailable result does not
-discard successful siblings. The installed Lody CLI still requires an
-individual observation for each uncached session, so a cold workspace can take
-time to resolve.
+### Checks on quiet sessions
+
+The collector asks Lody about a session on its own only when the session has
+been quiet. For this it keeps one queue for each attached provider:
+
+- A session joins after ten minutes without an update or a check. The session
+  that has waited longest goes first.
+- At most one check starts in any ten seconds, including after a restart or a
+  reconnect.
+- After each check that finds nothing new, the next wait doubles, up to one
+  hour. A session that shows **Awaiting background** stays at ten minutes.
+- If Lody confirms that a session's state is unknown, the collector does not
+  ask again until the session changes, even after a restart.
+- A session is also checked about a minute after a turn finishes. This
+  includes a turn that finished while the collector was not connected, once the
+  session list reports the session idle.
+- An idle session leaves the queue a day after its last message, unless it
+  still shows **Awaiting background**.
+- Archived sessions are never checked.
+- If Lody reports a rate limit, checks pause for five minutes. The log records
+  `operation=quiet_poll_pause category=rate_limited`.
+
+Live updates are not affected. They appear as soon as Lody sends them. If an
+update is missed, a label such as **Awaiting background** can stay on the board
+for ten minutes or more, and for up to an hour on a session that has been quiet
+for a long time. The wait is also longer when many sessions are quiet.
+
+For family recency, each observer checks at most 64 members per sweep with two
+workers, and rotates through the rest in later sweeps. All observers share four
+slots for these reads and the checks above. One provider can use all four slots
+when it is the only reader. With two providers, each has two slots so a stalled
+read cannot block the other provider. The long-lived streams and catalogue
+reads run outside that budget. A rotation advances only after the selected
+sweep succeeds, so a failed sweep retries the same page. Each candidate can
+complete independently, so one unavailable result does not discard successful
+siblings. The installed Lody CLI still requires an individual observation for
+each uncached session, so a cold workspace can take time to resolve.
 
 A tab that changes execution while the collector's history lookup is in flight
 does not delay other family lookups. Its stale result is discarded and that tab

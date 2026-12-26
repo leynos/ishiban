@@ -22,7 +22,6 @@ if typ.TYPE_CHECKING:
 
     from ishiban.domain import CatalogueFacts, ConfirmedIdleFacts, ObservedSession
 
-MAX_UNKNOWN_ACTIVITY_PROBES = 64
 MAX_RECENCY_PROBES = 64
 
 
@@ -32,8 +31,6 @@ class UnknownActivityCandidate:
 
     session_id: str
     expected_activity_event_id: int
-    is_archived: bool
-    last_message_at: float
     catalogue_idle: bool = False
     expected_enrichment_fence_id: int | None = None
 
@@ -143,86 +140,24 @@ def priority_order_key(
     return (is_archived, -last_message_at, session_id)
 
 
-def _unknown_activity_candidate(
-    projection: EnrichmentProjection,
-    catalogue_by_id: cabc.Mapping[str, CatalogueFacts],
+def unknown_activity_candidate(
+    projection: EnrichmentProjection, catalogue: CatalogueFacts | None
 ) -> UnknownActivityCandidate | None:
-    """Describe one eligible unknown projection using its catalogue evidence.
+    """Capture the write fences of a session whose activity is still unknown.
 
     Returns
     -------
     UnknownActivityCandidate or None
-        Candidate details, or no candidate for a removed or known session.
+        None for a removed session, or one that the observer has resolved.
     """
-    session_id = projection.session_id
-    if projection.is_removed:
+    if projection.is_removed or projection.state != "unknown":
         return None
-    if projection.state != "unknown":
-        return None
-    return _candidate_with_catalogue_facts(
-        session_id, projection, catalogue_by_id.get(session_id)
-    )
-
-
-def _candidate_with_catalogue_facts(
-    session_id: str,
-    projection: EnrichmentProjection,
-    raw: CatalogueFacts | None,
-) -> UnknownActivityCandidate:
-    """Use a matching catalogue row when present, else projection fallbacks.
-
-    Returns
-    -------
-    UnknownActivityCandidate
-        Activity candidate with ordering and idle evidence from the best source.
-    """
-    if raw is None:
-        is_archived = projection.is_archived
-        last_message_at = 0.0
-        is_idle = False
-    else:
-        is_archived = raw.is_archived
-        last_message_at = finite_timestamp(raw.last_message_at) or 0.0
-        is_idle = raw.catalogue_idle
     return UnknownActivityCandidate(
-        session_id=session_id,
+        session_id=projection.session_id,
         expected_activity_event_id=projection.activity_watermark,
-        is_archived=is_archived,
-        last_message_at=last_message_at,
-        catalogue_idle=is_idle,
+        catalogue_idle=catalogue is not None and catalogue.catalogue_idle,
         expected_enrichment_fence_id=projection.enrichment_fence,
     )
-
-
-def select_unknown_activity_candidates(
-    projections: cabc.Sequence[EnrichmentProjection],
-    catalogue_sessions: cabc.Sequence[CatalogueFacts],
-    *,
-    prioritized_ids: cabc.Set[str] = frozenset(),
-    start_at: int = 0,
-) -> list[UnknownActivityCandidate]:
-    """Select bounded ``unknown`` sessions, prioritizing stale overlays first.
-
-    Returns
-    -------
-    list[UnknownActivityCandidate]
-        At most ``MAX_UNKNOWN_ACTIVITY_PROBES`` candidates to observe.
-    """
-    catalogue_by_id = {row.session_id: row for row in catalogue_sessions}
-    candidates: list[UnknownActivityCandidate] = []
-    for projection in projections:
-        candidate = _unknown_activity_candidate(projection, catalogue_by_id)
-        if candidate is not None:
-            candidates.append(candidate)
-    candidates.sort(
-        key=lambda item: (
-            item.is_archived,
-            item.session_id not in prioritized_ids,
-            -item.last_message_at,
-            item.session_id,
-        )
-    )
-    return _rotating_page(candidates, start_at, MAX_UNKNOWN_ACTIVITY_PROBES)
 
 
 def _rotating_page[T](candidates: list[T], start_at: int, size: int) -> list[T]:

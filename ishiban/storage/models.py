@@ -134,3 +134,12 @@ source_generations = sa.Table(
     sa.Column("last_received_at", sa.String(40)),
     sa.Column("last_event_id", sa.Integer, nullable=False, server_default="0"),
 )
+
+# Derived evidence for the quiet-session queue; see ishiban.storage.settled_sessions.
+settled_sessions = sa.Table(
+    "settled_sessions",
+    metadata,
+    sa.Column("workspace_id", sa.String, primary_key=True),
+    sa.Column("session_id", sa.String, primary_key=True),
+    sa.Column("activity_key", sa.Text, nullable=False),
+)

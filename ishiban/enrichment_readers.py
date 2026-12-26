@@ -22,7 +22,7 @@ import dataclasses as dc
 import functools
 import typing as typ
 
-from ishiban.lazy_activity import LazyActivity, LazyActivityOptions
+from ishiban.lazy_activity import LazyActivity
 from ishiban.session_show import (
     SessionShowMetadata,
     SessionShowReader,
@@ -98,11 +98,10 @@ def create_owned_readers(
     OwnedReaders
         Activity and session-show readers for one generation or sweep lifetime.
     """
-    activity = LazyActivity(
-        workspace_id,
-        workspace,
-        executable,
-        options=LazyActivityOptions(semaphore=semaphore),
+    # A persisted ``unknown`` is a final answer, so the poll must see it rather
+    # than mistake it for a failed read and ask again.
+    activity = LazyActivity.with_unknown_persisted(
+        workspace_id, workspace, executable, semaphore=semaphore
     )
     show = SessionShowReader(
         workspace_id,
