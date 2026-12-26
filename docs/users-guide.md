@@ -1137,7 +1137,8 @@ The collector asks Lody about a session on its own only when the session has
 been quiet. For this it keeps one queue for each attached provider:
 
 - A session joins after ten minutes without an update or a check. The session
-  that has waited longest goes first.
+  that has waited longest goes first, after any finished turn that is ready for
+  its check.
 - At most one check starts in any ten seconds, including after a restart or a
   reconnect.
 - After each check that finds nothing new, the next wait doubles, up to one
@@ -1157,7 +1158,8 @@ been quiet. For this it keeps one queue for each attached provider:
   gets the one check after its turn finishes.
 - Archived sessions are never checked.
 - If Lody reports a rate limit, checks pause for five minutes. The log records
-  `operation=quiet_poll_pause category=rate_limited`.
+  `operation=quiet_poll_pause category=rate_limited`. Restarting the collector
+  ends the pause, but the next report starts another one.
 
 Live updates are not affected. They appear as soon as Lody sends them. If an
 update is missed, a label such as **Awaiting background** can stay on the board
