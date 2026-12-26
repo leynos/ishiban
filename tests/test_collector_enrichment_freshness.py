@@ -6,6 +6,8 @@ from unittest import mock
 import pytest
 import test_collector_enrichment as support
 import test_collector_enrichment_review as review
+from enrichment_boundary_support import sweep_both
+from quiet_poll_support import enrich_unknown
 from storage_support import as_snapshot, opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
@@ -103,11 +105,9 @@ async def test_transient_idle_status_keeps_orphan_unknown_and_retryable(
             idle_status=status,
         )
 
-        first = await enricher.enrich_once(generation, readers=readers)
+        first = await enrich_unknown(enricher, generation, readers=readers)
         pending = await store.session_projection("orphaned")
-        assert first.activity_enriched == 0, (
-            "A transient status cannot commit activity."
-        )
+        assert first == 0, "A transient status cannot commit activity."
         assert pending is not None, "The unknown projection must remain present."
         assert pending["state"] == "unknown", (
             "Unknown activity must remain eligible for another sweep."
@@ -116,9 +116,9 @@ async def test_transient_idle_status_keeps_orphan_unknown_and_retryable(
             "An unverified orphan observation must not append a journal event."
         )
 
-        second = await enricher.enrich_once(generation, readers=readers)
+        second = await enrich_unknown(enricher, generation, readers=readers)
         resolved = await store.session_projection("orphaned")
-        assert second.activity_enriched == 1, "A later verified status must resolve it."
+        assert second == 1, "A later verified status must resolve it."
         assert status.await_count == 2, "The idle check must retry on the next sweep."
         assert resolved is not None, "The verified projection must remain present."
         assert resolved["state"] == "idle", (
@@ -137,7 +137,8 @@ async def test_verified_idle_status_distinguishes_contrary_and_confirmed(
     """A verified contrary answer may retain active evidence; true clears it."""
     async with opened_store(tmp_path) as store:
         generation, enricher = await _idle_orphan_enricher(store)
-        counts = await enricher.enrich_once(
+        committed = await enrich_unknown(
+            enricher,
             generation,
             readers=InjectedReaderPorts(
                 mock.AsyncMock(side_effect=_orphaned_active_read),
@@ -148,7 +149,7 @@ async def test_verified_idle_status_distinguishes_contrary_and_confirmed(
             ),
         )
         projection = await store.session_projection("orphaned")
-        assert counts.activity_enriched == 1, "A verified answer may commit activity."
+        assert committed == 1, "A verified answer may commit activity."
         assert projection is not None, "The verified projection must remain present."
         assert projection["state"] == expected_state, (
             "False preserves running evidence and true normalizes it to idle."
@@ -190,7 +191,8 @@ async def test_unavailable_persisted_activity_does_not_stop_recency_sweep(
                 freshness="unavailable",
             )
 
-        counts = await enricher.enrich_once(
+        activity, recency = await sweep_both(
+            enricher,
             generation,
             readers=InjectedReaderPorts(
                 mock.AsyncMock(side_effect=unavailable),
@@ -198,12 +200,8 @@ async def test_unavailable_persisted_activity_does_not_stop_recency_sweep(
             ),
         )
 
-        assert counts.activity_enriched == 0, (
-            "Unavailable activity cannot be committed."
-        )
-        assert counts.recency_enriched == 2, (
-            "Recency work must continue after rejected activity."
-        )
+        assert activity == 0, "Unavailable activity cannot be committed."
+        assert recency == 2, "Recency work must continue after rejected activity."
         assert sorted(show_calls) == ["child", "root"], (
             "Both family members stay eligible."
         )
@@ -247,7 +245,8 @@ async def test_unknown_activity_cannot_erase_a_failed_latest_turn(
         enricher = CollectorEnricher(store, "leynos")
         enricher.replace_catalogue([RawSession(id="solo")])
 
-        counts = await enricher.enrich_once(
+        committed = await enrich_unknown(
+            enricher,
             generation,
             readers=InjectedReaderPorts(
                 mock.AsyncMock(
@@ -263,9 +262,7 @@ async def test_unknown_activity_cannot_erase_a_failed_latest_turn(
         )
 
         after = as_snapshot(await store.snapshot())["sessions"][0]
-        assert counts.activity_enriched == 0, (
-            "Missing turn evidence must reject the write."
-        )
+        assert committed == 0, "Missing turn evidence must reject the write."
         assert await store.current_cursor() == cursor_before, (
             "Rejected evidence cannot append a journal row."
         )
@@ -297,7 +294,8 @@ async def test_new_quiet_turn_invalidates_checked_recency(
         enricher = CollectorEnricher(store, "leynos")
         enricher.replace_catalogue(review._family_catalogue())
 
-        counts = await enricher.enrich_once(
+        committed, _ = await sweep_both(
+            enricher,
             generation,
             readers=InjectedReaderPorts(
                 support._child_turn_reader("new-turn"),
@@ -306,9 +304,7 @@ async def test_new_quiet_turn_invalidates_checked_recency(
         )
         child = await store.session_projection("child")
         assert child is not None, "Quiet enrichment must retain the child."
-        assert counts.activity_enriched == 1, (
-            "The new turn should be committed quietly."
-        )
+        assert committed == 1, "The new turn should be committed quietly."
         assert child["latestHistoryAt"] == "2026-11-08T00:00:00Z", (
             "Last-known history remains available as fallback evidence."
         )

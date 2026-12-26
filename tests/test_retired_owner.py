@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 from batch_activity_support import seed_unknown_sessions
 from falcon import testing
+from quiet_poll_support import enrich_unknown
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from storage_support import opened_store
 from test_collector_enrichment_review import _family_catalogue
@@ -147,17 +148,21 @@ async def test_retired_collector_keeps_history(
             enricher = CollectorEnricher(store, "workspace")
             enricher.replace_catalogue(_family_catalogue())
             with caplog.at_level(logging.INFO, logger="ishiban.activity_enrichment"):
-                await enricher.enrich_once(
-                    generation, readers=InjectedReaderPorts(lookup, lookup)
-                )
+                readers = InjectedReaderPorts(lookup, lookup)
+                await enrich_unknown(enricher, generation, readers=readers)
+                await enricher.enrich_once(generation, readers=readers)
             summaries = [
                 message
                 for message in caplog.messages
                 if "category=foreign_owner" in message
             ]
-            assert len(summaries) == 1, "Summarize refusals once per sweep."
-            assert "foreign_owner_count=2" in summaries[0], "Count declined reads."
-            assert "child" not in summaries[0], "Keep the session ID private."
+            assert len(summaries) == 2, "Summarize refusals once per read pass."
+            assert all("foreign_owner_count=1" in line for line in summaries), (
+                "Count declined reads."
+            )
+            assert all("child" not in line for line in summaries), (
+                "Keep the session ID private."
+            )
             lookup.assert_not_awaited()
         assert await store.snapshot() == before, "Keep the projection and cursor."
 

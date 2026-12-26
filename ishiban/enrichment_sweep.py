@@ -1,74 +1,58 @@
 """Orchestrate bounded collector enrichment reads and guarded quiet commits.
 
-``ishiban.activity_enrichment.CollectorEnricher`` selects one bounded page,
-supplies explicit ``ishiban.enrichment_readers`` ports and calls
-``EnrichmentSweepExecutor.run_sweep``. The executor resolves those ports via
-``resolve_sweep_readers``, bounds activity and recency workers through
-``run_bounded_workers`` and hands verified observations to
+``ishiban.activity_enrichment.CollectorEnricher`` supplies explicit
+``ishiban.enrichment_readers`` ports and calls this executor in two ways.
+``run_recency`` reads one bounded page of family members through
+``run_bounded_workers``. ``enrich_activity`` reads the single unknown session
+that ``ishiban.quiet_polls`` chose. Both hand verified observations to
 ``ishiban.enrichment_commits.EnrichmentCommitDispatcher``.
 
-Reader creation is exposed by ``EnrichmentSweepExecutor.create_readers`` for
-callers that own a pair. Idle-contradiction policy lives in
-``ishiban.enrichment_idle.IdleContradictionPolicy`` and sweep logging lives in
-``ishiban.enrichment_sweep_logging.SweepSummary``. After a quiet activity
-commit the executor reselects recency candidates from the updated snapshot
-through ``ishiban.enrichment_selection.reselect_recency_candidates``.
+Idle-contradiction policy lives in
+``ishiban.enrichment_idle.IdleContradictionPolicy`` and logging lives in
+``ishiban.enrichment_sweep_logging.SweepSummary``.
 """
 
 import dataclasses as dc
-import functools
 import typing as typ
 
-from ishiban.enrichment_candidates import (
-    RecencyCandidate,
-    UnknownActivityCandidate,
-)
 from ishiban.enrichment_commits import EnrichmentCommitDispatcher
 from ishiban.enrichment_idle import IdleContradictionPolicy
 from ishiban.enrichment_readers import (
     ActivityReadPort,
-    EnrichmentReaderPorts,
-    OwnedReaders,
     ShowReadPort,
     SweepReaders,
-    create_owned_readers,
-    opened_reader_ports,
+    SweepReaderSource,
     resolve_sweep_readers,
 )
-from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
 from ishiban.provider_enrichment import ProviderEnrichment
 from ishiban.provider_sweep import provider_sweep
+from ishiban.quiet_queue import PollOutcome
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
-    import asyncio
     import collections.abc as cabc
 
     from ishiban import domain, session_reads, storage
+    from ishiban.enrichment_candidates import (
+        RecencyCandidate,
+        UnknownActivityCandidate,
+    )
 
 ENRICHMENT_WORKER_CONCURRENCY = 2
 
 
-@dc.dataclass(frozen=True, slots=True)
-class EnrichmentCounts:
-    """Number of quiet activity and family-recency projections committed."""
-
-    activity_enriched: int
-    recency_enriched: int
-
-
 @dc.dataclass(slots=True)
-class _CountedWorker[Candidate]:
+class _CountedWorker:
     """Count quiet commits from one bounded enrichment worker callback."""
 
-    process: cabc.Callable[[Candidate], cabc.Awaitable[int | None]]
+    process: cabc.Callable[[RecencyCandidate], cabc.Awaitable[int | None]]
     committed: int = 0
     refused: int = 0
 
-    async def __call__(self, candidate: Candidate) -> None:
+    async def __call__(self, candidate: RecencyCandidate) -> None:
         """Process one candidate and add its committed result to this sweep."""
         result = await self.process(candidate)
         # Count after the await so two workers cannot both read an old total.
@@ -80,26 +64,13 @@ class _CountedWorker[Candidate]:
 
 @dc.dataclass(frozen=True, slots=True)
 class SweepInputs:
-    """Evidence and resources bound to one collector enrichment sweep."""
+    """Evidence and readers bound to one collector enrichment call."""
 
     store: storage.Store
-    workspace: str
-    executable: str
     clock_ms: cabc.Callable[[], int]
-    semaphore: asyncio.Semaphore
     idle_status_reader: domain.IdleStatusReader
-    catalogue_sessions: cabc.Sequence[domain.CatalogueFacts]
-    recency_start: int
-
-
-@dc.dataclass(frozen=True, slots=True)
-class SweepRequest:
-    """Selected candidates and explicit reader source for one sweep."""
-
     generation: int
-    activity_candidates: cabc.Sequence[UnknownActivityCandidate]
-    recency_candidates: cabc.Sequence[RecencyCandidate]
-    readers: EnrichmentReaderPorts
+    readers: SweepReaderSource
 
 
 async def _read_activity_observation(
@@ -151,11 +122,8 @@ async def _read_recency_metadata(
 class EnrichmentSweepExecutor:
     """Run bounded enrichment reads over explicit reader ports.
 
-    ``SweepInputs`` binds the store, clock, catalogue and reader budget.
-    ``create_readers`` owns construction of one collector reader pair, while
-    ``run_sweep`` resolves caller-supplied ports, runs the bounded workers and
-    logs one ``SweepSummary``. The executor never creates or closes readers
-    itself.
+    ``SweepInputs`` binds the store, clock, generation and readers. The executor
+    never creates or closes readers itself.
     """
 
     def __init__(
@@ -164,32 +132,15 @@ class EnrichmentSweepExecutor:
         *,
         owner_reads: session_reads.SessionReads | None = None,
     ) -> None:
-        """Bind a sweep to its store, reader budget and catalogue evidence."""
+        """Bind the calls to their store, generation and readers."""
         self.store = inputs.store
-        self.workspace = inputs.workspace
-        self.executable = inputs.executable
         self.clock_ms = inputs.clock_ms
         self.owner_reads = owner_reads
-        self.semaphore = inputs.semaphore
-        self.idle_status_reader = inputs.idle_status_reader
-        self._catalogue_sessions = inputs.catalogue_sessions
-        self._recency_start = inputs.recency_start
-        self._commits = EnrichmentCommitDispatcher(self.store, self.clock_ms)
-
-    def create_readers(self) -> OwnedReaders:
-        """Build fresh bounded readers sharing the collector semaphore.
-
-        Returns
-        -------
-        OwnedReaders
-            Activity and session-show readers owned by the calling scope.
-        """
-        return create_owned_readers(
-            self.store.workspace_id,
-            self.workspace,
-            self.executable,
-            semaphore=self.semaphore,
+        self._generation = inputs.generation
+        self._readers: SweepReaders = resolve_sweep_readers(
+            inputs.readers, default_idle_status=inputs.idle_status_reader
         )
+        self._commits = EnrichmentCommitDispatcher(self.store, self.clock_ms)
 
     async def _route(
         self, session_id: str
@@ -209,38 +160,60 @@ class EnrichmentSweepExecutor:
         scope = await provider_sweep(self.owner_reads, session_id)
         return None if scope is None else ProviderEnrichment(scope, self._commits)
 
-    async def _enrich_activity_one(
-        self,
-        candidate: UnknownActivityCandidate,
-        generation: int,
-        readers: SweepReaders,
-    ) -> int | None:
+    async def _read_activity(
+        self, candidate: UnknownActivityCandidate
+    ) -> int | PollOutcome | None:
         """Observe, reconcile and commit one unknown session's quiet evidence.
 
         Returns
         -------
-        int or None
-            Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
+        int, PollOutcome or None
+            ``None`` for foreign owners, ``SETTLED`` when Lody itself does not
+            know the state, otherwise the number of commits.
         """
         route = await self._route(candidate.session_id)
         if route != "legacy":
             return None if route is None else await route.activity(candidate)
-        observed = await _read_activity_observation(candidate, readers.activity)
+        observed = await _read_activity_observation(candidate, self._readers.activity)
         if observed is None:
             return 0
-        reconciled = await IdleContradictionPolicy(readers.idle_status).resolve(
+        if observed.state == "unknown":
+            return PollOutcome.SETTLED
+        reconciled = await IdleContradictionPolicy(self._readers.idle_status).resolve(
             candidate, observed
         )
         if reconciled is None:
             return 0
-        return await self._commits.commit_activity(candidate, reconciled, generation)
+        return await self._commits.commit_activity(
+            candidate, reconciled, self._generation
+        )
 
-    async def _enrich_recency_one(
-        self,
-        candidate: RecencyCandidate,
-        generation: int,
-        reader: ShowReadPort,
-    ) -> int | None:
+    async def enrich_activity(self, candidate: UnknownActivityCandidate) -> PollOutcome:
+        """Read one unknown session and log its identity-free result.
+
+        Returns
+        -------
+        PollOutcome
+            ``SETTLED`` when a synced, persisted answer is still ``unknown``.
+        """
+        started_ms = self.clock_ms()
+        result: int | PollOutcome | None = 0
+        try:
+            result = await self._read_activity(candidate)
+        finally:
+            SweepSummary(
+                unknown_candidates=1,
+                recency_candidates=0,
+                activity_committed=int(result == 1),
+                recency_committed=0,
+                refused=int(result is None),
+                elapsed_ms=max(0, self.clock_ms() - started_ms),
+            ).log()
+        if isinstance(result, PollOutcome):
+            return result
+        return PollOutcome.CHANGED if result else PollOutcome.UNCHANGED
+
+    async def _enrich_recency_one(self, candidate: RecencyCandidate) -> int | None:
         """Probe one multi-session family member and persist its recency.
 
         Returns
@@ -251,73 +224,32 @@ class EnrichmentSweepExecutor:
         route = await self._route(candidate.session_id)
         if route != "legacy":
             return None if route is None else await route.enrich_recency(candidate)
-        metadata = await _read_recency_metadata(candidate, reader)
+        metadata = await _read_recency_metadata(candidate, self._readers.show)
         if metadata is None or metadata.session_id != candidate.session_id:
             return 0
-        return await self._commits.commit_recency(candidate, metadata, generation)
+        return await self._commits.commit_recency(candidate, metadata, self._generation)
 
-    async def run_sweep(self, request: SweepRequest) -> EnrichmentCounts:
-        """Execute selected enrichment tasks through a bounded worker pool.
+    async def run_recency(self, candidates: cabc.Sequence[RecencyCandidate]) -> int:
+        """Read one recency page through a bounded worker pool.
 
         Returns
         -------
-        EnrichmentCounts
-            Counts of committed activity and recency updates.
+        int
+            Count of committed recency updates.
         """
-        recency_candidates = request.recency_candidates
         started_ms = self.clock_ms()
-        activity_candidates_count = len(request.activity_candidates)
-        async with opened_reader_ports(
-            request.readers,
-            create_owned=self.create_readers,
-        ) as source:
-            resolved = resolve_sweep_readers(
-                source,
-                default_idle_status=self.idle_status_reader,
+        worker = _CountedWorker(self._enrich_recency_one)
+        try:
+            await run_bounded_workers(
+                candidates, worker, concurrency=ENRICHMENT_WORKER_CONCURRENCY
             )
-            activity_worker = _CountedWorker[UnknownActivityCandidate](
-                functools.partial(
-                    self._enrich_activity_one,
-                    generation=request.generation,
-                    readers=resolved,
-                )
-            )
-            recency_worker = _CountedWorker[RecencyCandidate](
-                functools.partial(
-                    self._enrich_recency_one,
-                    generation=request.generation,
-                    reader=resolved.show,
-                )
-            )
-            try:
-                await run_bounded_workers(
-                    request.activity_candidates,
-                    activity_worker,
-                    concurrency=ENRICHMENT_WORKER_CONCURRENCY,
-                )
-                if activity_worker.committed:
-                    refreshed = await reselect_recency_candidates(
-                        self.store,
-                        self._catalogue_sessions,
-                        recency_start=self._recency_start,
-                    )
-                    if refreshed is not None:
-                        recency_candidates = refreshed
-                await run_bounded_workers(
-                    recency_candidates,
-                    recency_worker,
-                    concurrency=ENRICHMENT_WORKER_CONCURRENCY,
-                )
-            finally:
-                SweepSummary(
-                    unknown_candidates=activity_candidates_count,
-                    recency_candidates=len(recency_candidates),
-                    activity_committed=activity_worker.committed,
-                    recency_committed=recency_worker.committed,
-                    refused=activity_worker.refused + recency_worker.refused,
-                    elapsed_ms=max(0, self.clock_ms() - started_ms),
-                ).log()
-        return EnrichmentCounts(
-            activity_worker.committed,
-            recency_worker.committed,
-        )
+        finally:
+            SweepSummary(
+                unknown_candidates=0,
+                recency_candidates=len(candidates),
+                activity_committed=0,
+                recency_committed=worker.committed,
+                refused=worker.refused,
+                elapsed_ms=max(0, self.clock_ms() - started_ms),
+            ).log()
+        return worker.committed

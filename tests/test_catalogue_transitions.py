@@ -92,7 +92,7 @@ async def test_injected_source_only_starts_refresh(
         monkeypatch.setattr("ishiban.collector.read_background_tasks", probe)
         worker = Collector.primary(store, "selector", options=options)
         worker.generation = await store.begin_generation()
-        with mock.patch("ishiban.collector.source_tasks") as sweeps:
+        with mock.patch("ishiban.collector.observed_task") as sweeps:
             async with asyncio.TaskGroup() as tasks:
                 follow = tasks.create_task(worker._follow())
                 await asyncio.wait_for(refreshed.wait(), timeout=3)
@@ -177,8 +177,7 @@ async def test_source_tasks_match_reader_availability_and_policy(
         expected = [worker._refresh.__qualname__]
         if mode == "default":
             expected.extend([
-                "run_live_sweeps",
-                worker.stale_active.run_forever.__qualname__,
+                worker.polls.run.__qualname__,
                 worker.activity_enrichment.run_forever.__qualname__,
             ])
         tasks = worker._source_tasks(None, SourceHealth())

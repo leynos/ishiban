@@ -9,6 +9,7 @@ from unittest import mock
 import msgspec
 import pytest
 import test_collector_enrichment_unknown_fence as fences
+from quiet_poll_support import enrich_unknown, probe_all
 from storage_support import observed_session, opened_store
 from test_collector_enrichment import _catalogue_entry
 from test_live_background_regressions import _recent_session
@@ -201,15 +202,15 @@ async def test_collector_routes_foreign_reads_to_owner(tmp_path: Path) -> None:
         generation = await store.begin_generation()
         sessions = [_recent_session(public, 2_000_000_000_000)]
         collector.activity_enrichment.replace_catalogue(sessions)
-        collector.live_background.note_catalogue(
-            sessions, {public: _catalogue_entry(public)}
-        )
+        collector.live_background.note_catalogue({public: _catalogue_entry(public)})
         legacy = mock.AsyncMock()
-        counts = await collector.activity_enrichment.enrich_once(
-            generation, readers=InjectedReaderPorts(legacy, legacy)
+        committed = await enrich_unknown(
+            collector.activity_enrichment,
+            generation,
+            readers=InjectedReaderPorts(legacy, legacy),
         )
-        await collector.live_background.sweep_once(mock.AsyncMock(), read_status=legacy)
-        assert counts.activity_enriched == 1, "Publish verified owner activity."
+        await probe_all(collector.live_background, mock.AsyncMock(), read_status=legacy)
+        assert committed == 1, "Publish verified owner activity."
         row = await store.session_projection(public)
         assert row, "Preserve the owned projection."
         assert row["hasBackgroundTask"] is True, (
@@ -294,11 +295,9 @@ async def test_family_recency_uses_owner_generation(
             retry = await collector.activity_enrichment.enrich_once(
                 collector.generation, readers=InjectedReaderPorts(legacy, legacy)
             )
-            assert retry.recency_enriched == 1, "Commit fresh history on retry."
+            assert retry == 1, "Commit fresh history on retry."
             assert len(cache) == 2, "Invalidate the cache key after reconnect."
-        assert counts.recency_enriched == int(not reconnect), (
-            "Fence the owner's generation."
-        )
+        assert counts == int(not reconnect), "Fence the owner's generation."
         legacy.assert_not_awaited()
 
 

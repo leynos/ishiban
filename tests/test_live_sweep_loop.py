@@ -1,136 +1,110 @@
-"""Prove the native sweep loop's cadence and collector task ownership."""
+"""Prove native polling task ownership and probe routing by session owner."""
 
 import asyncio
 import dataclasses as dc
-import logging
 import typing as typ
 from unittest import mock
 
-import hypothesis as hyp
-import hypothesis.strategies as st
+import msgspec
 import pytest
 import storage_support
+from quiet_poll_support import VirtualTime, probe_all
 from sqlalchemy.exc import OperationalError
 from test_collector_enrichment import _catalogue_entry
 from test_collector_startup import _ready_observer_stream
-from test_live_background_regressions import _recent_session
 
 from ishiban import collector as observation
 from ishiban.background_state import BackgroundTaskTracker
-from ishiban.collector_retry import (
-    LIVE_STATUS_SWEEP_INTERVAL_SECONDS,
-    run_live_sweeps,
-)
+from ishiban.domain import Envelope, ObservedSession
 from ishiban.live_background_probe import (
-    MAX_LIVE_STATUS_PROBES,
     LiveBackgroundSweeper,
     SweepRouting,
+    epoch_ms,
 )
-from ishiban.native_sweep_batch import LIVE_STATUS_CONCURRENCY
+from ishiban.quiet_queue import PollOutcome
+from ishiban.read_pacer import ReadPacer
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
-    from ishiban.domain import NativeUpdate
+    from ishiban.storage import Store
 
 
-@dc.dataclass(slots=True)
-class RecordingSweeper:
-    """Record lifecycle order while failing one sweep before cancellation."""
-
-    calls: list[str] = dc.field(default_factory=list)
-
-    async def wait_for_catalogue(self) -> None:
-        """Mark the prerequisite before a sweep begins."""
-        self.calls.append("catalogue")
-
-    async def sweep_once(
-        self,
-        _persist: cabc.Callable[[NativeUpdate], cabc.Awaitable[object]],
-        *,
-        owner_reads: object,
-    ) -> typ.NoReturn:
-        """Fail once, then cancel the bounded loop after its next sweep.
-
-        Raises
-        ------
-        StorageUnavailableError
-            On the first sweep to exercise retry.
-        asyncio.CancelledError
-            On the second sweep to stop the test loop.
-        """
-        assert owner_reads is None, "Standalone sweeps use their own routing."
-        self.calls.append("sweep")
-        if self.calls.count("sweep") == 1:
-            raise StorageUnavailableError
-        raise asyncio.CancelledError
+async def _seed_quiet_session(store: Store) -> None:
+    """Store an idle session that has been quiet long enough to be due."""
+    generation = await store.begin_generation()
+    entry = msgspec.structs.replace(
+        _catalogue_entry("s1"), last_message_at=epoch_ms() - 3_600_000
+    )
+    await store.catalogue(entry, generation)
+    session = ObservedSession(
+        session_id="s1",
+        machine_id=entry.machine_id,
+        title=entry.title,
+        state="idle",
+        source="persisted",
+        freshness="synced",
+    )
+    await store.ingest(
+        Envelope(1, "stream-1", 1, epoch_ms(), "w1", "session.changed", "s1", session),
+        generation,
+    )
 
 
-@pytest.mark.asyncio
-async def test_live_sweep_loop_waits_retries_and_uses_injected_cadence(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Wait for a catalogue, then retry after exactly the native interval."""
-    sweeper = RecordingSweeper()
-    wait_for_catalogue = mock.AsyncMock(wraps=sweeper.wait_for_catalogue)
-    delays: list[float] = []
+def _pacer_blocking_after(
+    polled: asyncio.Event, started: asyncio.Event, cancelled: asyncio.Event
+) -> ReadPacer:
+    """Run virtual time until the first poll, then hold the pacer's next wait.
+
+    Returns
+    -------
+    ReadPacer
+        Its blocked wait ends only when the owning collector cancels it.
+    """
+    time = VirtualTime()
 
     async def sleep(delay: float) -> None:
-        """Record the loop delay without waiting for wall time."""
-        delays.append(delay)
-        sweeper.calls.append("sleep")
-        await asyncio.sleep(0)
+        """Advance until a poll happens, then block."""
+        if not polled.is_set():
+            await time.sleep(delay)
+            return
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.set()
 
-    with (
-        caplog.at_level(logging.WARNING, logger="ishiban.collector"),
-        mock.patch.object(RecordingSweeper, "wait_for_catalogue", wait_for_catalogue),
-        pytest.raises(asyncio.CancelledError),
-    ):
-        await run_live_sweeps(
-            typ.cast("LiveBackgroundSweeper", sweeper), mock.AsyncMock(), sleep=sleep
-        )
-    wait_for_catalogue.assert_awaited_once_with()
-    assert sweeper.calls == ["catalogue", "sweep", "sleep", "sweep"], (
-        "A failed native sweep must retry after the injected cadence."
-    )
-    assert delays == [LIVE_STATUS_SWEEP_INTERVAL_SECONDS] == [90.0], (
-        "Native sweep pacing must use its 90-second interval."
-    )
-    assert any(
-        "Live background sweep storage unavailable; retrying later."
-        in record.getMessage()
-        for record in caplog.records
-    ), "A storage fault must be reported before the next sweep."
+    return ReadPacer(lambda: time.now, sleep)
 
 
-async def _blocked_native_sleep(
-    delay: float, started: asyncio.Event, cancelled: asyncio.Event
-) -> None:
-    """Hold injected sweep pacing until its owning collector cancels it."""
-    assert delay == LIVE_STATUS_SWEEP_INTERVAL_SECONDS, (
-        "Collector wiring must preserve the native sweep interval."
+def _assert_owner_routing(factory: mock.Mock, collector: observation.Collector) -> None:
+    """Require the injected factory to receive the collector's own readers."""
+    sweeper = collector.live_background
+    factory.assert_called_once_with(
+        workspace="leynos",
+        executable="lody",
+        tracker=collector.background_tasks,
+        routing=sweeper.routing,
     )
-    started.set()
-    try:
-        await asyncio.Event().wait()
-    finally:
-        cancelled.set()
+    assert sweeper.owner_reads is not None, "Bind owner reads at construction."
+    assert sweeper.routing is not None, "Bind the ownership policy."
+    assert sweeper.routing.owner_reads is sweeper.owner_reads, "Share the reader."
 
 
 @pytest.mark.asyncio
-async def test_ready_collector_owns_and_reaps_native_sweep_task(
+async def test_ready_collector_owns_and_reaps_native_poll_task(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A ready observer starts native sweeping and cancellation reaps it."""
+    """A ready observer starts native polling and cancellation reaps it."""
     _ready_observer_stream(monkeypatch)
-    sweep_started = asyncio.Event()
+    polled = asyncio.Event()
     sleep_started = asyncio.Event()
-    sweep_cancelled = asyncio.Event()
+    poll_cancelled = asyncio.Event()
     refresh_cancelled = asyncio.Event()
     async with storage_support.opened_store(tmp_path) as store:
         factory = mock.Mock(wraps=LiveBackgroundSweeper)
+        await _seed_quiet_session(store)
 
         collector = observation.Collector.primary(
             store,
@@ -138,21 +112,11 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
             options=observation.CollectorOptions(
                 github=False,
                 live_sweeper_factory=factory,
-                live_sweep_sleep=lambda delay: _blocked_native_sleep(
-                    delay, sleep_started, sweep_cancelled
-                ),
+                poll_pacer=_pacer_blocking_after(polled, sleep_started, poll_cancelled),
             ),
         )
         sweeper = collector.live_background
-        factory.assert_called_once_with(
-            workspace="leynos",
-            executable="lody",
-            tracker=collector.background_tasks,
-            routing=sweeper.routing,
-        )
-        assert sweeper.owner_reads is not None, "Bind owner reads at construction."
-        assert sweeper.routing is not None, "Bind the ownership policy."
-        assert sweeper.routing.owner_reads is sweeper.owner_reads, "Share the reader."
+        _assert_owner_routing(factory, collector)
         collector.generation = await store.begin_generation()
 
         async def refresh(
@@ -161,38 +125,47 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
             """Publish a catalogue and hold the companion refresh task."""
             _ = health
             assert start_immediately, "The ready observer must start refresh now."
-            sweeper.note_catalogue([], {})
+            sweeper.note_catalogue({"s1": _catalogue_entry("s1")})
             try:
                 await asyncio.Event().wait()
             finally:
                 refresh_cancelled.set()
 
-        async def sweep(_persist: object, *, owner_reads: object) -> int:
-            """Complete one sweep so its injected cadence can be observed.
+        async def probe(
+            session_id: str, _persist: object, *, owner_reads: object
+        ) -> bool:
+            """Complete one probe so the pacer's next wait can be observed.
 
             Returns
             -------
-            int
-                No changed projections in the empty catalogue.
+            bool
+                No changed membership.
             """
+            assert session_id == "s1", "Poll the quiet session."
             assert owner_reads is not None, "The generation must supply its readers."
             assert owner_reads is not sweeper.owner_reads, (
-                "Give the native sweep this generation's private binding."
+                "Give the native probe this generation's private binding."
             )
-            sweep_started.set()
+            polled.set()
             await asyncio.sleep(0)
-            return 0
+            return False
 
         monkeypatch.setattr(collector, "_refresh", refresh)
-        monkeypatch.setattr(sweeper, "sweep_once", sweep)
+        monkeypatch.setattr(sweeper, "probe", probe)
+        # The observer fixture's unknown session is polled first; keep it offline.
+        monkeypatch.setattr(
+            collector.activity_enrichment,
+            "enrich_session",
+            mock.AsyncMock(return_value=PollOutcome.UNCHANGED),
+        )
         following = asyncio.create_task(collector._follow())
         try:
             await asyncio.wait_for(sleep_started.wait(), timeout=2)
         finally:
             following.cancel()
             await asyncio.gather(following, return_exceptions=True)
-        assert sweep_started.is_set(), "The native sweep must run before pacing."
-        assert sweep_cancelled.is_set(), "Following teardown must reap sweep pacing."
+        assert polled.is_set(), "The native probe must run before pacing."
+        assert poll_cancelled.is_set(), "Following teardown must reap poll pacing."
         assert refresh_cancelled.is_set(), "Following teardown must reap refresh."
 
 
@@ -201,22 +174,18 @@ async def test_sweeper_without_owner_reads_skips_peer_status() -> None:
     """A missing peer reader never redirects a secondary probe to the primary."""
     owns = mock.AsyncMock(return_value=False)
     publish = mock.AsyncMock()
-    now = 2_000_000_000_000
     sweeper = LiveBackgroundSweeper(
         "selector",
         "lody",
         BackgroundTaskTracker(),
-        clock_ms=lambda: now,
         routing=SweepRouting(
             owner_reads=None, owns_session=owns, publish_native=publish
         ),
     )
-    sweeper.note_catalogue(
-        [_recent_session("peer", now)], {"peer": _catalogue_entry("peer")}
-    )
+    sweeper.note_catalogue({"peer": _catalogue_entry("peer")})
     reader = mock.AsyncMock(return_value=True)
     persist = mock.AsyncMock()
-    assert await sweeper.sweep_once(persist, read_status=reader) == 0, "Skip the peer."
+    assert await probe_all(sweeper, persist, read_status=reader) == 0, "Skip the peer."
     owns.assert_awaited_once_with("peer")
     reader.assert_not_called()
     persist.assert_not_called()
@@ -226,14 +195,11 @@ async def test_sweeper_without_owner_reads_skips_peer_status() -> None:
 @pytest.mark.asyncio
 async def test_unbound_primary_probe_has_no_execution_basis() -> None:
     """A standalone probe can report a result without fabricating a durable basis."""
-    now = 2_000_000_000_000
-    sweeper = LiveBackgroundSweeper(
-        "selector", "lody", BackgroundTaskTracker(), clock_ms=lambda: now
-    )
-    sweeper.note_catalogue([_recent_session("s1", now)], {"s1": _catalogue_entry("s1")})
+    sweeper = LiveBackgroundSweeper("selector", "lody", BackgroundTaskTracker())
+    sweeper.note_catalogue({"s1": _catalogue_entry("s1")})
     reader = mock.AsyncMock(return_value=True)
     persist = mock.AsyncMock(return_value=True)
-    assert await sweeper.sweep_once(persist, read_status=reader) == 1, "Probe primary."
+    assert await probe_all(sweeper, persist, read_status=reader) == 1, "Probe primary."
     reader.assert_awaited_once_with("selector", "s1", "lody")
     persist.assert_awaited_once()
     assert persist.await_args is not None, "Capture the primary update."
@@ -251,7 +217,7 @@ def test_owner_reads_require_a_routing_policy() -> None:
 
 
 @pytest.mark.asyncio
-async def test_native_ownership_translates_before_entering_the_sweep(
+async def test_native_ownership_translates_before_entering_the_probe(
     tmp_path: Path,
 ) -> None:
     """A failed ownership check cannot redirect a probe to another provider."""
@@ -264,88 +230,10 @@ async def test_native_ownership_translates_before_entering_the_sweep(
             with pytest.raises(StorageUnavailableError) as translated:
                 await routing.owns_session("s1")
             assert translated.value.__cause__ is fault, "Translate at the adapter."
-            now = sweeper.clock_ms()
-            sweeper.note_catalogue(
-                [_recent_session("s1", now)], {"s1": _catalogue_entry("s1")}
-            )
+            sweeper.note_catalogue({"s1": _catalogue_entry("s1")})
             reader = mock.AsyncMock()
             persist = mock.AsyncMock()
             with pytest.raises(StorageUnavailableError):
-                await sweeper.sweep_once(persist, read_status=reader)
+                await probe_all(sweeper, persist, read_status=reader)
         reader.assert_not_awaited()
         persist.assert_not_awaited()
-
-
-def _native_sweeper(session_ids: list[str], *, permits: int) -> LiveBackgroundSweeper:
-    """Offer recent sessions to a sweeper that shares ``permits`` with readers.
-
-    Returns
-    -------
-    LiveBackgroundSweeper
-        A sweeper whose catalogue holds every given session.
-    """
-    now_ms = 2_000_000_000_000
-    sweeper = LiveBackgroundSweeper(
-        "workspace", "lody", BackgroundTaskTracker(), clock_ms=lambda: now_ms
-    )
-    sweeper.semaphore = asyncio.Semaphore(permits)
-    sweeper.note_catalogue([_recent_session(name, now_ms) for name in session_ids], {})
-    return sweeper
-
-
-@pytest.mark.asyncio
-async def test_native_sweep_yields_to_waiting_activity() -> None:
-    """A metadata read arriving during a sweep must not wait for its whole page."""
-    sessions = [f"s-{index:03d}" for index in range(MAX_LIVE_STATUS_PROBES)]
-    sweeper = _native_sweeper(sessions, permits=1)
-    started = asyncio.Event()
-    resume = asyncio.Event()
-    probes: list[str] = []
-
-    async def probe(_workspace: str, session_id: str, _executable: str) -> None:
-        """Hold the first permit while an activity reader joins the queue."""
-        probes.append(session_id)
-        started.set()
-        await resume.wait()
-
-    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
-        group.create_task(sweeper.sweep_once(mock.AsyncMock(), read_status=probe))
-        await started.wait()
-        resume.set()
-        async with sweeper.semaphore:
-            ahead = len(probes)
-    assert ahead <= LIVE_STATUS_CONCURRENCY, (
-        "Only the active worker pool may queue before metadata."
-    )
-    assert len(probes) == len(sessions), "Fairness must not discard selected probes."
-
-
-@hyp.given(
-    turns=st.lists(st.integers(0, 5), max_size=MAX_LIVE_STATUS_PROBES),
-)
-@hyp.settings(max_examples=40, deadline=None)
-@pytest.mark.asyncio
-async def test_native_sweep_bounds_and_completes_every_probe(turns: list[int]) -> None:
-    """Whatever order the probes finish in, run each once and few together.
-
-    ``turns`` gives the loop turns that each probe takes. The semaphore admits
-    every probe, so that only the worker pool can limit them.
-    """
-    remaining = {f"s-{index:03d}": count for index, count in enumerate(turns)}
-    sweeper = _native_sweeper(list(remaining), permits=MAX_LIVE_STATUS_PROBES)
-    active = peak = 0
-    probed: list[str] = []
-
-    async def probe(_workspace: str, session_id: str, _executable: str) -> None:
-        """Stay active for the chosen number of turns."""
-        nonlocal active, peak
-        active += 1
-        peak = max(peak, active)
-        for _ in range(remaining[session_id]):
-            await asyncio.sleep(0)
-        probed.append(session_id)
-        active -= 1
-
-    await sweeper.sweep_once(mock.AsyncMock(), read_status=probe)
-    assert peak <= LIVE_STATUS_CONCURRENCY, "Bound the active probes."
-    assert sorted(probed) == sorted(remaining), "Probe each candidate exactly once."

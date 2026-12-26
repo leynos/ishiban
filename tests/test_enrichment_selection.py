@@ -1,4 +1,4 @@
-"""Verify stateless pager selection and typed projection boundaries."""
+"""Verify stateless recency paging and typed projection boundaries."""
 
 import math
 import typing as typ
@@ -10,7 +10,7 @@ from storage_support import opened_store
 
 from ishiban.domain import CatalogueFacts, ConfirmedIdleFacts
 from ishiban.enrichment_candidates import classify_confirmed_idle
-from ishiban.enrichment_selection import EnrichmentCandidatePager
+from ishiban.enrichment_selection import recency_page
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
 if typ.TYPE_CHECKING:
@@ -18,7 +18,7 @@ if typ.TYPE_CHECKING:
 
 
 def _family_catalogue(*, include_solo: bool = False) -> list[CatalogueFacts]:
-    """Build the root/child catalogue used by pager selection tests.
+    """Build the root/child catalogue used by recency page tests.
 
     Returns
     -------
@@ -59,44 +59,39 @@ def _store(projections: list[dict[str, object]]) -> mock.Mock:
     Returns
     -------
     mock.Mock
-        Store double whose snapshot and sidecar reads are asynchronous.
+        Store double whose snapshot read is asynchronous.
     """
     return mock.Mock(
         snapshot=mock.AsyncMock(return_value={"sessions": projections}),
-        restore_activity=mock.AsyncMock(return_value=[]),
     )
 
 
 @pytest.mark.asyncio
-async def test_pager_selection_is_stateless_and_returns_next_offsets() -> None:
-    """Repeated selection with the same offsets must produce the same page."""
+async def test_recency_selection_is_stateless_and_returns_the_next_offset() -> None:
+    """Repeated selection with the same offset must produce the same page."""
     projections: list[dict[str, object]] = [
         {"sessionId": "root", "state": "idle", "removed": False},
         {"sessionId": "child", "state": "unknown", "removed": False},
     ]
     catalogue = _family_catalogue()
-    pager = EnrichmentCandidatePager(_store(projections))
+    store = _store(projections)
 
-    first = await pager.page(catalogue, activity_start=0, recency_start=0)
-    second = await pager.page(catalogue, activity_start=0, recency_start=0)
+    first = await recency_page(store, catalogue, start_at=0)
+    second = await recency_page(store, catalogue, start_at=0)
 
     assert first == second, "Selection must not mutate hidden rotation offsets."
-    assert first.next_activity_offset == 64, "Activity rotation advances by its bound."
-    assert first.next_recency_offset == 64, "Recency rotation advances by its bound."
-    assert [item.session_id for item in first.activity_candidates] == ["child"], (
-        "Only the unknown session belongs to the activity page."
-    )
-    recency_ids = {item.session_id for item in first.recency_candidates}
+    assert first.next_offset == 64, "Recency rotation advances by its bound."
+    recency_ids = {item.session_id for item in first.candidates}
     assert recency_ids == {"root", "child"}, (
         "Both family members belong to the recency page."
     )
 
 
 @pytest.mark.asyncio
-async def test_pager_uses_the_callers_explicit_start_offsets() -> None:
+async def test_recency_page_uses_the_callers_explicit_start_offset() -> None:
     """A caller-supplied start offset controls selection without pager state."""
     projections: list[dict[str, object]] = [
-        {"sessionId": f"s-{index}", "state": "unknown", "removed": False}
+        {"sessionId": f"s-{index}", "state": "idle", "removed": False}
         for index in range(3)
     ]
     catalogue = [
@@ -105,27 +100,26 @@ async def test_pager_uses_the_callers_explicit_start_offsets() -> None:
             is_archived=False,
             last_message_at=float(index),
             catalogue_idle=False,
+            parent_session_id="s-0" if index else None,
         )
         for index in range(3)
     ]
-    pager = EnrichmentCandidatePager(_store(projections))
+    store = _store(projections)
 
-    first = await pager.page(catalogue, activity_start=0)
-    rotated = await pager.page(catalogue, activity_start=1)
+    first = await recency_page(store, catalogue, start_at=0)
+    rotated = await recency_page(store, catalogue, start_at=1)
 
-    assert [item.session_id for item in first.activity_candidates] == [
+    assert [item.session_id for item in first.candidates] == [
         "s-2",
         "s-1",
         "s-0",
     ], "The first page orders unarchived recent sessions first."
-    assert [item.session_id for item in rotated.activity_candidates] == [
+    assert [item.session_id for item in rotated.candidates] == [
         "s-1",
         "s-0",
         "s-2",
     ], "The explicit start offset rotates the selected page."
-    assert rotated.next_activity_offset == 65, (
-        "The next offset advances from the caller's start."
-    )
+    assert rotated.next_offset == 65, "The next offset advances from the caller's."
 
 
 def test_typed_enrichment_projections_reject_malformed_recency_fields() -> None:
@@ -212,7 +206,7 @@ def test_classify_confirmed_idle_operates_on_domain_facts(
 
 
 @pytest.mark.asyncio
-async def test_pager_page_alone_leaves_journal_and_projections_unchanged(
+async def test_recency_page_alone_leaves_journal_and_projections_unchanged(
     tmp_path: Path,
 ) -> None:
     """Selecting a page must not append journal rows or change projections."""
@@ -221,13 +215,9 @@ async def test_pager_page_alone_leaves_journal_and_projections_unchanged(
         before_snapshot = await store.snapshot()
         before_child = await store.session_projection("child")
         catalogue = _family_catalogue(include_solo=True)
-        page = await EnrichmentCandidatePager(store).page(
-            catalogue,
-            activity_start=0,
-            recency_start=0,
-        )
+        page = await recency_page(store, catalogue, start_at=0)
 
-        assert page.activity_candidates, "The seeded unknowns need an activity page."
+        assert page.candidates, "The seeded family needs a recency page."
         assert await store.current_cursor() == cursor, (
             "Selecting candidates must not advance the journal cursor."
         )

@@ -3,7 +3,6 @@
 import asyncio
 import functools
 import typing as typ
-from asyncio import sleep as _native_sweep_sleep
 
 from ishiban import collector_enrichment as enrichment
 from ishiban import collector_publication as publication
@@ -20,10 +19,11 @@ from ishiban.collector_health import (
     record_source_loss,
     stop_if_confirmed,
 )
+from ishiban.collector_polls import PollGeneration
 from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests, unconfigured_transport
-from ishiban.live_background_probe import idle_catalogue_rows
+from ishiban.live_background_probe import idle_session_ids
 from ishiban.observer_backoff import ObserverBackoff
 from ishiban.observer_diagnostics import (
     UpstreamObserverError,
@@ -42,7 +42,6 @@ from ishiban.task_ownership import (
     cancel_and_reap,
     cancellation_pending,
     observed_task,
-    source_tasks,
 )
 
 logger = diagnostics.get_logger("ishiban.collector")
@@ -120,7 +119,6 @@ class Collector:
             selected.github_transport or unconfigured_transport
         )
         self._sleep = scope.settings.sleep
-        self.live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = enrichment.EnrichmentCaches()
         shared = CollectorResources(workspace, selected, read_background_tasks)
         readers = collector_wiring.CollectorReaders(store, workspace, selected, shared)
@@ -133,6 +131,7 @@ class Collector:
         self.live_background = readers.live_background
         self.stale_active = readers.stale_active
         self.activity_enrichment = readers.activity_enrichment
+        self.polls = readers.polls
         self.generation = 0
 
     async def reconcile(
@@ -172,9 +171,9 @@ class Collector:
         )
 
     def _notify_readers(self, schedule: publication.SweepPublication) -> None:
-        """Wake readers under lock, with stale repair only for primary rows."""
+        """Refresh readers under lock, with stale repair only for primary rows."""
         rows = schedule.publication.catalogue.sessions
-        self.stale_active.note_catalogue(idle_catalogue_rows(rows))
+        self.stale_active.note_catalogue(idle_session_ids(rows))
         self.activity_enrichment.replace_catalogue(schedule.sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
@@ -326,7 +325,7 @@ class Collector:
         health: SourceHealth,
         scope: GenerationReads | None = None,
     ) -> list[asyncio.Task[None]]:
-        """Start the refresh and eligible probes for this generation.
+        """Start the refresh, the quiet polls and recency for this generation.
 
         Returns
         -------
@@ -336,25 +335,30 @@ class Collector:
         refresh = self._refresh(initial, start_immediately=True, health=health)
         if health.blocked is not None or not self._observer.has_targeted_reads:
             return [asyncio.create_task(refresh)]
-        native = retry.run_live_sweeps(
-            self.live_background,
-            self._persist_catalogue_entry,
-            sleep=self.live_sweep_sleep,
-            scope=scope,
+        polls = self.polls.run(
+            PollGeneration(
+                number=self.generation,
+                persist_native=self._persist_catalogue_entry,
+                readers=self._observer.readers,
+                scope=scope,
+            )
         )
-        tasks = source_tasks(refresh, native)
-        if self._observer.repair_stale_activity:
-            stale = self.stale_active.run_forever(lambda: self.generation)
-            tasks.append(observed_task(stale, "stale_active"))
         enrich = self.activity_enrichment.run_forever(
             lambda: self.generation, readers=self._observer.readers, scope=scope
         )
-        return [*tasks, observed_task(enrich, "activity_enrichment")]
+        return [
+            asyncio.create_task(refresh),
+            observed_task(polls, "quiet_polls"),
+            observed_task(enrich, "activity_enrichment"),
+        ]
 
     async def _follow(self, initial: CataloguePage | None = None) -> None:
         """Drain the attachment and its children before releasing grouped reads."""
         generation = ObserverGeneration(
-            self.scope, self.generation, self._observer.kind
+            self.scope,
+            self.generation,
+            self._observer.kind,
+            on_rate_limit=self.polls.poller.note_rate_limit,
         )
         async with self._read_scope() as reads:
             start = functools.partial(self._source_tasks, initial, scope=reads)

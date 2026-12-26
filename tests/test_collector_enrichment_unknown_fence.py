@@ -6,6 +6,7 @@ from unittest import mock
 import msgspec
 import pytest
 import test_collector_enrichment as support
+from quiet_poll_support import enrich_unknown
 from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
@@ -242,7 +243,8 @@ async def test_fresh_activity_read_after_unknown_turn_change_can_commit(
         enricher = CollectorEnricher(store, "leynos")
         enricher.replace_catalogue([RawSession(id="child")])
 
-        counts = await enricher.enrich_once(
+        committed = await enrich_unknown(
+            enricher,
             generation,
             readers=InjectedReaderPorts(
                 support._child_turn_reader("fresh-turn"),
@@ -251,7 +253,7 @@ async def test_fresh_activity_read_after_unknown_turn_change_can_commit(
         )
 
         child = await store.session_projection("child")
-        assert counts.activity_enriched == 1, "The post-change read must commit."
+        assert committed == 1, "The post-change read must commit."
         assert child is not None, "The child must remain present."
         assert child["state"] == "idle", "Fresh activity must resolve unknown."
         assert child["latestTurn"] == {
@@ -324,8 +326,6 @@ async def test_duplicate_activity_write_is_not_counted_as_a_new_commit(
         candidate = UnknownActivityCandidate(
             session_id="child",
             expected_activity_event_id=basis,
-            is_archived=False,
-            last_message_at=0.0,
             catalogue_idle=False,
             expected_enrichment_fence_id=projection_enrichment_fence(before),
         )

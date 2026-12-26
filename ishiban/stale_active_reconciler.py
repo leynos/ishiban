@@ -1,12 +1,12 @@
-"""Clear stale active sessions by reading their persisted state from Lody.
+"""Clear a stale active session by reading its persisted state from Lody.
 
-A session can stay marked active after its generation ends. Each sweep takes a
-page from ``stale_active_candidates``, reads those sessions through a
-``TargetedReader`` and commits each verified result through the guarded store.
+A session can stay marked active after its generation ends. ``ishiban.quiet_polls``
+picks one such session at a time. ``reconcile_session`` confirms that it is
+still stale, reads it through a ``TargetedReader`` and commits a verified
+result through the guarded store.
 
 A newer catalogue refuses a result twice: before its read starts and again
-inside the publication scope. ``StaleActiveScheduler`` owns pacing and retry.
-``note_catalogue`` tells it that a catalogue was published.
+inside the publication scope.
 """
 
 import asyncio
@@ -23,16 +23,9 @@ from ishiban.live_background_probe import epoch_ms
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_candidates import (
-    MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
-)
-from ishiban.stale_active_candidates import (
-    CandidatePlanner,
-    IdleCatalogueRow,
     StaleActiveCandidate,
+    stale_active_candidate,
 )
-from ishiban.stale_active_candidates import (
-    select_stale_active_candidates as select_stale_active_candidates,
-)  # re-exported for tests that import it from this module
 from ishiban.stale_active_diagnostics import SweepOutcomes, log_sweep
 from ishiban.stale_active_read import (
     ReadOutcome,
@@ -40,15 +33,13 @@ from ishiban.stale_active_read import (
     UnavailableRead,
     classify_reconcile_read,
 )
-from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_writer import WatermarkObservation
-from ishiban.storage.projection_evidence import snapshot_candidate_projections
+from ishiban.storage.projection_evidence import candidate_projections
 from ishiban.storage.stale_reconciliation import (
     Rejected,
     build_reconcile_envelope,
 )
-from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -64,7 +55,7 @@ type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 @dc.dataclass(frozen=True, slots=True)
 class StaleActiveOptions:
-    """Bundle reconciler clock, reader, pacing, and publication dependencies."""
+    """Bundle reconciler clock, reader and publication dependencies."""
 
     executable: str = "lody"
     clock_ms: cabc.Callable[[], int] = epoch_ms
@@ -75,12 +66,11 @@ class StaleActiveOptions:
     reader_factory: ReaderFactory | None = None
     read_idle_status: IdleStatusReader | None = None
     semaphore: asyncio.Semaphore | None = None
-    scheduler: StaleActiveScheduler = dc.field(default_factory=StaleActiveScheduler)
 
 
 @dc.dataclass(frozen=True, slots=True)
 class _SweepContext:
-    """Carry one bounded sweep's reader and catalogue revision fence."""
+    """Carry one read's reader and catalogue revision fence."""
 
     generation: int
     catalogue_revision: int
@@ -113,14 +103,12 @@ class StaleActiveReconciler:
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
-        self._catalogue_sessions: tuple[IdleCatalogueRow, ...] = ()
+        self._idle_ids: frozenset[str] = frozenset()
         self._catalogue_revision = 0
-        self._planner = CandidatePlanner()
         self._publication_lock = asyncio.Lock()
         self._publication_scope = selected.publication_scope or (
             lambda: self._publication_lock
         )
-        self._scheduler = selected.scheduler
 
     @property
     def publication_scope(
@@ -151,22 +139,30 @@ class StaleActiveReconciler:
             semaphore=self.semaphore,
         )
 
-    def note_catalogue(self, sessions: cabc.Sequence[IdleCatalogueRow]) -> None:
-        """Record the latest typed idle catalogue rows and wake reconciliation."""
-        self._catalogue_sessions = tuple(sessions)
+    @property
+    def idle_ids(self) -> frozenset[str]:
+        """Sessions that the current catalogue reports idle.
+
+        Returns
+        -------
+        frozenset[str]
+            Empty until a complete catalogue arrives.
+        """
+        return self._idle_ids
+
+    def note_catalogue(self, idle_ids: frozenset[str]) -> None:
+        """Record which sessions the latest complete catalogue reports idle."""
+        self._idle_ids = idle_ids
         self._catalogue_revision += 1
-        self._scheduler.published.set()
 
     def invalidate_catalogue(self) -> None:
         """Fence all candidates after an interrupted full publication."""
-        self._catalogue_sessions = ()
+        self._idle_ids = frozenset()
         self._catalogue_revision += 1
 
     def invalidate_sessions(self, touched: frozenset[str]) -> None:
         """Fence touched candidates. For example, a partial page for A retains B."""
-        self._catalogue_sessions = tuple(
-            row for row in self._catalogue_sessions if row.session_id not in touched
-        )
+        self._idle_ids -= touched
         self._catalogue_revision += 1
 
     @property
@@ -181,7 +177,7 @@ class StaleActiveReconciler:
         return self._catalogue_revision
 
     @contextlib.asynccontextmanager
-    async def _owned_reader(self) -> cabc.AsyncIterator[TargetedReader]:
+    async def owned_reader(self) -> cabc.AsyncIterator[TargetedReader]:
         """Close one generation-scoped reader on success or cancellation.
 
         Yields
@@ -195,69 +191,57 @@ class StaleActiveReconciler:
         finally:
             await reader.close()
 
-    async def reconcile_once(
-        self,
-        generation: int,
-    ) -> int:
-        """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
+    async def reconcile_session(
+        self, session_id: str, generation: int, *, reader: TargetedReader
+    ) -> bool:
+        """Refresh one session if it still contradicts the catalogue.
 
-        One direct call owns a reader; the periodic worker reuses one reader
-        only for its own generation lifetime.
+        The caller owns ``reader`` for its generation. See ``owned_reader``.
 
         Returns
         -------
-        int
-            Number of stale sessions reconciled with fresh persisted evidence.
-        """
-        async with self._owned_reader() as reader:
-            return await self._reconcile_once(generation, reader)
-
-    async def _reconcile_once(self, generation: int, reader: TargetedReader) -> int:
-        """Run one bounded sweep with a caller-owned reader.
-
-        Returns
-        -------
-        int
-            Committed targeted observations.
+        bool
+            Whether fresh persisted evidence reached the journal.
         """
         started_at = self.clock_monotonic()
         outcomes = SweepOutcomes()
-        candidates: list[StaleActiveCandidate] = []
+        candidate: StaleActiveCandidate | None = None
         completed = False
         try:
-            candidates = await self._advance_candidate_page(generation)
-            reconciled = 0
-            if candidates:
-                reconciled = await self._run_candidates(
-                    candidates, self._context(generation, reader), outcomes
-                )
+            context = self._context(generation, reader)
+            candidate = await self._candidate(session_id, generation)
+            has_committed = candidate is not None and await self._reconcile_candidate(
+                candidate, context, outcomes
+            )
             completed = True
-            return reconciled
+            return has_committed
         finally:
-            # Count aborted sweeps so failed passes stay visible.
+            # Count aborted reads so failed passes stay visible.
             outcomes.aborted = not completed
-            log_sweep(len(candidates), outcomes, started_at, self.clock_monotonic)
+            log_sweep(
+                int(candidate is not None), outcomes, started_at, self.clock_monotonic
+            )
 
-    async def _advance_candidate_page(
-        self, generation: int
-    ) -> list[StaleActiveCandidate]:
-        """Select the next bounded page and advance the planner's rotation.
+    async def _candidate(
+        self, session_id: str, generation: int
+    ) -> StaleActiveCandidate | None:
+        """Read the session's stored evidence again just before its targeted read.
 
         Returns
         -------
-        list[StaleActiveCandidate]
-            At most one page of stale candidates. The storage adapter raises
-            ``TypeError`` when the snapshot sessions field is not a list.
+        StaleActiveCandidate or None
+            None once the catalogue or the observer has resolved the session.
         """
-        snapshot = await storage_call(self.store.snapshot())
-        return self._planner.advance_next_page(
-            snapshot_candidate_projections(snapshot),
-            self._catalogue_sessions,
-            generation=generation,
+        if session_id not in self._idle_ids:
+            return None
+        row = await storage_call(self.store.session_projection(session_id))
+        found = candidate_projections([row])
+        return (
+            stale_active_candidate(found[0], generation=generation) if found else None
         )
 
     def _context(self, generation: int, reader: TargetedReader) -> _SweepContext:
-        """Capture the revision shared by all reads in one sweep.
+        """Capture the revision that fences one targeted read.
 
         Returns
         -------
@@ -295,29 +279,6 @@ class StaleActiveReconciler:
             idle_policy=IdleContradictionPolicy(idle_reader),
         )
 
-    async def _run_candidates(
-        self, page: list[StaleActiveCandidate], scope: _SweepContext, log: SweepOutcomes
-    ) -> int:
-        """Run bounded reads for one catalogue revision.
-
-        Returns
-        -------
-        int
-            Number of committed updates.
-        """
-        reconciled = 0
-
-        async def _refresh_one(candidate: StaleActiveCandidate) -> None:
-            """Fetch and atomically commit one candidate's persisted snapshot."""
-            nonlocal reconciled
-            if await self._reconcile_candidate(candidate, scope, log):
-                reconciled += 1
-
-        await run_bounded_workers(
-            page, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
-        )
-        return reconciled
-
     async def _reconcile_candidate(
         self,
         candidate: StaleActiveCandidate,
@@ -347,7 +308,7 @@ class StaleActiveReconciler:
             candidate.session_id, decision.observed
         )
         if reconciled is None:
-            # A later sweep may confirm this still-active session is idle.
+            # A later poll may confirm this still-active session is idle.
             return False
         async with self._publication_scope():
             if context.catalogue_revision != self._catalogue_revision:
@@ -369,18 +330,3 @@ class StaleActiveReconciler:
             else:
                 outcomes.committed += 1
             return not is_rejected
-
-    async def run_forever(self, generation_supplier: cabc.Callable[[], int]) -> None:
-        """Reconcile stale active sessions periodically until cancelled.
-
-        The collector starts this through ``observed_task`` and reaps it on
-        shutdown; cancellation here only clears the held catalogue snapshot.
-        """
-        try:
-            async with self._owned_reader() as reader:
-                await self._scheduler.run(
-                    lambda: self._reconcile_once(generation_supplier(), reader)
-                )
-        finally:
-            self._catalogue_sessions = ()
-            self._scheduler.published.clear()

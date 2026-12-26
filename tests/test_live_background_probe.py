@@ -5,8 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
+from quiet_poll_support import probe_all
 from storage_support import as_snapshot, opened_store
 
 from ishiban.background_tasks import BackgroundTaskTracker
@@ -14,13 +13,9 @@ from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession
 from ishiban.live_background_probe import (
-    LIVE_STATUS_RECENCY_WINDOW_MS,
-    MAX_LIVE_STATUS_PROBES,
     LiveBackgroundSweeper,
     decode_native_background_status,
-    live_status_candidates,
     read_native_status_outcome,
-    select_live_status_candidates,
 )
 from ishiban.observation import CataloguePage, DiscoveredSession, SessionStatus
 from ishiban.protocol import decode_catalogue
@@ -122,94 +117,6 @@ async def test_read_native_status_outcome_strips_transport_chatter(
     assert outcome.failure_category is None, "A successful read has no failure."
 
 
-@given(
-    ages_ms=st.lists(
-        st.integers(min_value=0, max_value=LIVE_STATUS_RECENCY_WINDOW_MS * 3),
-        min_size=0,
-        max_size=MAX_LIVE_STATUS_PROBES + 20,
-    )
-)
-def test_select_live_status_candidates_enforces_bound_and_priority(
-    ages_ms: list[int],
-) -> None:
-    """Candidate selection caps size, drops stale/terminal rows, orders active first."""
-    now_ms = LIVE_STATUS_RECENCY_WINDOW_MS * 4
-    sessions = [
-        DiscoveredSession(
-            id=f"s-{idx:03d}",
-            last_message_at=now_ms - age,
-            status=SessionStatus(type="idle"),
-        )
-        for idx, age in enumerate(ages_ms)
-    ]
-    tracked = frozenset({"s-000"}) if sessions else frozenset()
-    selected = select_live_status_candidates(
-        live_status_candidates(sessions),
-        stages={},
-        tracked_active=tracked,
-        now_ms=now_ms,
-    )
-    assert len(selected) <= MAX_LIVE_STATUS_PROBES, "Sweep size must remain bounded."
-    if tracked:
-        assert selected[0] == "s-000", (
-            "Previously active holds must be re-checked first."
-        )
-
-
-def test_select_live_status_candidates_filters_archived_running_and_terminal() -> None:
-    """Archived, running, merged, closed, and stale sessions are skipped."""
-    now_ms = 2_000_000_000_000
-    recent = now_ms - 60_000
-    stale = now_ms - LIVE_STATUS_RECENCY_WINDOW_MS - 1
-    sessions = [
-        DiscoveredSession(
-            id="s-ok-newer",
-            last_message_at=recent,
-            status=SessionStatus(type="idle"),
-        ),
-        DiscoveredSession(
-            id="s-ok-older",
-            last_message_at=recent - 10_000,
-            status=SessionStatus(type="idle"),
-        ),
-        DiscoveredSession(
-            id="s-archived",
-            is_archived=True,
-            last_message_at=recent,
-            status=SessionStatus(type="idle"),
-        ),
-        DiscoveredSession(
-            id="s-running",
-            last_message_at=recent,
-            status=SessionStatus(type="running"),
-        ),
-        DiscoveredSession(
-            id="s-merged",
-            last_message_at=recent,
-            status=SessionStatus(type="idle"),
-        ),
-        DiscoveredSession(
-            id="s-stale",
-            last_message_at=stale,
-            status=SessionStatus(type="idle"),
-        ),
-        DiscoveredSession(
-            id="s-tracked-stale",
-            last_message_at=stale,
-            status=SessionStatus(type="idle"),
-        ),
-    ]
-    selected = select_live_status_candidates(
-        live_status_candidates(sessions),
-        stages={"s-merged": "merged", "s-ok-newer": "refine"},
-        tracked_active=frozenset({"s-tracked-stale"}),
-        now_ms=now_ms,
-    )
-    assert selected == ["s-tracked-stale", "s-ok-newer", "s-ok-older"], (
-        "Tracked holds come first, followed by recent active-stage idle sessions."
-    )
-
-
 def test_decode_catalogue_accepts_float_last_message_at() -> None:
     """Lody catalogue rows with fractional millisecond timestamps decode cleanly."""
     payload = json.dumps({
@@ -228,15 +135,6 @@ def test_decode_catalogue_accepts_float_last_message_at() -> None:
     assert catalogue.sessions[0].last_message_at == pytest.approx(
         1_796_837_750_297.5
     ), "CataloguePage decoding must accept JS floating-point epoch timestamps."
-    selected = select_live_status_candidates(
-        live_status_candidates(catalogue.sessions),
-        stages={},
-        tracked_active=frozenset(),
-        now_ms=1_796_837_800_000,
-    )
-    assert selected == ["s-float"], (
-        "Float lastMessageAt timestamps must qualify for live-status sweeping."
-    )
 
 
 async def _first_public_session(store: Store) -> dict[str, object]:
@@ -291,14 +189,7 @@ async def test_live_background_sweeper_persists_and_clears_native_background(
     """Sweeper updates projections only on state changes and clears when done."""
     now_ms = 1_796_838_000_000
     tracker = BackgroundTaskTracker()
-    sweeper = LiveBackgroundSweeper("leynos", "lody", tracker, clock_ms=lambda: now_ms)
-    raw = DiscoveredSession(
-        id="s1",
-        machine_id="m1",
-        title="Wireframe client",
-        last_message_at=now_ms - 60_000,
-        status=SessionStatus(type="idle"),
-    )
+    sweeper = LiveBackgroundSweeper("leynos", "lody", tracker)
     entry = CatalogueEntry(
         session_id="s1",
         machine_id="m1",
@@ -313,7 +204,7 @@ async def test_live_background_sweeper_persists_and_clears_native_background(
 
     async with opened_store(tmp_path) as store:
         generation = await _seed_idle_session(store, entry, now_ms)
-        sweeper.note_catalogue([raw], {"s1": entry})
+        sweeper.note_catalogue({"s1": entry})
 
         async def _persist(update: NativeUpdate) -> None:
             """Persist one sweeper update for the active generation."""
@@ -322,10 +213,10 @@ async def test_live_background_sweeper_persists_and_clears_native_background(
         active_probe = mock.AsyncMock(return_value=True)
         inactive_probe = mock.AsyncMock(return_value=False)
 
-        assert await sweeper.sweep_once(_persist, read_status=active_probe) == 1, (
+        assert await probe_all(sweeper, _persist, read_status=active_probe) == 1, (
             "First active sweep must persist the native_background source."
         )
-        assert await sweeper.sweep_once(_persist, read_status=active_probe) == 0, (
+        assert await probe_all(sweeper, _persist, read_status=active_probe) == 0, (
             "Unchanged active state must not rewrite the projection."
         )
         active_view = await _first_public_session(store)
@@ -336,7 +227,7 @@ async def test_live_background_sweeper_persists_and_clears_native_background(
             "Public projection must record native_background provenance."
         )
 
-        assert await sweeper.sweep_once(_persist, read_status=inactive_probe) == 1, (
+        assert await probe_all(sweeper, _persist, read_status=inactive_probe) == 1, (
             "Clearing native background work must persist the transition back to idle."
         )
         cleared_view = await _first_public_session(store)

@@ -11,7 +11,7 @@ The pure reconciliation rule lives in
 domain outcome and reader port live in ``ishiban.domain`` and are produced by
 ``ishiban.session_status``. This module owns only orchestration: a failed or
 unavailable outcome returns ``None`` so callers leave the candidate eligible
-for a later sweep and never journal unverified evidence.
+for a later poll and never journal unverified evidence.
 """
 
 import dataclasses as dc
@@ -41,7 +41,7 @@ class IdleContradictionPolicy:
         """Confirm or defer one active-state observation.
 
         For example, an unavailable status outcome returns ``None`` so the
-        projection stays eligible for a later sweep.
+        projection stays eligible for a later poll.
 
         Returns
         -------

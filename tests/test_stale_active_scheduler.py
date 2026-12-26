@@ -1,14 +1,14 @@
-"""Check stale-active retry pacing and cancellation-owned reader cleanup."""
+"""Check stale-active retry ownership, summaries and reader cleanup."""
 
 import asyncio
 import logging
-import math
 import re
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
+from quiet_poll_support import VirtualTime, reconcile_all
 from sqlalchemy.exc import OperationalError
 from stale_active_reader_support import (
     error_records,
@@ -20,14 +20,15 @@ from test_stale_active_reconciler import (
     _seeded_reconciler,
 )
 
+from ishiban import collector as observation
 from ishiban import stale_active_reconciler
+from ishiban.collector_polls import PollGeneration
+from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import ObservedSession
-from ishiban.stale_active_candidates import IdleCatalogueRow
+from ishiban.enrichment_readers import provider_only_readers
+from ishiban.quiet_polls import QuietPoller, QuietScan
+from ishiban.read_pacer import READ_INTERVAL_SECONDS
 from ishiban.stale_active_read import UnavailableRead
-from ishiban.stale_active_scheduler import (
-    STALE_ACTIVE_SWEEP_INTERVAL_SECONDS,
-    StaleActiveScheduler,
-)
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.stale_reconciliation import Rejected
 
@@ -42,42 +43,44 @@ async def test_storage_outage_retries_and_closes_generation_reader(
     """One transient store failure is retried and cancellation closes the reader."""
     async with storage_support.opened_store(tmp_path) as store:
         generation, _watermark = await _seed_stale_running_session(store)
-        reader = mock.Mock(
-            read_outcome=mock.AsyncMock(return_value=UnavailableRead()),
-            close=mock.AsyncMock(),
-        )
-        second_sweep = asyncio.Event()
-        sleeps = 0
+        retried = asyncio.Event()
 
-        async def sleep(_seconds: float) -> None:
-            """Release the first retry and hold the worker after its next sweep."""
-            nonlocal sleeps
-            sleeps += 1
-            if sleeps == 2:
-                second_sweep.set()
-                await asyncio.Event().wait()
+        async def hold_read(*_args: object, **_options: object) -> UnavailableRead:
+            """Signal the retried poll and hold it until cancellation.
 
-        reconciler = stale_active_reconciler.StaleActiveReconciler(
+            Returns
+            -------
+            UnavailableRead
+                Never in practice, because the test cancels the poll.
+            """
+            retried.set()
+            await asyncio.Event().wait()
+            return UnavailableRead()
+
+        reader = mock.Mock(read_outcome=hold_read, close=mock.AsyncMock())
+        collector = observation.Collector.primary(
             store,
             "leynos",
-            stale_active_reconciler.StaleActiveOptions(
-                reader_factory=lambda: reader,
-                scheduler=StaleActiveScheduler(sleep),
+            options=CollectorOptions(
+                github=False,
+                stale_active_reader_factory=lambda: reader,
+                poll_pacer=VirtualTime().pacer(),
             ),
         )
-        reconciler.note_catalogue([
-            IdleCatalogueRow("s1", is_archived=False, last_message_at=0.0)
-        ])
-        original_snapshot = store.snapshot
+        collector.live_background.note_catalogue({})
+        collector.stale_active.note_catalogue(frozenset({"s1"}))
+        original = store.session_projection
         calls = 0
 
-        async def snapshot_once_unavailable() -> dict[str, object]:
+        async def projection_once_unavailable(
+            session_id: str,
+        ) -> dict[str, object] | None:
             """Fail one real store-boundary call before returning saved state.
 
             Returns
             -------
-            dict[str, object]
-                The current public snapshot after the injected outage.
+            dict[str, object] or None
+                The current projection after the injected outage.
 
             Raises
             ------
@@ -88,19 +91,24 @@ async def test_storage_outage_retries_and_closes_generation_reader(
             calls += 1
             if calls == 1:
                 raise OperationalError("SELECT", {}, Exception("unavailable"))
-            return await original_snapshot()
+            return await original(session_id)
 
+        polls = PollGeneration(
+            number=generation,
+            persist_native=mock.AsyncMock(),
+            readers=provider_only_readers(),
+        )
         with mock.patch.object(
-            store, "snapshot", side_effect=snapshot_once_unavailable
+            store, "session_projection", side_effect=projection_once_unavailable
         ):
-            task = asyncio.create_task(reconciler.run_forever(lambda: generation))
+            task = asyncio.create_task(collector.polls.run(polls))
             try:
-                await asyncio.wait_for(second_sweep.wait(), 2)
+                await asyncio.wait_for(retried.wait(), 5)
             finally:
                 task.cancel()
                 with pytest.raises(asyncio.CancelledError):
                     await task
-        assert calls == 2, "The scheduler must retry after a neutral storage error."
+        assert calls == 2, "The poller must retry after a neutral storage error."
         reader.close.assert_awaited_once_with()
 
 
@@ -119,7 +127,7 @@ async def test_sweep_diagnostic_has_only_bounded_aggregate_outcomes(
         ),
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            await reconciler.reconcile_once(generation)
+            await reconcile_all(reconciler, generation)
     summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "Each completed sweep needs one summary."
     assert "unavailable=1" in summaries[0], (
@@ -160,7 +168,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
             ),
             caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
         ):
-            await reconciler.reconcile_once(generation)
+            await reconcile_all(reconciler, generation)
     summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "One completed sweep produces one summary."
     assert re.fullmatch(
@@ -194,7 +202,7 @@ async def test_sweep_summary_counts_one_not_synced_read(
         ),
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            await reconciler.reconcile_once(generation)
+            await reconcile_all(reconciler, generation)
     summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "One completed sweep produces one summary."
     assert re.search(r"not_synced=1\b", summaries[0]), (
@@ -206,54 +214,45 @@ async def test_sweep_summary_counts_one_not_synced_read(
 
 
 @pytest.mark.asyncio
-async def test_sweep_abort_propagates_without_logging(
+async def test_poll_abort_propagates_without_logging(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The scheduler re-raises an unexpected defect without logging it itself."""
+    """The poller re-raises an unexpected defect without logging it itself."""
+    time = VirtualTime()
 
-    async def failing_sweep() -> int:
+    async def failing_scan() -> QuietScan:
         """Raise a non-storage defect to exercise the abort boundary.
 
         Raises
         ------
         ValueError
-            The simulated sweep defect.
+            The simulated poll defect.
         """
         await asyncio.sleep(0)
         message = "secret session detail"
         raise ValueError(message)
 
-    async def sleep(_seconds: float) -> None:
-        """Fail the test if the scheduler naps after an abort.
-
-        Raises
-        ------
-        AssertionError
-            Whenever the scheduler sleeps after an aborted sweep.
-        """
-        await asyncio.sleep(0)
-        message = "the scheduler must not sleep after an abort"
-        raise AssertionError(message)
-
-    scheduler = StaleActiveScheduler(sleep)
-    scheduler.published.set()
     with (
-        caplog.at_level(logging.ERROR, logger="ishiban.stale_active_scheduler"),
+        caplog.at_level(logging.ERROR, logger="ishiban.quiet_polls"),
         pytest.raises(ValueError, match="secret session detail"),
     ):
-        await scheduler.run(failing_sweep)
+        await QuietPoller(time.pacer()).run(failing_scan, mock.AsyncMock())
+    assert time.sleeps == [READ_INTERVAL_SECONDS], (
+        "The poller must not wait again after an abort."
+    )
     assert error_records(caplog) == [], (
-        "The owning task callback, not the scheduler, records the abort."
+        "The owning task callback, not the poller, records the abort."
     )
 
 
 @pytest.mark.asyncio
-async def test_malformed_snapshot_still_logs_an_aborted_summary(
+async def test_failed_read_surfaces_closes_and_logs_an_aborted_summary(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A sweep that raises before finishing still emits one aborted summary."""
+    """A broken store read surfaces, closes the reader and logs one summary."""
     store = mock.Mock(
-        workspace_id="w1", snapshot=mock.AsyncMock(return_value={"sessions": None})
+        workspace_id="w1",
+        session_projection=mock.AsyncMock(side_effect=TypeError("sessions")),
     )
     reader = mock.Mock(close=mock.AsyncMock())
     reconciler = stale_active_reconciler.StaleActiveReconciler(
@@ -261,28 +260,30 @@ async def test_malformed_snapshot_still_logs_an_aborted_summary(
         "leynos",
         stale_active_reconciler.StaleActiveOptions(reader_factory=lambda: reader),
     )
+    reconciler.note_catalogue(frozenset({"s1"}))
     with (
         caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
         pytest.raises(TypeError, match="sessions"),
     ):
-        await reconciler.reconcile_once(2)
+        await reconcile_all(reconciler, 2)
+    reader.close.assert_awaited_once()
     summaries = sweep_summaries(caplog)
-    assert len(summaries) == 1, "An aborted sweep must still log one summary."
+    assert len(summaries) == 1, "An aborted poll must still log one summary."
     assert "aborted=True" in summaries[0], (
-        "The summary must mark an incomplete sweep as aborted."
+        "The summary must mark an incomplete poll as aborted."
     )
 
 
 @pytest.mark.asyncio
-async def test_storage_outage_warns_once_and_sleeps_the_fixed_interval(
+async def test_storage_outage_warns_once_and_waits_before_retrying(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A neutral storage outage logs one warning and waits exactly 60 seconds."""
-    delays: list[float] = []
+    """A neutral storage outage logs one warning and waits for the next slot."""
+    time = VirtualTime()
     attempts = 0
 
-    async def sweep() -> int:
-        """Raise one outage, then stop the bounded scheduler test.
+    async def scan() -> QuietScan:
+        """Raise one outage, then stop the bounded poller test.
 
         Raises
         ------
@@ -299,32 +300,23 @@ async def test_storage_outage_warns_once_and_sleeps_the_fixed_interval(
         message = "stop after outage"
         raise RuntimeError(message)
 
-    async def sleep(seconds: float) -> None:
-        """Record one requested scheduler delay."""
-        await asyncio.sleep(0)
-        delays.append(seconds)
-
-    scheduler = StaleActiveScheduler(sleep)
-    scheduler.published.set()
     with (
-        caplog.at_level(logging.WARNING, logger="ishiban.stale_active_scheduler"),
+        caplog.at_level(logging.WARNING, logger="ishiban.quiet_polls"),
         pytest.raises(RuntimeError, match="stop after outage"),
     ):
-        await scheduler.run(sweep)
+        await QuietPoller(time.pacer()).run(scan, mock.AsyncMock())
     assert sweep_summaries(caplog) == [], (
-        "No sweep summary is emitted when the sweep itself raises."
+        "No reconciliation summary is emitted when the scan itself raises."
     )
     warnings = [
         record.getMessage()
         for record in caplog.records
-        if record.name == "ishiban.stale_active_scheduler"
-        and record.levelno == logging.WARNING
+        if record.name == "ishiban.quiet_polls" and record.levelno == logging.WARNING
     ]
-    assert delays == [60.0], "The scheduler must sleep exactly sixty seconds."
-    assert math.isclose(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS, 60.0), (
-        "The stale-active cadence constant must remain sixty seconds."
+    assert time.sleeps == [READ_INTERVAL_SECONDS, READ_INTERVAL_SECONDS], (
+        "The poller must wait one interval before retrying."
     )
-    assert warnings == ["Stale-active reconciliation storage unavailable; retrying."], (
+    assert warnings == ["Quiet session poll storage unavailable; retrying."], (
         "A storage outage must log one fixed warning."
     )
     assert error_records(caplog) == [], (
