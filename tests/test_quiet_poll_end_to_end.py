@@ -313,6 +313,37 @@ async def test_a_settled_answer_ends_when_a_session_is_found_again(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("is_read_overtaken", [False, True])
+async def test_a_settled_answer_ends_when_a_message_time_moves_and_returns(
+    tmp_path: pathlib.Path, *, is_read_overtaken: bool
+) -> None:
+    """Two catalogue updates between scans still count as an update."""
+    first = _entry("s1")
+    later = msgspec.structs.replace(first, last_message_at=epoch_ms())
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await _seed(store, {"s1": first})
+        facts = PollFacts(store)
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        (asked,) = (await polls.scan(generation)).sessions
+        is_kept = is_read_overtaken or await facts.settle(asked)
+        for entry in (later, first):
+            await store.catalogue(entry, generation)
+        is_late_answer_kept = is_read_overtaken and await facts.settle(asked)
+        (found,) = (await polls.scan(generation)).sessions
+        observed = await facts.observe("s1")
+    assert is_kept, "Store the answer when nothing has changed."
+    assert not is_late_answer_kept, "Drop an answer that an update overtook."
+    assert found.activity.last_message_at == asked.activity.last_message_at, (
+        "The visible message time is the same."
+    )
+    assert not found.is_settled, "Ask again after the message time moved."
+    assert observed != asked.activity, "Decline a poll chosen before the change."
+
+
+@pytest.mark.asyncio
 async def test_a_recent_change_is_found_behind_an_old_message(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -52,15 +52,18 @@ class SessionActivity:
     """The facts whose change counts as an update.
 
     Event numbers are absent on purpose: a reconnect replays unchanged facts
-    under new numbers, and a replay must not look like activity. ``fence`` is
-    the exception. It moves only when evidence is cut off from what came
-    before, for example when a removed session is found again.
+    under new numbers, and a replay must not look like activity. Two private
+    counters are the exceptions, because a replay does not move them. ``fence``
+    moves when evidence is cut off from what came before, for example when a
+    removed session is found again. ``message_revision`` moves whenever the
+    message time changes, even if it later returns to an earlier value.
     """
 
     state: str | None
     turn: str | None
     last_message_at: float | None
     fence: int = 0
+    message_revision: int = 0
 
     @property
     def is_active(self) -> bool:
@@ -79,7 +82,8 @@ class QuietSession:
     """One live session with the read that applies to it now, if any.
 
     ``is_recent`` is false for a session outside the activity window. Such a
-    session is read only for the prompt check after a turn. ``is_settled`` says
+    session is read only for the prompt check after a turn, because a finished
+    turn is activity that the stored message time may not show yet. ``is_settled`` says
     that storage already holds a final answer for this activity.
     ``has_fresh_message`` is true unless the last message is known to be older
     than the base wait. ``changed_at`` is the receipt time, in epoch
