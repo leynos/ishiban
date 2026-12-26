@@ -757,10 +757,11 @@ poll, do the same for any later process it starts.
 
 Give every poll reader a semaphore from `QuietPoller.gate.guard`. It takes the
 shared permit first and then runs the last check for a rate limit or an update.
-A poll that starts a process under an unguarded limit would skip that check.
-Family recency and on-demand reads use the shared semaphore directly, so the
-check never applies to them. `PollDeclinedError` must reach `QuietPoller`, so
-do not turn it into an unavailable read.
+A poll that starts a process under an unguarded limit would skip that check. Do
+not await anything else between the permit and the process, because the facts
+could change again. Family recency and on-demand reads use the shared semaphore
+directly, so the check never applies to them. `PollDeclinedError` must reach
+`QuietPoller`, so do not turn it into an unavailable read.
 
 `ObserverGeneration` calls `on_rate_limit` when a `SourceDiagnostic` has
 `is_rate_limited` set. `LodySource` sets it from the sanitized headline. A

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
@@ -74,6 +75,28 @@ async def _store_session(store: Store, state: str) -> int:
     return await store.begin_generation()
 
 
+def _collector(
+    store: Store, executable: pathlib.Path, permits: asyncio.Semaphore
+) -> Collector:
+    """Build a collector with a virtual pace and the given permits.
+
+    Returns
+    -------
+    Collector
+        Its CLI reads all start ``executable``.
+    """
+    return Collector.primary(
+        store,
+        "w1",
+        options=CollectorOptions(
+            github=False,
+            executable=str(executable),
+            poll_pacer=VirtualTime().pacer(),
+            supervision=SourceSupervision(read_budget=permits),
+        ),
+    )
+
+
 @contextlib.asynccontextmanager
 async def _running_polls(
     collector: Collector, scope: GenerationReads | None
@@ -111,16 +134,7 @@ async def test_no_kind_of_poll_starts_a_process_for_an_archived_session(
     permit = _HeldPermit()
     async with storage_support.opened_store(tmp_path) as store:
         generation = await _store_session(store, state)
-        collector = Collector.primary(
-            store,
-            "w1",
-            options=CollectorOptions(
-                github=False,
-                executable=str(executable),
-                poll_pacer=VirtualTime().pacer(),
-                supervision=SourceSupervision(read_budget=permit),
-            ),
-        )
+        collector = _collector(store, executable, permit)
         collector.generation = generation
         collector.live_background.note_catalogue({"s1": _entry("s1")})
         collector.stale_active.note_catalogue(frozenset({"s1"}))
@@ -137,6 +151,44 @@ async def test_no_kind_of_poll_starts_a_process_for_an_archived_session(
     assert calls.exists() is not is_archived, (
         "Only a session that is still live may start a process."
     )
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limit_during_the_basis_query_starts_no_process(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Nothing may wait between a native probe's last check and its process."""
+    executable, calls = create_fake_lody(tmp_path / "bin", 'payload = "{}"')
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await _store_session(store, "idle")
+        collector = _collector(store, executable, asyncio.Semaphore(1))
+        collector.generation = generation
+        collector.live_background.note_catalogue({"s1": _entry("s1")})
+        async with collector._read_scope() as scope:
+            is_refused = asyncio.Event()
+
+            def refuse(_session_id: str) -> object:
+                """Report a rate limit while the stored row is read.
+
+                Returns
+                -------
+                object
+                    The marker that lets the real query answer.
+                """
+                collector.polls.poller.note_rate_limit()
+                is_refused.set()
+                return mock.DEFAULT
+
+            query = mock.AsyncMock(
+                wraps=scope.reads.queries.projection, side_effect=refuse
+            )
+            queries = dc.replace(scope.reads.queries, projection=query)
+            reads = dc.replace(scope.reads, queries=queries)
+            async with _running_polls(collector, dc.replace(scope, reads=reads)):
+                await is_refused.wait()
+                while collector.polls.poller.pacer.is_paused:
+                    assert not calls.exists(), "Start nothing during the pause."
+                    await asyncio.sleep(0)
 
 
 @pytest.mark.asyncio

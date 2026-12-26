@@ -765,21 +765,20 @@ recovered from an Ishiban-local cursor, though on reconnect the collector runs
 bounded targeted `lody session observe` refreshes for earlier-generation active
 sessions whose catalogue row now reports `idle`, replacing stale `running`
 projections with synced persisted turn outcomes once verified. A reconnect
-waits for a fresh catalogue before attempting these targeted reads. Each later
-catalogue ends the wait for the next check, and otherwise one runs every 60
-seconds. A check that is already running finishes first. A finished session
-therefore leaves the active state soon after Lody reports it. Temporary read
-failure retains the last-known state, while later eligible sessions continue to
-receive bounded checks. If the catalogue changes during a targeted read, the
-check stops, its result is discarded, and the next check fetches fresh
-evidence. A targeted read that omits the latest turn cannot clear a previously
-recorded failed outcome. The collector keeps that state until a later read
-supplies enough evidence. The session catalogue is not a complete repository or
-work-item inventory. GitHub enrichment is periodic, and the application does
-not evaluate CI, review approval, issues, or dependencies. The collector
-attaches its observer before GitHub enrichment so a slow PR lookup does not
-delay observation. Failed enrichment can leave associations stale while live
-session updates continue.
+waits for a fresh catalogue before attempting these targeted reads. They go
+through the queue that [checks quiet sessions](#checks-on-quiet-sessions), one
+at a time, about a minute after the catalogue reports the session idle. The
+wait is longer when many sessions are due. Temporary read failure retains the
+last-known state, and the session is checked again later. If the catalogue
+changes during a targeted read, the check stops, its result is discarded, and
+the next check fetches fresh evidence. A targeted read that omits the latest
+turn cannot clear a previously recorded failed outcome. The collector keeps
+that state until a later read supplies enough evidence. The session catalogue
+is not a complete repository or work-item inventory. GitHub enrichment is
+periodic, and the application does not evaluate CI, review approval, issues, or
+dependencies. The collector attaches its observer before GitHub enrichment so a
+slow PR lookup does not delay observation. Failed enrichment can leave
+associations stale while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -1136,7 +1135,9 @@ been quiet. For this it keeps one queue for each attached provider:
   hour. A session that shows **Awaiting background** stays at ten minutes.
 - If Lody confirms that a session's state is unknown, the collector does not
   ask again until the session changes, even after a restart.
-- A session is also checked about a minute after a turn finishes.
+- A session is also checked about a minute after a turn finishes. This
+  includes a turn that finished while the collector was not connected, once the
+  session list reports the session idle.
 - An idle session leaves the queue a day after its last message, unless it
   still shows **Awaiting background**.
 - Archived sessions are never checked.

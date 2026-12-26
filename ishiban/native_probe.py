@@ -129,7 +129,12 @@ class NativeProbe:
     async def _primary_probe(
         self, session_id: str
     ) -> tuple[domain.ExecutionBasis | None, NativeStatusOutcome]:
-        """Bind the primary CLI probe to the projection under the shared permit.
+        """Bind the primary CLI probe to the projection read before its permit.
+
+        A poll's last check runs as its permit is gained, so nothing else may
+        wait between the permit and the process. An execution change during
+        the permit wait makes the captured basis stale, and the guarded write
+        then refuses the result.
 
         Returns
         -------
@@ -137,15 +142,15 @@ class NativeProbe:
             The captured basis and result. For example, only an unbound test
             sweeper can probe without a row and it cannot commit to storage.
         """
+        basis = None
+        reads = self.owner_reads
+        if reads is not None:
+            row = await reads.queries.projection(session_id)
+            basis = row.basis if row is not None else None
+            if basis is None:
+                return None, NativeStatusOutcome()
         async with self.sweeper.semaphore:
-            basis = None
-            reads = self.owner_reads
-            if reads is not None:
-                row = await reads.queries.projection(session_id)
-                basis = row.basis if row is not None else None
-                if basis is None:
-                    return None, NativeStatusOutcome()
             value = await self.read_status(
                 self.sweeper.workspace, session_id, self.sweeper.executable
             )
-            return basis, _status_outcome(value=value)
+        return basis, _status_outcome(value=value)

@@ -204,6 +204,8 @@ quiet session at a time. There is nothing to configure.
 
 - After a missed update, a label such as **Awaiting background** can stay on
   the board for ten minutes or more. Live updates are not delayed.
+- After a reconnect, a session that finished in the meantime can look active
+  for a minute or more. These sessions are now checked one at a time.
 - Archived sessions are never checked. If one was archived while it looked
   active, that state is no longer repaired.
 - An idle session is no longer checked a day after its last message, unless it
