@@ -11,6 +11,7 @@ import typing as typ
 from sqlalchemy import exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
+from ishiban.roadmap_resolution import default_documents
 
 if typ.TYPE_CHECKING:
     from ishiban.roadmap_resolution import RoadmapSource
@@ -36,7 +37,7 @@ def browser_document(
     Returns
     -------
     dict
-        Repository, workspace, path, blob, Markdown and export.
+        Repository, workspace, path, blob, Markdown, export and document names.
     """
     return {
         "repository": repository,
@@ -45,6 +46,9 @@ def browser_document(
         "oid": source.blob_oid,
         "markdown": source.markdown,
         "export": source.export,
+        "documents": None
+        if source.documents is None
+        else default_documents(source.documents),
     }
 
 

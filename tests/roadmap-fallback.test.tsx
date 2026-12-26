@@ -60,6 +60,7 @@ function sourceFrame(repository: string): Response {
     path: 'docs/roadmap.md',
     oid: repository === 'team/a' ? sourceOid : `${repository}-1`,
     markdown: markdown.get(repository) ?? '',
+    documents: [`docs/${repository.split('/')[1]}.json`],
     freshness: 'cached'
   };
   if (repository === 'team/structured') return Response.json({...frame, export: structuredExport()});
@@ -76,6 +77,7 @@ function bankFrame(repository: string): Response {
     builtins: ['Implement'],
     template: 'Implement',
     options: '',
+    documents: {withFiles: 'discovered', withoutFiles: 'project'},
     references: []
   });
 }
@@ -83,6 +85,7 @@ function bankFrame(repository: string): Response {
 /** Return a distinct prompt for each task without storing any changes. */
 function previewFrame(repository: string, body: string): Response {
   const input = JSON.parse(body);
+  expect(input.references).toEqual([`docs/${repository.split('/')[1]}.json`]);
   previewBlocks.push(String(input.task.block));
   const branch = input.branch || 'suggested';
   const prompt = `Generated ${input.task.text} on ${branch}`;

@@ -40,8 +40,7 @@ _STATELET = (
 )
 
 _EXECPLAN = (
-    "{# Roadmap Prompt: Statelet. Project settings are in statelet.proj.md."
-    " #}\n"
+    "{# Shared ExecPlan workflow. Project settings belong in the profile. #}\n"
     "Work in the {{ project_name }} repository. Confirm the selected task, "
     "current branch and base before changing anything. Use `{{ branch }}` "
     "for this work; set tracking to `origin/{{ branch }}` when that ref "

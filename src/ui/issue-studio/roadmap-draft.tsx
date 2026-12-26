@@ -97,6 +97,7 @@ function PromptEditor({prompt, edit, reset}: {prompt: string; edit: (text: strin
  * @param context Repository, workspace, catalogue and proven parents.
  * @param task Selected task with its source lines.
  * @param path Roadmap path within the repository.
+ * @param suggestions Verified document paths for this source revision.
  * @param drafts Page-owned memory of operator edits.
  * @param draftKey Memory key when the task anchor is not unique.
  * @returns Prompt editor beside the command preview.
@@ -106,12 +107,14 @@ export function Draft({
   task,
   path,
   drafts,
+  suggestions,
   draftKey
 }: {
   context: Context;
   task: Task;
   path: string;
   drafts: Map<string, SavedDraft>;
+  suggestions: readonly string[] | null | undefined;
   draftKey?: string;
 }) {
   const [recipe, setRecipe] = useState('Implement');
@@ -157,7 +160,7 @@ export function Draft({
   }
   if (!context.isDemo)
     return (
-      <PromptBank {...{repository, workspace, task, path}} branch={draft.branch ?? ''} locked={isEdited}>
+      <PromptBank {...{repository, workspace, task, path, suggestions}} branch={draft.branch ?? ''} locked={isEdited}>
         {compose}
       </PromptBank>
     );

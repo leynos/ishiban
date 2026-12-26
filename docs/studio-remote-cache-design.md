@@ -1515,8 +1515,21 @@ row with no path records that neither file exists at that commit. A rejected
 export is stored like a successful one, because the same binary would reject
 the same text again; a timeout or spawn failure is served but not stored. The
 exporter rehashes the binary only when its path, inode, size or modification
-time changes. Adding the table raised the cache `schema_version` to 2, which
-resets existing caches as section 4 describes.
+time changes.
+
+Cache schema version 3 adds `documents_json` to the same publication and resets
+disposable caches as section 4 describes. The collector and API use the same
+optional discovery port for default-branch roadmaps. It reads `<commit>:docs`
+with the GitHub directory query shared with the ExecPlan reader. A five-second
+deadline bounds this extra read. Store direct regular file names only. An
+absent tree gives an empty list. A failed read logs its category, leaves a null
+listing and allows the next revalidation to retry without exporting again. The
+roadmap stays usable in either case.
+
+Apply `DOCUMENT_EXCLUSIONS` and the extension policy in
+`ishiban/roadmap_resolution.py` when projecting a listing. This keeps one
+policy for cached and fresh results without coupling the collector to local
+project settings.
 
 `roadmap_resolution.py` holds this policy and calls GitHub, SQLite and the
 exporter through ports. `Roadmaps.recent` answers from the shared cache without
@@ -1663,6 +1676,17 @@ PUT replaces one named template or project profile after checking that
 revision. A conflict returns HTTP 409. POST renders the supplied text and task
 facts without writing a file. The browser checks workspace and repository
 identity and cancels obsolete previews.
+
+The shared ExecPlan template owns the planning workflow. A profile such as
+[Weaver](examples/weaver.proj.md) owns reusable project constraints, skills,
+verification settings and gates. Selected task facts override both sources. The
+editor seeds empty project references once per draft, preserving a non-empty
+project list or inherited template list. `document_choice` in
+`ishiban/roadmap_profile.py` makes this decision, including what to use when
+discovery finds nothing, and the editor applies it. Saving a project pins the
+edited paths. Saving template inheritance records `document_source: template`
+so that even an empty template list stays authoritative. Discovery never writes
+a profile.
 
 The worker accepts JSON bodies up to 512 KiB. The bank holds up to 64 templates
 and one mebibyte in total, including the starters. Files are limited to 64 KiB,

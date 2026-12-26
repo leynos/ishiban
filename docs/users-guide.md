@@ -1336,10 +1336,9 @@ offline examples and never accesses local configuration.
    Updating a shared template affects every project using it on its next load.
    Built-in templates can be copied.
 2. Open **Project defaults and documents**. Enter YAML settings, such as
-   `test_profile: python` and `skills: [python-router]`. Clear **Use template
-   documents** and enter one document path per line to replace the inherited
-   list. A blank override clears all references. The paths are prompt text.
-   Ishiban never opens these files.
+   `test_profile: python` and `skills: [python-router]`. Edit **Reference
+   documents** one path per line, or select **Use template documents** to
+   inherit the template's list.
 3. Choose **Save project defaults** to remember the selected template,
    documents and settings for that owner and repository. Save before changing
    tasks. If another tab saved first, copy unsaved changes and reload.
@@ -1351,6 +1350,23 @@ offline examples and never accesses local configuration.
    different branch. An edited prompt stays available when a later preview
    fails or the saved templates cannot be read. A child session uses its
    parent's branch, so a notice appears if its prompt still names one.
+
+An empty project list starts with regular `.md`, `.json` and `.html` files
+directly under `docs/` on the default branch, at the commit that supplied the
+roadmap. That includes a default branch called `main`. An external project read
+at the **main HEAD** or **Latest release** revision lists no files. Matching
+ignores case and skips `contents.md`, `roadmap.md` and `*-roadmap.md`. Only
+paths enter the prompt. Ishiban preserves saved lists, inherited template
+references and explicit template choices. Clear the list to omit documents from
+this draft. After an empty list is saved, the next draft from a default branch
+discovers files again. If discovery fails, clear **Use template documents** to
+enter paths, or refresh the roadmap.
+
+The [Weaver profile](examples/weaver.proj.md) uses **ExecPlan Prompt**. Its
+skills, checks and project constraints travel together. The selected task
+provides the roadmap excerpt and branch. To keep an existing Weaver profile's
+curated references, import it unchanged. The template link resolves by
+filename, so there is no need to copy the same workflow into each project.
 
 For example, paste [the review template](roadmap-review.jinja) into **Jinja
 template**. The optional YAML header provides template defaults. Project

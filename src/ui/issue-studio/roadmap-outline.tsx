@@ -17,6 +17,7 @@ type Context = ComponentProps<typeof Draft>['context'] & {
 interface Props {
   context: Context;
   markdown: string;
+  documents: readonly string[] | null | undefined;
   path: string;
   memory: FallbackMemory;
   picker: ReactNode;
@@ -127,7 +128,7 @@ function OutlineInspector({task}: {task: Task | undefined}) {
  * @returns The task outline, its source and the prompt composer.
  */
 export function MarkdownOutline(props: Props) {
-  const {context, markdown, path, memory, picker, notice} = props;
+  const {context, markdown, documents, path, memory, picker, notice} = props;
   const tasks = useMemo(() => outline(markdown), [markdown]);
   const state = useOutline(context, tasks, memory);
   const {selectedIndex} = state;
@@ -172,6 +173,7 @@ export function MarkdownOutline(props: Props) {
               context={context}
               task={current}
               path={path}
+              suggestions={documents}
               drafts={memory.drafts}
               draftKey={String(selectedIndex)}
             />

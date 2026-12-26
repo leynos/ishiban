@@ -38,9 +38,11 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_exporter import RoadmapExporter
+    from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
 
 LOGGER = logging.getLogger(__name__)
+LISTING_SECONDS = 5.0
 
 _READ_ERRORS = (
     GitHubAppError,
@@ -50,6 +52,31 @@ _READ_ERRORS = (
     sa_exc.SQLAlchemyError,
     OSError,
 )
+
+
+async def list_documents(
+    github: GitHubRoadmaps, key: RoadmapKey
+) -> tuple[str, ...] | None:
+    """Keep a failed document listing from failing its roadmap.
+
+    Returns
+    -------
+    tuple or None
+        The names found, or None after a failure that a later check may retry.
+        A damaged cache raises instead, so that the caller can rebuild it.
+    """
+    try:
+        async with asyncio.timeout(LISTING_SECONDS):
+            names = await github.documents(key)
+    except _READ_ERRORS as error:
+        if is_cache_damage(error):
+            raise
+        LOGGER.warning(
+            "Studio document listing unavailable category=%s", failure_category(error)
+        )
+        return None
+    LOGGER.debug("Studio document listing outcome=%s", "found" if names else "absent")
+    return names
 
 
 async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
@@ -227,6 +254,9 @@ class Roadmaps:
                 self._exporter.export, directory=self._store.cache_directory / "tmp"
             ),
             publications=self._publications(revision),
+            discover=functools.partial(list_documents, github)
+            if revision is RoadmapRevision.HEAD
+            else None,
         )
 
 

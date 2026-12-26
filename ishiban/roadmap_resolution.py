@@ -8,12 +8,15 @@ never stores an export that a retry could improve. GitHub, SQLite and the
 
 import dataclasses as dc
 import enum
+import fnmatch
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 ROADMAP_PATHS = ("docs/roadmap.md", "roadmap.md")
+DOCUMENT_EXCLUSIONS = ("contents.md", "roadmap.md", "*-roadmap.md")
+_DOCUMENT_SUFFIXES = (".md", ".json", ".html")
 
 
 class UnknownRevisionError(ValueError):
@@ -57,6 +60,35 @@ def parse_revision(value: str) -> RoadmapRevision:
         raise UnknownRevisionError(message) from error
 
 
+def _eligible(name: str) -> bool:
+    """Reject nested, ambiguous or multiline paths before prompt interpolation.
+
+    Returns
+    -------
+    bool
+        Whether a direct filename such as design.md can seed a project.
+    """
+    if not name.isprintable() or name.strip() != name:
+        return False
+    if any(char in name for char in "/\\`"):
+        return False
+    folded = name.casefold()
+    return folded.endswith(_DOCUMENT_SUFFIXES) and not any(
+        fnmatch.fnmatchcase(folded, pattern) for pattern in DOCUMENT_EXCLUSIONS
+    )
+
+
+def default_documents(names: tuple[str, ...]) -> list[str]:
+    """Select stable direct references, for example docs/design.md.
+
+    Returns
+    -------
+    list
+        Distinct eligible paths in deterministic order, preserving case.
+    """
+    return sorted({f"docs/{name}" for name in names if _eligible(name)})
+
+
 class RoadmapRef(typ.NamedTuple):
     """A revision resolved once, for example release ``v1.0`` at a commit."""
 
@@ -84,6 +116,7 @@ class RoadmapSource:
     blob_oid: str
     markdown: str
     export: dict[str, object] | None = None
+    documents: tuple[str, ...] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -170,6 +203,9 @@ class ResolutionPorts:
     identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]]
     render: cabc.Callable[[str, ExporterIdentity], cabc.Awaitable[ExportOutcome]]
     publications: Publications
+    discover: (
+        cabc.Callable[[RoadmapKey], cabc.Awaitable[tuple[str, ...] | None]] | None
+    ) = None
 
     async def refresh(self, repository: str) -> Resolution:
         """Reuse the export for the resolved commit and binary, or replace it.
@@ -188,18 +224,35 @@ class ResolutionPorts:
         exporter = await self.identify()
         key = RoadmapKey(repository, ref.oid, exporter.sha256 if exporter else None)
         hit = await self.publications.lookup(key)
-        if hit is not None:
+        if hit is None:
+            key, result = await self._build(key)
+        else:
             # Saving again restarts the period in which reads skip GitHub.
-            is_saved = await self.publications.save(key, hit.source)
-            return Resolution(hit.source, "revalidated", is_final=is_saved, ref=ref)
-        key, result = await self._build(key)
-        result = result._replace(ref=ref)
+            result = Resolution(hit.source, "revalidated")
+        source = await self._with_documents(key, result.source)
+        result = result._replace(source=source, ref=ref)
         if not result.is_final:
             # An older document must not return after a newer one was served.
             await self.publications.forget(repository)
         elif not await self.publications.save(key, result.source):
             return result._replace(is_final=False)
         return result
+
+    async def _with_documents(
+        self, key: RoadmapKey, source: RoadmapSource | None
+    ) -> RoadmapSource | None:
+        """List the documents beside a roadmap that has no stored listing.
+
+        Returns
+        -------
+        RoadmapSource or None
+            The source, whose ``documents`` stay None until a listing succeeds.
+        """
+        if source is None or self.discover is None:
+            return source
+        if source.documents is None:
+            source = dc.replace(source, documents=await self.discover(key))
+        return source
 
     async def _build(self, key: RoadmapKey) -> tuple[RoadmapKey, Resolution]:
         """Fetch the text at the keyed commit and export it.

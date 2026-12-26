@@ -24,7 +24,7 @@ function mount(drafts = new Map<string, SavedDraft>(), isDemo = false, commandPa
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   const context = {repository: scope.repository, workspace: 'ws', isDemo, catalogue: undefined, commandParents};
-  render(<Draft context={context} task={task} path="docs/roadmap.md" drafts={drafts} />);
+  render(<Draft context={context} task={task} path="docs/roadmap.md" suggestions={[]} drafts={drafts} />);
   return {drafts, read, user: userEvent.setup()};
 }
 /** Find the prompt once its preview has arrived. */

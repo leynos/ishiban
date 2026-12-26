@@ -26,6 +26,7 @@ const bank = {
   builtins: ['Implement'],
   template: 'Implement',
   options: '',
+  documents: {withFiles: 'discovered', withoutFiles: 'project'},
   references: []
 };
 
