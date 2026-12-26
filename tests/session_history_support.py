@@ -1,5 +1,6 @@
 """Bind scripted visible history to the original or a peer provider."""
 
+import asyncio
 import dataclasses as dc
 import typing as typ
 
@@ -20,6 +21,7 @@ if typ.TYPE_CHECKING:
 
     from falcon import testing
 
+    from ishiban.session_registry import ExternalSessionRef
     from ishiban.storage import Store
 
 type HistoryCallback = cabc.Callable[[str, int], cabc.Awaitable[SessionHistory | None]]
@@ -114,6 +116,38 @@ async def child_reads(
         events=events or ReadEvents(),
     )
     return reads, await revision_of(store, "child")
+
+
+def with_lookup_signal(
+    reads: SessionReads,
+) -> tuple[SessionReads, asyncio.Event]:
+    """Report each time that a history lookup has read all its evidence.
+
+    The generation is a lookup's last storage read. Its reader then runs on
+    until it waits for a slot, so a task that this event wakes finds it there.
+
+    Returns
+    -------
+    tuple[SessionReads, asyncio.Event]
+        The reads to use, and an event to clear before the lookup of interest.
+    """
+    has_looked = asyncio.Event()
+    generation = reads.queries.generation
+
+    async def signalled(owner: ExternalSessionRef) -> int | None:
+        """Pass the generation on after setting the event.
+
+        Returns
+        -------
+        int | None
+            The stored generation.
+        """
+        found = await generation(owner)
+        has_looked.set()
+        return found
+
+    queries = dc.replace(reads.queries, generation=signalled)
+    return dc.replace(reads, queries=queries), has_looked
 
 
 async def child_reader(
