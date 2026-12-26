@@ -1,6 +1,7 @@
 """Run quiet polls from stored sessions to real ``lody`` processes."""
 
 import asyncio
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
@@ -16,10 +17,11 @@ from ishiban.collector_polls import PollGeneration
 from ishiban.domain import CatalogueEntry
 from ishiban.live_background_probe import epoch_ms
 from ishiban.quiet_polls import RATE_LIMIT_PAUSE_SECONDS
-from ishiban.quiet_queue import PollKind, PollOutcome
+from ishiban.quiet_queue import BASE_WAIT_SECONDS, PollKind, PollOutcome
+from ishiban.quiet_selection import quiet_seconds
 from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
 from ishiban.storage import Store
-from ishiban.storage.quiet_rows import is_session_live, load_quiet_rows
+from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -65,9 +67,13 @@ def _entry(session_id: str, *, archived: bool = False) -> CatalogueEntry:
     )
 
 
-async def _seed(store: Store, entries: dict[str, CatalogueEntry]) -> None:
+async def _seed(
+    store: Store, entries: dict[str, CatalogueEntry], *, first_sequence: int = 1
+) -> None:
     """Store sessions that were last observed idle."""
-    for sequence, (session_id, entry) in enumerate(entries.items(), start=1):
+    for sequence, (session_id, entry) in enumerate(
+        entries.items(), start=first_sequence
+    ):
         session = msgspec.structs.replace(
             storage_support.observed_session(state="idle"), session_id=session_id
         )
@@ -102,7 +108,7 @@ async def test_archived_and_removed_sessions_never_leave_storage(
         await store.ingest(removal, 1)
         engine = store.registry.engine
         rows = await load_quiet_rows(engine, "w1")
-        live = [key for key in entries if await is_session_live(engine, "w1", key)]
+        live = [key for key in entries if await load_live_activity(engine, "w1", key)]
     assert [row.session_id for row in rows] == ["live"], "Scan live sessions only."
     assert live == ["live"], "The check before a process must agree with the scan."
 
@@ -269,3 +275,54 @@ async def test_a_settled_unknown_is_not_read_after_a_restart(
     answer.assert_awaited_once()
     assert kept.is_settled, "Remember the answer across collectors."
     assert not changed.is_settled, "A newer message opens the question again."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_read_overtaken", [False, True])
+async def test_a_settled_answer_ends_when_a_session_is_found_again(
+    tmp_path: pathlib.Path, *, is_read_overtaken: bool
+) -> None:
+    """Removal and rediscovery restore the same facts but not the old answer."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        entries = {"s1": _entry("s1")}
+        await _seed(store, entries)
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        (session,) = (await polls.scan(generation)).sessions
+        if not is_read_overtaken:
+            assert await polls.settle(session), "Store an answer that still applies."
+            (kept,) = (await polls.scan(generation)).sessions
+            assert kept.is_settled, "The answer holds until something changes."
+        removal = storage_support.envelope(
+            2, options=storage_support.EventOptions(event_type="session.removed")
+        )
+        await store.ingest(
+            msgspec.structs.replace(removal, session_id="s1"), generation
+        )
+        await _seed(store, entries, first_sequence=3)
+        if is_read_overtaken:
+            assert not await polls.settle(session), "Drop an overtaken answer."
+        (found,) = (await polls.scan(generation)).sessions
+    visible = dc.replace(found.activity, fence=session.activity.fence)
+    assert visible == session.activity, "The visible facts are the same."
+    assert not found.is_settled, "Ask again about a rediscovered session."
+
+
+@pytest.mark.asyncio
+async def test_a_recent_change_is_found_behind_an_old_message(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The scan reads when the last execution event arrived."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await _seed(store, {"s1": _entry("s1")})
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        scan = await polls.scan(generation)
+    (session,) = scan.sessions
+    assert quiet_seconds(session, scan.now_ms) < BASE_WAIT_SECONDS, (
+        "An hour-old message must not make a new state look quiet."
+    )

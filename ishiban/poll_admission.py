@@ -1,70 +1,68 @@
 """Check a quiet-session poll again at the moment it could start a process.
 
 A poll is chosen first and only then waits for a shared process permit. During
-that wait the observer can report a rate limit, or the session can be archived.
-``AdmissionSemaphore`` therefore runs the current poll's check after it gains a
-permit and before the caller starts a process.
+that wait the observer can report a rate limit, or the session can change. Each
+``QuietPoller`` therefore owns one ``PollGate``. The collector guards every
+permit that its poll readers use with that gate, and the poller sets the check
+for the poll in progress. A guarded permit runs the check after it is gained
+and before the caller starts a process.
 
-``ishiban.quiet_polls`` sets the check with ``poll_admission``. Tasks that a
-reader starts inherit it, so a cached or shielded read is covered too. Family
-recency and other reads share the same permits, set no check and are unaffected.
+Family recency and other reads use the same permits without the guard.
 """
 
-import asyncio
 import contextlib
-import contextvars
 import typing as typ
 
+from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
+from ishiban.shared_admission import SharedAdmission
+
 if typ.TYPE_CHECKING:
+    import asyncio
     import collections.abc as cabc
 
-    type AdmissionCheck = cabc.Callable[[], cabc.Awaitable[None]]
-
-_CHECK = contextvars.ContextVar["AdmissionCheck | None"]("poll_admission", default=None)
+    from ishiban.shared_admission import AdmissionCheck
 
 
 class PollDeclinedError(Exception):
     """A poll lost its reason to read while it waited for a permit."""
 
 
-@contextlib.contextmanager
-def poll_admission(check: AdmissionCheck) -> cabc.Iterator[None]:
-    """Apply ``check`` to every process permit that this poll acquires.
+class PollGate:
+    """Hold the check of the one poll that is in progress."""
 
-    ``check`` raises ``PollDeclinedError`` to stop the read.
+    def __init__(self) -> None:
+        """Start without a poll, so a guarded read needs only its permit."""
+        self._check: AdmissionCheck | None = None
 
-    Yields
-    ------
-    None
-        For example, a poll's second CLI read is checked again.
-    """
-    with _CHECK.set(check):
-        yield
+    @contextlib.contextmanager
+    def checking(self, check: AdmissionCheck) -> cabc.Iterator[None]:
+        """Apply ``check`` to every guarded permit gained in this block.
 
+        ``check`` raises ``PollDeclinedError`` to stop the read.
 
-class AdmissionSemaphore(asyncio.Semaphore):
-    """Limit concurrent processes, and let a poll reconsider before it starts one.
+        Yields
+        ------
+        None
+            For example, a poll's second CLI read is checked again.
+        """
+        self._check = check
+        try:
+            yield
+        finally:
+            self._check = None
 
-    >>> async def first_permit() -> bool:
-    ...     return await AdmissionSemaphore(1).acquire()
-    >>> asyncio.run(first_permit())
-    True
-    """
+    async def admit(self) -> None:
+        """Run the current poll's check, which raises to decline."""
+        if self._check is not None:
+            await self._check()
 
-    async def acquire(self) -> typ.Literal[True]:
-        """Take a permit, returning it if the poll's check declines.
+    def guard(self, permits: asyncio.Semaphore) -> SharedAdmission:
+        """Give a poll reader the shared permits behind this gate.
 
         Returns
         -------
-        bool
-            True once the caller may start its process.
+        SharedAdmission
+            Its own capacity never binds, because it equals the most permits
+            that a collector's readers share.
         """
-        await super().acquire()
-        check = _CHECK.get()
-        if check is not None:
-            try:
-                await check()
-            except BaseException:
-                self.release()
-                raise
-        return True
+        return SharedAdmission(COLLECTOR_LODY_CONCURRENCY, permits, self.admit)

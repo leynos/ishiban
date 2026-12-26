@@ -11,7 +11,12 @@ queue decides timing.
 import dataclasses as dc
 
 from ishiban.background_policy import LIVE_STATUS_RECENCY_WINDOW_MS, TERMINAL_STAGES
-from ishiban.quiet_queue import PollKind, QuietSession, SessionActivity
+from ishiban.quiet_queue import (
+    BASE_WAIT_SECONDS,
+    PollKind,
+    QuietSession,
+    SessionActivity,
+)
 from ishiban.runtime_evidence import ProjectionEvidence, is_stale_active_projection
 from ishiban.session_registry import LEGACY_PROVIDER
 
@@ -27,6 +32,7 @@ class QuietRow:
     stage: str | None = None
     has_background_work: bool = False
     is_settled: bool = False
+    changed_at: float | None = None
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -129,6 +135,9 @@ def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
         kind=kind,
         has_background_work=row.has_background_work,
         is_settled=row.is_settled,
+        changed_at=row.changed_at,
+        has_fresh_message=last is None
+        or last > scope.now_ms - BASE_WAIT_SECONDS * 1000,
         is_recent=kind is not PollKind.BACKGROUND
         or row.has_background_work
         or is_in_window,
@@ -136,15 +145,14 @@ def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
 
 
 def quiet_seconds(session: QuietSession, now_ms: int) -> float:
-    """Measure how long ago a session's last message arrived.
+    """Measure how long ago the latest known change to a session arrived.
 
     Returns
     -------
     float
-        Seconds, never negative. Without a message time nothing shows that
-        the session is quiet yet, so its wait starts now.
+        Seconds, never negative. Without any time nothing shows that the
+        session is quiet yet, so its wait starts now.
     """
-    last = session.activity.last_message_at
-    if last is None:
-        return 0.0
-    return max(0.0, (now_ms - last) / 1000)
+    times = (session.activity.last_message_at, session.changed_at)
+    changes = [at for at in times if at is not None]
+    return max(0.0, (now_ms - max(changes)) / 1000) if changes else 0.0

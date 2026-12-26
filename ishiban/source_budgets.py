@@ -5,44 +5,16 @@ Each source with a targeted reader gets a reserved share, so one busy source
 cannot hold every permit while another waits.
 """
 
-import asyncio
 import typing as typ
 
 from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
 from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.shared_admission import SharedAdmission
 
 if typ.TYPE_CHECKING:
+    import asyncio
+
     from ishiban.collector_wiring import CollectorOptions
-
-
-class _SourceAdmission(asyncio.BoundedSemaphore):
-    """Enter a source's reserved share before joining the global read queue."""
-
-    def __init__(self, capacity: int, shared: asyncio.Semaphore) -> None:
-        """Use one permit lifetime for both limits, including shielded loads."""
-        super().__init__(capacity)
-        self._shared = shared
-
-    async def acquire(self) -> typ.Literal[True]:
-        """Return local capacity if a deadline interrupts the shared wait.
-
-        Returns
-        -------
-        bool
-            True once both permits belong to the caller.
-        """
-        await super().acquire()
-        try:
-            await self._shared.acquire()
-        except BaseException:
-            super().release()
-            raise
-        return True
-
-    def release(self) -> None:
-        """Return both slots together after the final reader has stopped."""
-        super().release()
-        self._shared.release()
 
 
 def _targeted_instances(options: CollectorOptions) -> tuple[str, ...]:
@@ -88,6 +60,6 @@ def source_budgets(
         return dict.fromkeys(instances, shared)
     quota, extra = divmod(COLLECTOR_LODY_CONCURRENCY, len(instances))
     return {
-        instance: _SourceAdmission(max(1, quota + int(index < extra)), shared)
+        instance: SharedAdmission(max(1, quota + int(index < extra)), shared)
         for index, instance in enumerate(instances)
     }

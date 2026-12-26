@@ -227,25 +227,29 @@ def test_turn_ends_are_recognized(
 
 
 @pytest.mark.parametrize(
-    ("scans_before", "last_message_at", "age", "prompt_at"),
+    ("scans_before", "last_message_at", "is_fresh", "prompt_at"),
     [
-        (1, 1.0, 0.0, 70.0),
-        (1, None, 0.0, 70.0),
-        (0, 1.0, 30.0, 70.0),
-        (0, None, 0.0, None),
-        (1, 1.0, 600.0, None),
+        (1, 1.0, True, 70.0),
+        (1, None, True, 70.0),
+        (0, 1.0, True, 70.0),
+        (0, None, True, None),
+        (1, 1.0, False, None),
     ],
     ids=["new", "new-undated", "restart-recent", "restart-undated", "long-quiet"],
 )
 def test_a_session_first_seen_after_its_turn_is_still_checked(
-    scans_before: int, last_message_at: float | None, age: float, prompt_at: float
+    scans_before: int,
+    last_message_at: float | None,
+    prompt_at: float | None,
+    *,
+    is_fresh: bool,
 ) -> None:
     """A short turn can finish before the first scan that sees its session."""
     queue = QuietQueue()
     for _ in range(scans_before):
         _scan(queue, now=0.0)
     activity = dc.replace(IDLE, turn="t1", last_message_at=last_message_at)
-    queue.replace([_session(activity=activity)], now=10.0, quiet_for=lambda _: age)
+    _scan(queue, _session(activity=activity, has_fresh_message=is_fresh), now=10.0)
     assert queue._entries["s1"].prompt_at == prompt_at, (
         "Check only a fresh turn end, about a minute later."
     )

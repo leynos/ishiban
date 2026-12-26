@@ -106,17 +106,24 @@ def test_the_window_keeps_old_sessions_only_while_work_shows(
 
 
 @pytest.mark.parametrize(
-    ("last_message_at", "expected"),
-    [(NOW_MS - 5000, 5.0), (NOW_MS + 5000, 0.0), (None, 0.0)],
+    ("last_message_at", "changed_at", "expected"),
+    [
+        (NOW_MS - 5000, None, 5.0),
+        (NOW_MS + 5000, None, 0.0),
+        (None, None, 0.0),
+        (NOW_MS - 9_000_000, NOW_MS - 7000, 7.0),
+        (NOW_MS - 5000, NOW_MS - 9_000_000, 5.0),
+    ],
+    ids=["message", "clock-ahead", "undated", "later-change", "later-message"],
 )
-def test_quiet_time_is_never_negative(
-    last_message_at: float | None, expected: float
+def test_the_wait_counts_from_the_latest_known_change(
+    last_message_at: float | None, changed_at: float | None, expected: float
 ) -> None:
-    """Neither a clock difference nor a missing time makes a session look old."""
+    """An old message must not hide a recent change of state."""
     activity = SessionActivity(state="idle", turn=None, last_message_at=last_message_at)
-    session = quiet_session(_row(activity=activity), SCOPE)
+    session = quiet_session(_row(activity=activity, changed_at=changed_at), SCOPE)
     assert quiet_seconds(session, NOW_MS) == pytest.approx(expected), (
-        "Measure from the last message."
+        "Measure from the later of the two."
     )
 
 

@@ -8,7 +8,7 @@ from unittest import mock
 import pytest
 from enrichment_boundary_support import sweep_both
 from falcon import testing
-from quiet_poll_support import enrich_unknown
+from quiet_poll_support import enrich_unknown, shared_permits
 from storage_support import as_snapshot, opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
@@ -239,10 +239,10 @@ async def test_collector_shares_single_lody_semaphore_across_sweepers(
         assert isinstance(semaphore, asyncio.Semaphore), (
             "Collector must own a shared asyncio.Semaphore."
         )
-        assert collector.live_background.semaphore is semaphore, (
+        assert shared_permits(collector.live_background.semaphore) is semaphore, (
             "LiveBackgroundSweeper must share the collector Lody semaphore."
         )
-        assert collector.stale_active.semaphore is semaphore, (
+        assert shared_permits(collector.stale_active.semaphore) is semaphore, (
             "StaleActiveReconciler must share the collector Lody semaphore."
         )
         assert collector.activity_enrichment.semaphore is semaphore, (

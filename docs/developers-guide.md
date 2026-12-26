@@ -295,7 +295,7 @@ owner keeps all four slots. Two get two each. Three get two, one and one in
 configuration order, starting with the default CLI when enabled. With four or
 more owners each can queue one read on the shared semaphore.
 
-`_SourceAdmission` acquires a local slot before entering the shared queue. Pass
+`SharedAdmission` acquires a local slot before entering the shared queue. Pass
 this same gate to all primary sweepers and select each peer's gate after
 resolving ownership in `SessionReads`. The 45-second deadline includes both
 waits. Cancellation during the second wait releases the first slot. A shielded
@@ -729,14 +729,17 @@ for the rules. Each module owns one part:
   that can answer each kind.
 - `ishiban/storage/quiet_rows.py` loads the rows. Its query excludes archived
   and removed sessions, so no later rule has to.
+- `ishiban/storage/session_activity.py` decodes the facts whose change counts
+  as an update. `activity_key` encodes them for storage.
 - `ishiban/read_pacer.py` holds the pace. `ReadPacer` takes a clock and a sleep
   function.
 - `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the queue and the
   pacer, and `note_rate_limit` pauses them.
 - `ishiban/poll_admission.py` repeats a poll's checks once it holds a process
-  permit. `AdmissionSemaphore` runs the check that `QuietPoller` sets.
-- `ishiban/storage/settled_sessions.py` stores final answers, keyed by
-  `SessionActivity.key`. `quiet_rows` reads them back.
+  permit. Each `QuietPoller` owns one `PollGate`, and `PollGate.guard` wraps a
+  shared semaphore in a `SharedAdmission` for the poll readers.
+- `ishiban/storage/settled_sessions.py` stores final answers, unless an update
+  overtook them. `quiet_rows` reads them back.
 - `ishiban/collector_polls.py` connects the loop to the services.
   `CollectorPolls.run` takes one `PollGeneration`.
 
@@ -750,10 +753,12 @@ contradiction starts a second process, so wrap that reader in
 `paced_idle_reader`, which calls `ReadPacer.follow_on`. If you add a kind of
 poll, do the same for any later process it starts.
 
-Take every process permit from the semaphore that `make_lody_semaphore` builds.
-A poll that starts a process under any other limit would skip the last check
-for a rate limit or an archived session. `PollDeclinedError` must reach
-`QuietPoller`, so do not turn it into an unavailable read.
+Give every poll reader a semaphore from `QuietPoller.gate.guard`. It takes the
+shared permit first and then runs the last check for a rate limit or an update.
+A poll that starts a process under an unguarded limit would skip that check.
+Family recency and on-demand reads use the shared semaphore directly, so the
+check never applies to them. `PollDeclinedError` must reach `QuietPoller`, so
+do not turn it into an unavailable read.
 
 `ObserverGeneration` calls `on_rate_limit` when a `SourceDiagnostic` has
 `is_rate_limited` set. `LodySource` sets it from the sanitized headline. A

@@ -707,6 +707,7 @@ prefixes = [
   "ishiban.session_show",
   "ishiban.session_status",
   "ishiban.session_status_decode",
+  "ishiban.shared_admission",
   "ishiban.source_budgets",
   "ishiban.source_workers",
   "ishiban.stale_active_diagnostics",

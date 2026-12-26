@@ -31,7 +31,6 @@ from ishiban.enrichment_readers import (
 from ishiban.enrichment_selection import catalogue_facts, recency_page
 from ishiban.enrichment_sweep import EnrichmentSweepExecutor, SweepInputs
 from ishiban.live_background_probe import epoch_ms
-from ishiban.poll_admission import AdmissionSemaphore
 from ishiban.quiet_queue import PollOutcome
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
@@ -58,10 +57,9 @@ def make_lody_semaphore() -> asyncio.Semaphore:
     Returns
     -------
     asyncio.Semaphore
-        Shared semaphore capping concurrent CLI children. It also lets a
-        queued poll check that it may still start one.
+        Shared semaphore capping concurrent enrichment CLI children.
     """
-    return AdmissionSemaphore(COLLECTOR_LODY_CONCURRENCY)
+    return asyncio.Semaphore(COLLECTOR_LODY_CONCURRENCY)
 
 
 @dc.dataclass(eq=False, repr=False)
@@ -140,9 +138,16 @@ class CollectorEnricher:
         )
 
     def opened_readers(
-        self, readers: EnrichmentReaderPorts, scope: GenerationReads | None = None
+        self,
+        readers: EnrichmentReaderPorts,
+        scope: GenerationReads | None = None,
+        *,
+        semaphore: asyncio.Semaphore | None = None,
     ) -> contextlib.AbstractAsyncContextManager[SweepReaderSource]:
         """Open the requested ports for one caller's lifetime.
+
+        ``semaphore`` replaces the shared permits, for example with the
+        guarded ones that the quiet-session queue needs.
 
         Returns
         -------
@@ -154,7 +159,7 @@ class CollectorEnricher:
             self.store.workspace_id,
             self.workspace,
             self.executable,
-            semaphore=self.semaphore,
+            semaphore=semaphore or self.semaphore,
         )
         return opened_reader_ports(
             readers, create_owned=create, group=scope.group if scope else None

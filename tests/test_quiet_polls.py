@@ -3,6 +3,8 @@
 import asyncio
 import dataclasses as dc
 import itertools
+import typing as typ
+from unittest import mock
 
 import hypothesis as hyp
 import pytest
@@ -12,16 +14,25 @@ from quiet_poll_support import VirtualTime
 
 from ishiban import diagnostics
 from ishiban.lody_source import _diagnostic
-from ishiban.poll_admission import AdmissionSemaphore
+from ishiban.poll_admission import PollGate
 from ishiban.quiet_polls import (
     RATE_LIMIT_PAUSE_SECONDS,
     PollPorts,
     QuietPoller,
     QuietScan,
 )
-from ishiban.quiet_queue import PollKind, PollOutcome, QuietSession, SessionActivity
+from ishiban.quiet_queue import (
+    BASE_WAIT_SECONDS,
+    PollKind,
+    PollOutcome,
+    QuietSession,
+    SessionActivity,
+)
 from ishiban.read_pacer import READ_INTERVAL_SECONDS
 from ishiban.storage.collector_boundary import StorageUnavailableError
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 HORIZON_SECONDS = 4000.0
 
@@ -64,10 +75,9 @@ class _Lody:
     starts: list[float] = dc.field(default_factory=list)
     polled: list[str] = dc.field(default_factory=list)
     pauses: list[float] = dc.field(default_factory=list)
-    permits: AdmissionSemaphore = dc.field(
-        default_factory=lambda: AdmissionSemaphore(1)
-    )
+    shared: asyncio.Semaphore = dc.field(default_factory=lambda: asyncio.Semaphore(1))
     archived: set[str] = dc.field(default_factory=set)
+    updated: set[str] = dc.field(default_factory=set)
     has_polled: asyncio.Event = dc.field(default_factory=asyncio.Event)
 
     async def scan(self) -> QuietScan:
@@ -85,14 +95,15 @@ class _Lody:
         """
         if self.time.now > HORIZON_SECONDS:
             raise _FinishedError
-        idle = SessionActivity(state="idle", turn=None, last_message_at=0.0)
         return QuietScan(
             [
                 QuietSession(
-                    session_id=f"s{index:02d}", activity=idle, kind=PollKind.BACKGROUND
+                    session_id=key,
+                    activity=self._activity(key),
+                    kind=PollKind.BACKGROUND,
                 )
-                for index in range(self.sessions)
-                if f"s{index:02d}" not in self.archived
+                for key in (f"s{index:02d}" for index in range(self.sessions))
+                if key not in self.archived
             ],
             now_ms=86_400_000,
         )
@@ -124,20 +135,31 @@ class _Lody:
             self.pauses.append(self.time.now)
         return PollOutcome.UNCHANGED
 
-    async def is_live(self, session_id: str) -> bool:
+    def _activity(self, session_id: str) -> SessionActivity:
+        """Describe a session, with a new message once a test updates it.
+
+        Returns
+        -------
+        SessionActivity
+            Old idle facts unless the session was updated.
+        """
+        at = 86_400_000.0 if session_id in self.updated else 0.0
+        return SessionActivity(state="idle", turn=None, last_message_at=at)
+
+    async def observe(self, session_id: str) -> SessionActivity | None:
         """Answer the poller's last check of a chosen session.
 
         Returns
         -------
-        bool
-            False once a test archives the session.
+        SessionActivity or None
+            None once a test archives the session.
         """
-        return session_id not in self.archived
+        return None if session_id in self.archived else self._activity(session_id)
 
     async def _process(self, step: _Read) -> None:
         """Queue for a shared permit, then hold it while the process runs."""
         await self.time.sleep(step.permit_delay)
-        async with self.permits:
+        async with self.poller.gate.guard(self.shared):
             self.starts.append(self.time.now)
             await self.time.sleep(step.duration)
 
@@ -145,7 +167,9 @@ class _Lody:
         """Reconnect after each disconnect until the horizon."""
         while True:
             try:
-                await self.poller.run(PollPorts(self.scan, self.read, self.is_live))
+                await self.poller.run(
+                    PollPorts(self.scan, self.read, self.observe, mock.AsyncMock())
+                )
             except _DisconnectedError:
                 continue
             except _FinishedError:
@@ -264,7 +288,9 @@ def test_a_storage_outage_keeps_the_session_due(
         return await lody.read(session)
 
     with pytest.raises(_FinishedError):
-        asyncio.run(lody.poller.run(PollPorts(lody.scan, read, lody.is_live)))
+        asyncio.run(
+            lody.poller.run(PollPorts(lody.scan, read, lody.observe, mock.AsyncMock()))
+        )
     messages = _messages(caplog)
     assert messages[0] == "Quiet session poll storage unavailable; retrying.", (
         "Warn before the retry."
@@ -294,50 +320,73 @@ def test_only_an_allowlisted_suffix_reports_a_rate_limit(
     assert _diagnostic(summary).is_rate_limited is expected, f"Classify {suffix!r}"
 
 
-@pytest.mark.parametrize("reason", ["rate_limit", "archive"])
-def test_a_poll_is_checked_again_once_it_holds_a_permit(
-    reason: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    """A change during the permit wait stops the process, not the queue."""
+def _change_during_the_permit_wait(
+    change: cabc.Callable[[_Lody], object],
+) -> _Lody:
+    """Hold the only permit until the first poll queues, then change the facts.
+
+    Returns
+    -------
+    _Lody
+        The upstream after a whole run over two sessions.
+    """
     lody = _lody([_Read(0, 0, has_second_process=False, ending="done")], 2)
 
     async def scenario() -> None:
-        """Hold the only permit until the first poll queues, then change facts."""
-        await lody.permits.acquire()
+        """Release the permit only after the change."""
+        await lody.shared.acquire()
         running = asyncio.create_task(lody.run())
         await lody.has_polled.wait()
-        if reason == "archive":
-            lody.archived.add("s00")
-        else:
-            lody.poller.note_rate_limit()
-            lody.pauses.append(lody.time.now)
-        lody.permits.release()
+        change(lody)
+        lody.shared.release()
         await running
 
     asyncio.run(scenario())
+    assert lody.starts, "The queue must go on afterwards."
+    return lody
+
+
+def test_a_rate_limit_during_the_permit_wait_starts_no_process(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Keep the declined session due, and read it after the pause."""
+    lody = _change_during_the_permit_wait(lambda lody: lody.poller.note_rate_limit())
     summaries = [text for text in _messages(caplog) if "operation=quiet_poll " in text]
     assert "outcome=declined" in summaries[0], "Record the declined poll."
-    assert lody.starts, "The queue must go on afterwards."
-    if reason == "archive":
-        assert set(lody.polled[1:]) == {"s01"}, "Never read the archived session."
-        return
     assert lody.polled[1] == "s00", "Keep the declined session due."
-    assert lody.starts[0] >= lody.pauses[0] + RATE_LIMIT_PAUSE_SECONDS, (
-        "Start nothing during the pause."
-    )
+    assert lody.starts[0] >= RATE_LIMIT_PAUSE_SECONDS, "Start nothing in the pause."
 
 
-def test_reads_outside_a_poll_need_only_a_permit() -> None:
-    """Family recency shares the permits but not the queue's checks."""
+def test_an_archive_during_the_permit_wait_starts_no_process() -> None:
+    """Never read a session that was archived after it was chosen."""
+    lody = _change_during_the_permit_wait(lambda lody: lody.archived.add("s00"))
+    assert set(lody.polled[1:]) == {"s01"}, "The other session still gets its turn."
+    assert len(lody.starts) == len(lody.polled) - 1, "The first poll started nothing."
 
-    async def scenario() -> bool:
-        """Acquire without any poll in progress.
+
+def test_an_update_during_the_permit_wait_restarts_the_timer() -> None:
+    """A new message makes the chosen session wait ten minutes again."""
+    lody = _change_during_the_permit_wait(lambda lody: lody.updated.add("s00"))
+    assert len(lody.starts) == len(lody.polled) - 1, "The first poll started nothing."
+    assert lody.polled[1] == "s01", "Move on to the session that is still quiet."
+    again = lody.starts[lody.polled.index("s00", 1) - 1]
+    assert again >= BASE_WAIT_SECONDS, "Wait again after the update."
+
+
+def test_a_guarded_permit_without_a_poll_is_only_a_permit() -> None:
+    """Take and return the shared permit when no poll is in progress."""
+
+    async def scenario() -> tuple[bool, bool]:
+        """Hold one guarded permit and look at the shared limit.
 
         Returns
         -------
-        bool
-            Whether the permit was granted.
+        tuple[bool, bool]
+            Whether the shared limit was used up during and after the block.
         """
-        return await AdmissionSemaphore(1).acquire()
+        shared = asyncio.Semaphore(1)
+        async with PollGate().guard(shared):
+            during = shared.locked()
+        return during, shared.locked()
 
-    assert asyncio.run(scenario()), "Grant the permit at once."
+    assert asyncio.run(scenario()) == (True, False), "Count only in the shared limit."

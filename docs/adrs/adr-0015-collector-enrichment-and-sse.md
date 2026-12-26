@@ -352,7 +352,9 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
 - **Order.** A session joins the queue when it has had no update and no poll
   for ten minutes. The session that has waited longest goes first. Any update
   starts its wait again. An update is a change of state, turn or message time,
-  not a replayed event, so a reconnect does not count as activity.
+  not a replayed event, so a reconnect does not count as activity. The first
+  scan has no earlier scan to compare with. It counts the wait from the later
+  of the last message and the receipt of the last execution event.
 - **Pace.** At most one read starts in any ten seconds. The interval runs from
   the end of one read to the start of the next, because an admitted read can
   still wait for a process permit. The first read also waits one interval, and
@@ -364,7 +366,10 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
 - **Final answers.** A synced, persisted `unknown` observation is final until
   the session changes. It is not journalled, because it adds no evidence. The
   `settled_sessions` table keeps the state, turn and message time that it
-  answered for, so a restarted collector does not ask again.
+  answered for, so a restarted collector does not ask again. It also keeps the
+  private execution fence. Removal moves that fence, so a session that is found
+  again with the same facts is asked about again. An answer that an update
+  overtook during the read is not stored.
 - **Finished turns.** A session is checked once, a minute after its turn ends,
   ahead of quiet sessions. A stored active state that the catalogue contradicts
   counts as a turn end that was missed. So does a finished turn on a session
@@ -379,8 +384,10 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
   for five minutes. It then resumes at the same pace. A failed CLI read does
   not say whether a rate limit caused it, so only the observer can report one.
 - **Last check.** A chosen poll can wait for a shared process permit. When it
-  gets one, it checks the pause and the session's archived state again. A
-  declined poll starts no process and leaves the session due.
+  gets one, it checks the pause and the session's stored activity again. An
+  update, an archive or a removal declines the poll. A declined poll starts no
+  process and records no outcome. The next scan then restarts the wait after an
+  update, or drops the session.
 
 Each kind of read keeps its reader, revision checks and guarded write. The
 queue decides only when to call them, for one session at a time. The paragraphs

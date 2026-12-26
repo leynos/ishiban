@@ -1135,6 +1135,8 @@ been quiet. For this it keeps one queue for each attached provider:
 - If Lody confirms that a session's state is unknown, the collector does not
   ask again until the session changes, even after a restart.
 - A session is also checked about a minute after a turn finishes.
+- An idle session leaves the queue a day after its last message, unless it
+  still shows **Awaiting background**.
 - Archived sessions are never checked.
 - If Lody reports a rate limit, checks pause for five minutes. The log records
   `operation=quiet_poll_pause category=rate_limited`.

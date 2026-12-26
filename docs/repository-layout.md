@@ -124,12 +124,14 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/quiet_queue.py` owns the pure order and waits of quiet-session
   polls, and `ishiban/quiet_selection.py` the pure choice of read.
   `ishiban/storage/quiet_rows.py` loads the live sessions,
-  `ishiban/storage/settled_sessions.py` keeps final answers,
+  `ishiban/storage/session_activity.py` decodes the facts that count as an
+  update, `ishiban/storage/settled_sessions.py` keeps final answers,
   `ishiban/poll_admission.py` checks a poll again before it starts a process,
   `ishiban/read_pacer.py` spaces the reads, and `ishiban/quiet_polls.py` runs
   the loop. `ishiban/collector_polls.py` connects them to one collector.
 - `ishiban/source_budgets.py` divides the Lody process permits between a
-  collector's sources.
+  collector's sources. `ishiban/shared_admission.py` nests one limit inside
+  another, for these shares and for the last check of a poll.
 - `ishiban/session_status.py` owns shared bounded status transport and
   confirmed-idle reads, returning typed `IdleStatusOutcome` values with fixed
   failure categories. `ishiban/session_status_decode.py` decodes

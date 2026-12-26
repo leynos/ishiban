@@ -7,6 +7,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from quiet_poll_support import shared_permits
 from storage_support import opened_store
 from test_collector_enrichment import _catalogue_entry
 from test_live_background_regressions import _recent_session
@@ -201,8 +202,12 @@ async def test_cancelled_global_wait_returns_local_share(tmp_path: Path) -> None
         primary = Collector.primary(store, "selector", options=options)
         gate = primary.lody_semaphore
         assert primary.activity_enrichment.semaphore is gate, "Limit activity reads."
-        assert primary.stale_active.semaphore is gate, "Limit stale reads."
-        assert primary.live_background.semaphore is gate, "Limit native status."
+        assert shared_permits(primary.stale_active.semaphore) is gate, (
+            "Limit stale reads."
+        )
+        assert shared_permits(primary.live_background.semaphore) is gate, (
+            "Limit native status."
+        )
         async with contextlib.AsyncExitStack() as stack:
             for _ in range(4):
                 await stack.enter_async_context(shared)

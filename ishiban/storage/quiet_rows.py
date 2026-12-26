@@ -2,60 +2,52 @@
 
 A workspace keeps every archived session, so decoding a full snapshot for each
 scan would cost far more than the few hundred live rows. This adapter filters
-in SQLite and returns typed facts for ``ishiban.quiet_selection``. It performs
-no writes and no policy decisions.
+in SQLite and returns typed facts for ``ishiban.quiet_selection``. It holds the
+rule that archived and removed sessions are never polled, and performs no
+writes. ``ishiban.quiet_selection`` holds every other rule of eligibility.
 """
 
+import datetime as dt
 import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.background_policy import finite_timestamp
-from ishiban.quiet_queue import SessionActivity
 from ishiban.quiet_selection import QuietRow
 from ishiban.session_registry import LEGACY_PROVIDER
-from ishiban.storage.models import sessions, settled_sessions
+from ishiban.storage.models import sessions, settled_sessions, source_events
 from ishiban.storage.projection_evidence import projection_evidence
 from ishiban.storage.serialization import decode_object, optional_string_field
+from ishiban.storage.session_activity import activity_key, session_activity
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-
-def _turn_identity(turn: object) -> str | None:
-    """Reduce the latest turn to the facts that change when a turn finishes.
-
-    The duration is left out because a replay can report it again with another
-    value.
-
-    Returns
-    -------
-    str or None
-        The turn's identities and state, or None without a stored turn.
-    """
-    if not isinstance(turn, dict):
-        return None
-    keys = ("userTurnId", "assistantTurnId", "state")
-    return "\x1f".join(str(turn.get(key)) for key in keys)
+    from ishiban.quiet_queue import SessionActivity
 
 
-def _message_time(value: object) -> float | None:
-    """Accept only a finite, non-boolean stored message time.
+def _received_ms(value: str | None) -> float | None:
+    """Convert a journal receipt time to epoch milliseconds.
 
     Returns
     -------
     float or None
-        Epoch milliseconds.
+        None without a usable time.
     """
-    if isinstance(value, bool) or not isinstance(value, int | float):
+    try:
+        return dt.datetime.fromisoformat(value or "").timestamp() * 1000
+    except ValueError:
         return None
-    return finite_timestamp(value)
 
 
-def quiet_row(row: dict[str, object], settled_key: str | None) -> QuietRow | None:
+def quiet_row(
+    row: dict[str, object],
+    settled_key: str | None = None,
+    changed_at: str | None = None,
+) -> QuietRow | None:
     """Decode one stored projection into polling facts.
 
-    ``settled_key`` is the activity that last had a final answer, if any.
+    ``settled_key`` is the activity that last had a final answer, if any, and
+    ``changed_at`` the receipt time of the last journalled execution event.
 
     Returns
     -------
@@ -67,11 +59,7 @@ def quiet_row(row: dict[str, object], settled_key: str | None) -> QuietRow | Non
         return None
     evidence = projection_evidence(row)
     sources = row.get("backgroundTaskSources")
-    activity = SessionActivity(
-        state=evidence.state,
-        turn=_turn_identity(row.get("latestTurn")),
-        last_message_at=_message_time(row.get("lastMessageAt")),
-    )
+    activity = session_activity(row)
     return QuietRow(
         provider=optional_string_field(row, "providerInstance") or LEGACY_PROVIDER,
         session_id=session_id,
@@ -80,7 +68,8 @@ def quiet_row(row: dict[str, object], settled_key: str | None) -> QuietRow | Non
         stage=optional_string_field(row, "stage"),
         has_background_work=isinstance(sources, list)
         and "native_background" in sources,
-        is_settled=settled_key == activity.key,
+        is_settled=settled_key == activity_key(activity),
+        changed_at=_received_ms(changed_at),
     )
 
 
@@ -100,21 +89,22 @@ def _is_live(workspace_id: str) -> sa.ColumnElement[bool]:
     )
 
 
-async def is_session_live(
+async def load_live_activity(
     engine: AsyncEngine, workspace_id: str, session_id: str
-) -> bool:
-    """Check one session again after a poll has waited for its turn.
+) -> SessionActivity | None:
+    """Read one session's activity again after a poll has waited for its turn.
 
     Returns
     -------
-    bool
-        False once the session is archived, removed or absent.
+    SessionActivity or None
+        None once the session is archived, removed or absent.
     """
-    query = sa.select(sessions.c.session_id).where(
+    query = sa.select(sessions.c.projection_json).where(
         _is_live(workspace_id), sessions.c.session_id == session_id
     )
     async with engine.connect() as connection:
-        return (await connection.execute(query)).first() is not None
+        stored = (await connection.execute(query)).scalar_one_or_none()
+    return None if stored is None else session_activity(decode_object(stored))
 
 
 async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietRow]:
@@ -127,7 +117,11 @@ async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietR
     """
     query = (
         sa
-        .select(sessions.c.projection_json, settled_sessions.c.activity_key)
+        .select(
+            sessions.c.projection_json,
+            settled_sessions.c.activity_key,
+            source_events.c.received_at,
+        )
         .outerjoin(
             settled_sessions,
             sa.and_(
@@ -135,10 +129,17 @@ async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietR
                 settled_sessions.c.session_id == sessions.c.session_id,
             ),
         )
+        .outerjoin(
+            source_events,
+            source_events.c.id
+            == sa.func.json_extract(
+                sessions.c.projection_json, "$.lastActivityEventId"
+            ),
+        )
         .where(_is_live(workspace_id))
         .order_by(sessions.c.session_id)
     )
     async with engine.connect() as connection:
         stored = (await connection.execute(query)).all()
-    rows = (quiet_row(decode_object(value), key) for value, key in stored)
+    rows = (quiet_row(decode_object(value), *facts) for value, *facts in stored)
     return [row for row in rows if row is not None]
