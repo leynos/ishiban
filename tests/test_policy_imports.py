@@ -89,6 +89,17 @@ def test_policy_coverage_matches_hecate() -> None:
     )
 
 
+def _module_source(module: str) -> str:
+    """Read one Ishiban module as text.
+
+    Returns
+    -------
+    str
+        The source that the import checks parse without running it.
+    """
+    return (_ROOT / "ishiban" / f"{module}.py").read_text(encoding="utf-8")
+
+
 def _imported_modules(source: str) -> set[str]:
     """Collect direct dependencies, including local and type-only imports.
 
@@ -131,8 +142,7 @@ def _forbidden_imports(source: str, module: str) -> set[str]:
 @pytest.mark.parametrize("module", sorted(_ALLOWED))
 def test_policy_dependencies(module: str) -> None:
     """Keep policy and contracts independent of transports and storage."""
-    path = _ROOT / "ishiban" / f"{module}.py"
-    violations = _forbidden_imports(path.read_text(encoding="utf-8"), module)
+    violations = _forbidden_imports(_module_source(module), module)
     assert not violations, f"{module} imports forbidden dependencies: {violations}"
 
 
@@ -226,8 +236,7 @@ def test_unlisted_framework_is_rejected(module: str) -> None:
 )
 def test_session_reads_do_not_import_storage(module: str) -> None:
     """Owner reads consume projections through ports even inside type guards."""
-    path = pathlib.Path(__file__).resolve().parents[1] / "ishiban" / f"{module}.py"
-    imports = _imported_modules(path.read_text(encoding="utf-8"))
+    imports = _imported_modules(_module_source(module))
     forbidden = {
         name
         for name in imports
@@ -237,12 +246,82 @@ def test_session_reads_do_not_import_storage(module: str) -> None:
     assert not forbidden, f"{module} imports storage directly: {forbidden}"
 
 
-def test_roadmap_coordination_does_not_import_adapters() -> None:
-    """Roadmap reuse and locking receive GitHub and publications from composition."""
-    path = _ROOT / "ishiban" / "studio_roadmap.py"
-    imports = _imported_modules(path.read_text(encoding="utf-8"))
-    adapters = {
+def _runtime_source(source: str) -> str:
+    """Drop the blocks that only a type checker reads.
+
+    Returns
+    -------
+    str
+        The module as it runs, for ``_imported_modules`` to inspect.
+    """
+
+    class DropTypeOnly(ast.NodeTransformer):
+        """Replace each type-checking guard with its runtime alternative."""
+
+        def visit_If(self, node: ast.If) -> ast.AST | list[ast.stmt]:
+            """Keep only what runs when ``TYPE_CHECKING`` is false.
+
+            Returns
+            -------
+            ast.AST or list
+                The ``else`` branch of a guard, or any other statement whole.
+            """
+            if ast.unparse(node.test).endswith("TYPE_CHECKING"):
+                return node.orelse
+            return self.generic_visit(node)
+
+    return ast.unparse(DropTypeOnly().visit(ast.parse(source)))
+
+
+def _roadmap_adapters(source: str) -> set[str]:
+    """Find the adapters that roadmap coordination must receive instead.
+
+    Returns
+    -------
+    set[str]
+        The GitHub reads or stored exports named anywhere, and every GitHub
+        module imported at run time except the one that defines its errors.
+    """
+    composed = {
         "ishiban.storage.remote_cache_roadmaps",
         "ishiban.studio_roadmap_reads",
     }
-    assert not imports & adapters, f"Compose {imports & adapters} in studio_config."
+    github = {
+        name
+        for name in _imported_modules(_runtime_source(source))
+        if name.startswith("ishiban.github_")
+    }
+    return (_imported_modules(source) & composed) | (
+        github - {"ishiban.github_app_config"}
+    )
+
+
+@pytest.mark.parametrize("module", ["studio_roadmap", "studio_roadmap_results"])
+def test_roadmap_coordination_does_not_import_adapters(module: str) -> None:
+    """Roadmap reuse and locking receive GitHub and publications from composition.
+
+    A type-only import of a transport is allowed, because the service passes the
+    transport to its ports without calling it.
+    """
+    adapters = _roadmap_adapters(_module_source(module))
+    assert not adapters, f"Compose {adapters} in studio_config."
+
+
+@pytest.mark.parametrize(
+    ("statement", "is_type_only", "expected"),
+    [
+        ("from ishiban.github_app_transport import A", False, True),
+        ("from ishiban.github_app_transport import A", True, False),
+        ("from ishiban.github_transport import B", False, True),
+        ("from ishiban import github_transport", False, True),
+        ("from ishiban.github_app_config import E", False, False),
+        ("from ishiban.studio_roadmap_reads import R", True, True),
+    ],
+)
+def test_only_types_may_name_a_transport(
+    statement: str, *, is_type_only: bool, expected: bool
+) -> None:
+    """The roadmap rule rejects a transport that the service could call."""
+    guard = "typ.TYPE_CHECKING" if is_type_only else "enabled"
+    source = f"if {guard}:\n    {statement}"
+    assert bool(_roadmap_adapters(source)) is expected, source

@@ -1248,11 +1248,14 @@ Modules in the `composition` architecture group, including
 `lody`, `storage` and `studio`, because they build the client. Other HTTP
 modules still receive it through the title reader.
 
-Two more groups cover the Studio. `studio` holds its routes, service, provider
-syncs and prompt extraction. It also holds the event log's route and worker,
-`event_log_api` and `collector_log`. `studio_rows` holds only the typed
-catalogue rows and their decoders. `storage` may import `studio_rows` to
-persist those rows, but not `studio`, so the cache cannot reach a provider.
+Several groups cover the Studio. `studio` holds its service and the reads
+behind its routes, `studio_http` holds the routes, `studio_providers` holds the
+GitHub and Lody syncs, and `studio_workers` holds the collector's event log and
+roadmap workers. The typed catalogue rows live in
+`ishiban/studio_lody_rows.py`, in the `catalogue_facts` group. `storage` may
+import `catalogue_facts` to persist those rows. It may not import `studio`,
+`studio_providers` or the Lody decoders in the `lody_decoding` group, so the
+cache cannot reach a provider.
 
 `tests/test_app_composition.py` checks these contracts and the values that
 `ishiban serve` supplies.
@@ -4694,6 +4697,8 @@ The reader has these parts:
   composition as a factory, because the transport, the revision and the start
   time of a check vary for each call. `studio_roadmap.py` imports neither the
   GitHub reads nor the stored exports, and `architecture.toml` enforces that.
+  It names a GitHub transport only as a type, which
+  `tests/test_policy_imports.py` enforces.
 - `roadmap_resolution.py` decides whether the stored export for this commit and
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
