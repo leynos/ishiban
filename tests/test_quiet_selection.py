@@ -1,6 +1,7 @@
 """Prove which stored sessions may be read, and with which read."""
 
 import dataclasses as dc
+from unittest import mock
 
 import pytest
 
@@ -142,3 +143,19 @@ def test_routes_follow_the_readers_that_exist() -> None:
         background=frozenset({LEGACY_PROVIDER}),
         repairs_legacy=True,
     ), "The default source can answer every kind of poll."
+
+
+def test_routes_keep_what_any_workspace_reader_can_do() -> None:
+    """A second workspace must not hide what a provider's first reader offers."""
+    reader = mock.AsyncMock()
+    activity = (("peer", "w1"), ReadCapabilities(activity=reader))
+    background = (("peer", "w2"), ReadCapabilities(background=reader))
+    expected = PollRoutes(
+        activity=frozenset({"peer"}),
+        background=frozenset({"peer"}),
+        repairs_legacy=False,
+    )
+    for entries in ([activity, background], [background, activity]):
+        assert poll_routes(dict(entries), has_lody=False) == expected, (
+            "Combine the readers in either order."
+        )
