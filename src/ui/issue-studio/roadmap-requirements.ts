@@ -1,17 +1,26 @@
 /** @file Find task-owned prerequisites in the supported Markdown outline. */
-import {textColumn} from './roadmap-indentation';
+import {type Place, textColumn, trackIndentation} from './roadmap-indentation';
 
 const nestedCheckbox = /^\s*[-*+]\s+\[[ xX]\]\s+/;
 const bullet = /^\s*[-*+]\s/;
+const startsNothing: ReadonlySet<Place> = new Set<Place>(['code', 'wrapped']);
 const anchorReference = /(?<![\d.])\d+(?:\.\d+)*(?!\d|\.\d|\.\.)/g;
 
-interface SourceRow {
+/** One source line, which is `literal` in a fence or in indented code. */
+export interface SourceRow {
   line: string;
   literal: boolean;
+  place: Place;
 }
 interface Clause {
   indent: number;
   text: string;
+}
+
+/** Read a line's fence marker, which cannot open a fence from code or wrapped text. */
+function fenceMarker({fence, place, line}: {fence: string; place: Place; line: string}): string | undefined {
+  if (!fence && startsNothing.has(place)) return undefined;
+  return /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
 }
 
 /** A shorter fence cannot close a longer example. */
@@ -22,22 +31,21 @@ function nextFence({fence, marker, line}: {fence: string; marker: string | undef
 }
 
 /**
- * Keep fence contents as source while making their literal status explicit.
+ * Keep code as source while making its literal status explicit.
  * @param markdown Source Markdown containing tasks and optional fenced examples.
- * @returns Rows whose literal flag is true inside fences.
+ * @returns Rows whose literal flag is true inside fences and indented code.
  * @example
  * sourceLines({markdown: '~~~\nRequires 1\n~~~'}) yields a literal Requires row.
  */
 export function* sourceLines({markdown}: {markdown: string}): Generator<SourceRow> {
+  const placeOf = trackIndentation();
   let fence = '';
+  let place: Place = 'root';
   for (const line of markdown.split(/\r?\n/)) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence || marker) {
-      yield {line, literal: true};
-      fence = nextFence({fence, marker, line});
-      continue;
-    }
-    yield {line, literal: false};
+    if (!fence) place = placeOf(line);
+    const marker = fenceMarker({fence, place, line});
+    yield {line, literal: Boolean(fence || marker) || place === 'code', place};
+    fence = nextFence({fence, marker, line});
   }
 }
 
@@ -71,22 +79,46 @@ function nextNestedIndent({
 }
 
 /** Yield only the selected task's own source lines. */
-function* ownedLines({lines}: {lines: readonly string[]}): Generator<SourceRow> {
+function* ownedLines({rows}: {rows: readonly SourceRow[]}): Generator<SourceRow> {
   let nestedIndent: number | null = null;
-  for (const [index, row] of [...sourceLines({markdown: lines.join('\n')})].entries()) {
+  for (const [index, row] of rows.entries()) {
     if (row.literal) continue;
     nestedIndent = nextNestedIndent({row, index, nestedIndent});
     if (nestedIndent === null) yield row;
   }
 }
 
+/** Find the index after a link destination's closing parenthesis, or null. */
+function destinationEnd({text, start}: {text: string; start: number}): number | null {
+  let depth = 1;
+  for (const {0: token, index} of text.slice(start).matchAll(/\\.|[()]/g)) {
+    if (token === '(') depth += 1;
+    if (token === ')') depth -= 1;
+    if (depth === 0) return start + index + 1;
+  }
+  return null;
+}
+
+/** Keep each link's visible text without its destination. */
+function withoutDestinations(line: string): string {
+  let kept = '';
+  let from = 0;
+  for (const {index} of line.matchAll(/\]\(/g)) {
+    if (index < from) continue;
+    const end = destinationEnd({text: line, start: index + 2});
+    if (end === null) break;
+    kept += line.slice(from, index + 1);
+    from = end;
+  }
+  return kept + line.slice(from);
+}
+
 /** Remove syntax that cannot own a roadmap dependency. */
 function readableRequirement({line}: SourceRow): string {
-  return line
-    .replaceAll(/`+[^`\n]*?`+/g, '')
-    .replaceAll(/\]\([^)]*\)/g, ']')
-    .replaceAll(/<[^>]*>/g, '')
-    .replaceAll(/§\s*\d+(?:\.\d+)*/g, '');
+  // Only a run of the same length closes a code span. An angled destination can
+  // hold an unbalanced parenthesis, so remove those before the links.
+  const text = line.replaceAll(/(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)/g, '').replaceAll(/<[^>]*>/g, '');
+  return withoutDestinations(text).replaceAll(/§\s*\d+(?:\.\d+)*/g, '');
 }
 
 /** Keep punctuation and prose after a complete Requires clause out of the summary. */
@@ -106,7 +138,18 @@ function continues({clause, row}: {clause: Clause; row: SourceRow}): boolean {
   return textColumn(row.line) > clause.indent;
 }
 
-/** Commit a completed clause before starting another one. */
+/** Split a line at the clause that it starts, if there is one. */
+function startedClause({row, text}: {row: SourceRow; text: string}) {
+  const [before = '', after] = text.split(/\bRequires\b:?\s*(.*)$/i);
+  return {before, next: after === undefined ? null : {indent: textColumn(row.line), text: after}};
+}
+
+/** Add wrapped text to its clause, up to any clause that the same line starts. */
+function extended({clause, row, text}: {clause: Clause; row: SourceRow; text: string}): Clause {
+  return continues({clause, row}) ? {...clause, text: `${clause.text} ${text}`} : clause;
+}
+
+/** Commit a completed clause before starting another one, even on a wrapped line. */
 function advanceClause({
   active,
   row,
@@ -117,25 +160,26 @@ function advanceClause({
   found: Set<string>;
 }): Clause | null {
   const text = readableRequirement(row);
-  if (active !== null && continues({clause: active, row})) {
-    return {indent: active.indent, text: `${active.text} ${text}`};
-  }
-  if (active !== null) collectReferences({clause: active, found});
-  const match = /\bRequires\b:?\s*(.*)$/i.exec(text);
-  return match ? {indent: textColumn(row.line), text: match[1] ?? ''} : null;
+  const {before, next} = startedClause({row, text});
+  if (active === null) return next;
+  const clause = extended({clause: active, row, text: before});
+  const isWrapped = clause !== active;
+  if (isWrapped && next === null) return clause;
+  collectReferences({clause, found});
+  return next && (isWrapped ? {...next, indent: active.indent} : next);
 }
 
 /**
  * Keep first-occurrence order for task-owned Requires clauses in one source pass.
- * @param lines Source lines from one selected top-level task, including details.
+ * @param rows Rows of one selected top-level task, including details.
  * @returns Distinct task-owned prerequisite anchors in source order.
  * @example
- * taskRequirements({lines: ['- [ ] 1.1.1 Ship', '  - Requires 1 and 1.1']}) returns ['1', '1.1'].
+ * With rows from '- [ ] 1.1.1 Ship' and '  - Requires 1 and 1.1', returns ['1', '1.1'].
  */
-export function taskRequirements({lines}: {lines: readonly string[]}): string[] {
+export function taskRequirements({rows}: {rows: readonly SourceRow[]}): string[] {
   const found = new Set<string>();
   let active: Clause | null = null;
-  for (const row of ownedLines({lines})) active = advanceClause({active, row, found});
+  for (const row of ownedLines({rows})) active = advanceClause({active, row, found});
   if (active !== null) collectReferences({clause: active, found});
   return [...found];
 }

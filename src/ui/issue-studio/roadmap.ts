@@ -1,6 +1,6 @@
 /** @file Extract a conservative task outline from Markdown when export is unavailable. */
-import {textColumn, trackIndentation} from './roadmap-indentation';
-import {sourceLines, taskRequirements} from './roadmap-requirements';
+import {textColumn} from './roadmap-indentation';
+import {type SourceRow, sourceLines, taskRequirements} from './roadmap-requirements';
 export interface Section {
   level: number;
   number: string;
@@ -18,17 +18,18 @@ export interface Task {
   requires: string[];
 }
 const checkbox = /^\s*[-*+]\s+\[([ xX])\]\s+([0-9]+(?:\.[0-9]+){2,})\.?\s+(.+)/;
-const heading = /^(#{1,6})\s+(.+)/;
+const heading = /^ {0,3}(#{1,6})\s+(.+)/;
 /** Match the vault plugin's numbered phase and step selection. */
 function context(headings: Section[], anchor: string) {
   const parents = headings.filter((s) => s.number && anchor.startsWith(`${s.number}.`));
   return parents.length > 0 ? parents : headings.filter((s) => s.level > 1);
 }
 /** Keep nested checkboxes as evidence within the selected top-level task. */
-function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]): Task {
+function taskFrom(rows: SourceRow[], match: RegExpExecArray, headings: Section[]): Task {
   const anchor = match[2] ?? '';
+  const lines = rows.map((row) => row.line);
   const title = wrappedTitle(lines, match[3]);
-  const requires = taskRequirements({lines});
+  const requires = taskRequirements({rows});
   return {
     anchor,
     title,
@@ -60,20 +61,24 @@ function sectionFrom(match: RegExpExecArray): Section {
     level: match[1]?.length ?? 1,
     number: parts?.[1] ?? '',
     title: parts?.[2] ?? raw,
-    heading: match[0],
+    heading: match[0].trimStart(),
     intro: ''
   };
 }
+/** A block ends at the next text that is no deeper than its task. */
+function endsBlock({line}: SourceRow, indent: number) {
+  return line.trim() !== '' && textColumn(line) <= indent;
+}
 /** Include child bullets and blank lines until the next sibling. */
-function blockFrom(rows: Array<{line: string}>, start: number, line: string) {
-  const block = [line];
+function blockFrom(rows: SourceRow[], start: number, {line}: SourceRow) {
   const indent = textColumn(line);
+  const block = rows.slice(start, start + 1);
   for (let i = start + 1; i < rows.length; i++) {
-    const next = rows[i]?.line ?? '';
-    if (next.trim() && textColumn(next) <= indent) break;
+    const next = rows[i];
+    if (!next || endsBlock(next, indent)) break;
     block.push(next);
   }
-  while (!block.at(-1)?.trim()) block.pop();
+  while (!block.at(-1)?.line.trim()) block.pop();
   return block;
 }
 /** Drop sibling sections and retain only the current ancestors. */
@@ -83,10 +88,10 @@ function pushHeading(headings: Section[], match: RegExpExecArray) {
   headings.push(section);
   return section;
 }
-/** Do not treat fenced or indented examples as real headings or tasks. */
-function classify(row: {literal: boolean; line: string}, isCode: (line: string) => boolean) {
-  if (row.literal || isCode(row.line)) return {};
-  return {section: heading.exec(row.line), match: checkbox.exec(row.line)};
+/** Do not treat code, wrapped text or an item's heading as the outline's own. */
+function classify({line, literal, place}: SourceRow) {
+  if (literal || place === 'wrapped') return {};
+  return {section: place === 'root' ? heading.exec(line) : null, match: checkbox.exec(line)};
 }
 /** Exclude vault source markers from introductory paragraphs. */
 function appendIntro(intro: Section | undefined, line: string) {
@@ -101,16 +106,15 @@ export function outline(markdown: string) {
   const tasks: Task[] = [];
   const headings: Section[] = [];
   const rows = [...sourceLines({markdown})];
-  const isCode = trackIndentation();
   let intro: Section | undefined;
   let skip = 0;
   for (const [i, row] of rows.entries()) {
     if (i < skip) continue;
-    const {section, match} = classify(row, isCode);
+    const {section, match} = classify(row);
     if (section) intro = pushHeading(headings, section);
     else if (match) {
       intro = undefined;
-      const block = blockFrom(rows, i, row.line);
+      const block = blockFrom(rows, i, row);
       skip = i + block.length;
       tasks.push(taskFrom(block, match, headings));
     } else appendIntro(intro, row.line);
