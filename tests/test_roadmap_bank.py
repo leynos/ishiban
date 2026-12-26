@@ -317,6 +317,7 @@ def test_broken_template_still_opens(tmp_path: pathlib.Path, header: str) -> Non
     files.write_profile("a/b", "---\ntemplate: Broken.md\n---\n")
     bank = read_bank(files, "a/b")
     assert "Broken" in str(bank["templates"]), "Offer the source for repair."
-    assert bank["documents"] == {"source": "discovered", "fallback": "template"}, (
-        "An unreadable header lists nothing."
-    )
+    assert bank["documents"] == {
+        "withFiles": "discovered",
+        "withoutFiles": "template",
+    }, "An unreadable header lists nothing."

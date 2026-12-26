@@ -1358,7 +1358,7 @@ at the **main HEAD** or **Latest release** revision lists no files. Matching
 ignores case and skips `contents.md`, `roadmap.md` and `*-roadmap.md`. Only
 paths enter the prompt. Ishiban preserves saved lists, inherited template
 references and explicit template choices. Clear the list to omit documents from
-this draft. After you save an empty list, the next draft from a default branch
+this draft. After an empty list is saved, the next draft from a default branch
 discovers files again. If discovery fails, clear **Use template documents** to
 enter paths, or refresh the roadmap.
 

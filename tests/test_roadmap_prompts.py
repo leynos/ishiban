@@ -44,7 +44,7 @@ _FACTS = {
 }
 
 
-_INHERITED = {"source": "template", "fallback": "template"}
+_INHERITED = {"withFiles": "template", "withoutFiles": "template"}
 
 
 @pytest.mark.asyncio

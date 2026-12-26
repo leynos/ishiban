@@ -63,11 +63,14 @@ async def list_documents(
     -------
     tuple or None
         The names found, or None after a failure that a later check may retry.
+        A damaged cache raises instead, so that the caller can rebuild it.
     """
     try:
         async with asyncio.timeout(LISTING_SECONDS):
             names = await github.documents(key)
-    except (GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError) as error:
+    except _READ_ERRORS as error:
+        if is_cache_damage(error):
+            raise
         LOGGER.warning(
             "Studio document listing unavailable category=%s", failure_category(error)
         )

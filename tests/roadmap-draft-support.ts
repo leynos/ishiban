@@ -14,6 +14,6 @@ export const emptyBank = {
   ...scope,
   revision: '1',
   options: '',
-  documents: {source: 'discovered', fallback: 'project'},
+  documents: {withFiles: 'discovered', withoutFiles: 'project'},
   references: []
 };

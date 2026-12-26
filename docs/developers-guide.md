@@ -3731,7 +3731,7 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
-| `ishiban.studio_roadmap`                | The files beside a roadmap could not be listed; the roadmap is still served       | `Studio document listing unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http>`                                                                                          |
+| `ishiban.studio_roadmap`                | The files beside a roadmap could not be listed; the roadmap is still served       | `Studio document listing unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>`                                                                             |
 | `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage>`                                                                                      |
 | `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
 | `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
@@ -4714,10 +4714,11 @@ only, so an edit that another program makes during a save can be replaced.
 only module that touches the configuration directory.
 
 `document_choice` in `roadmap_profile.py` is the only rule for the documents
-that a draft starts with. It returns a `source` and a `fallback`, each a
-`DocumentSource`: the project's list, the template's list or the discovered
-files. `read_bank` sends both as `documents`. The editor uses `fallback` when
-discovery offered no files, and adds no rule of its own. A saved list is
+that a draft starts with. It returns a `DocumentSource`: the project's list,
+the template's list or the discovered files. `has_files` says whether discovery
+found any. Only the editor knows that for the roadmap on screen, so `read_bank`
+sends both decisions as `documents.withFiles` and `documents.withoutFiles`. The
+editor looks one up and adds no rule of its own. A saved list is
 `ProfileSelection.references`. `ProfileSelection.is_inheriting` records the
 saved choice `document_source: template`, a field that only the document
 control may set. `readable_settings` returns None for a template header that
@@ -4751,8 +4752,9 @@ The calls are balanced because Python compiles at most 200 nested calls.
 `ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
 needs `mapsplice` with `export --format json` and `format_version` 2, 3 or 4.
 `commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
-exporter, so no gate needs an installed binary. The exports table requires
-remote-cache schema version 2.
+exporter, so no gate needs an installed binary. The `roadmap_exports` table
+requires remote-cache schema version 3, which adds the nullable
+`documents_json` column.
 
 ### Roadmap browser modules
 

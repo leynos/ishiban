@@ -8,7 +8,6 @@ from ishiban.roadmap_bank import read_bank
 from ishiban.roadmap_documents import readable_settings
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_profile import (
-    DocumentChoice,
     DocumentSource,
     document_choice,
     select_profile,
@@ -17,10 +16,11 @@ from ishiban.roadmap_profile import (
 if typ.TYPE_CHECKING:
     import pathlib
 
-_PROJECT = DocumentChoice(DocumentSource.PROJECT, DocumentSource.PROJECT)
-_TEMPLATE = DocumentChoice(DocumentSource.TEMPLATE, DocumentSource.TEMPLATE)
-_UNDECIDED = DocumentChoice(DocumentSource.DISCOVERED, DocumentSource.TEMPLATE)
-_SAID_NONE = DocumentChoice(DocumentSource.DISCOVERED, DocumentSource.PROJECT)
+# Each pair is the choice when discovery finds files, then when it finds none.
+_PROJECT = (DocumentSource.PROJECT, DocumentSource.PROJECT)
+_TEMPLATE = (DocumentSource.TEMPLATE, DocumentSource.TEMPLATE)
+_UNDECIDED = (DocumentSource.DISCOVERED, DocumentSource.TEMPLATE)
+_SAID_NONE = (DocumentSource.DISCOVERED, DocumentSource.PROJECT)
 _LISTED: dict[str, object] = {"references": ["docs/t.md"]}
 
 
@@ -42,10 +42,14 @@ _LISTED: dict[str, object] = {"references": ["docs/t.md"]}
 def test_one_rule_covers_every_profile_and_template(
     profile: dict[str, object],
     defaults: dict[str, object] | None,
-    expected: DocumentChoice,
+    expected: tuple[DocumentSource, DocumentSource],
 ) -> None:
     """A saved list wins, then a template list, then repository files."""
-    assert document_choice(select_profile(profile), defaults) == expected, (
+    selection = select_profile(profile)
+    chosen = tuple(
+        document_choice(selection, defaults, has_files=found) for found in (True, False)
+    )
+    assert chosen == expected, (
         "Choose documents from the profile and the template alone."
     )
 
@@ -81,7 +85,7 @@ def test_the_bank_reports_the_template_list(
     files.write_template("Listed", f"---\n{header}\n---\nbody")
     files.write_profile("a/b", "---\ntemplate: Listed.md\n---\n")
     bank = read_bank(files, "a/b")
-    assert bank["documents"] == {"source": source, "fallback": "template"}, (
+    assert bank["documents"] == {"withFiles": source, "withoutFiles": "template"}, (
         "Describe the documents that the draft starts with."
     )
     assert bank["references"] is None, "Save nothing on the project's behalf."
