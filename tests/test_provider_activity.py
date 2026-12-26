@@ -15,6 +15,7 @@ from ishiban.domain import ObservedSession, SessionProjection, SessionShowMetada
 from ishiban.enrichment_candidates import RecencyCandidate, UnknownActivityCandidate
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.provider_enrichment import ProviderEnrichment
+from ishiban.quiet_queue import PollOutcome
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadEvents, ReadResult, ReadStatus
 from ishiban.session_reads import ReadCapabilities, SessionReads
@@ -126,5 +127,5 @@ async def test_rejected_peer_evidence_is_quiet(
             RecencyCandidate("public", 0, root_archived=False, last_message_at=1.0)
         )
     commits.assert_not_called()
-    assert (activity, recency) == (0, 0), "Reject both stale payloads."
+    assert (activity, recency) == (PollOutcome.FAILED, 0), "Reject both stale payloads."
     assert not caplog.records, "Only the injected reporter can log rejected reads."

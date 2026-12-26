@@ -40,11 +40,11 @@ FIRST_READ_SECONDS = 7.0
     ("freshness", "expected"),
     [
         pytest.param("synced", PollOutcome.SETTLED, id="synced"),
-        pytest.param("unavailable", 0, id="stale"),
+        pytest.param("unavailable", PollOutcome.FAILED, id="stale"),
     ],
 )
 async def test_a_peers_final_unknown_answer_ends_its_polls(
-    tmp_path: pathlib.Path, freshness: str, expected: PollOutcome | int
+    tmp_path: pathlib.Path, freshness: str, expected: PollOutcome
 ) -> None:
     """The real read boundary must let a provider say that it does not know."""
     answer = msgspec.structs.replace(

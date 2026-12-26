@@ -26,6 +26,9 @@ if typ.TYPE_CHECKING:
 
 # Private: ``ishiban.public_projection`` removes it.
 FINISHED_TURN_KEY = "_finishedTurn"
+# Raise this when the meaning of a final answer changes, so that sessions which
+# were settled under the old rule are asked about once more.
+_SETTLED_RULE = 2
 
 
 def _turn_identity(turn: object) -> str | None:
@@ -82,14 +85,15 @@ def activity_key(activity: SessionActivity) -> str:
 
     >>> facts = SessionActivity(state="unknown", turn=None, last_message_at=1.0)
     >>> activity_key(facts)
-    '["unknown",null,1.0,0,0]'
+    '[2,"unknown",null,1.0,0,0]'
 
     Returns
     -------
     str
-        Text that changes with every update.
+        Text that changes with every update, and with the rule for an answer.
     """
     facts = [
+        _SETTLED_RULE,
         activity.state,
         activity.turn,
         activity.last_message_at,

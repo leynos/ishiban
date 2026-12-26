@@ -28,6 +28,7 @@ from ishiban.enrichment_sweep_logging import SweepSummary
 from ishiban.provider_enrichment import ProviderEnrichment
 from ishiban.provider_sweep import provider_sweep
 from ishiban.quiet_queue import PollOutcome
+from ishiban.runtime_evidence import resolved_state
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
 from ishiban.task_ownership import run_bounded_workers
@@ -169,21 +170,22 @@ class EnrichmentSweepExecutor:
         -------
         int, PollOutcome or None
             ``None`` for foreign owners, ``SETTLED`` when Lody itself does not
-            know the state, otherwise the number of commits.
+            know the state, ``FAILED`` without a usable answer, otherwise the
+            number of commits.
         """
         route = await self._route(candidate.session_id)
         if route != "legacy":
             return None if route is None else await route.activity(candidate)
         observed = await _read_activity_observation(candidate, self._readers.activity)
         if observed is None:
-            return 0
-        if observed.state == "unknown":
+            return PollOutcome.FAILED
+        if resolved_state(observed) == "unknown":
             return PollOutcome.SETTLED
         reconciled = await IdleContradictionPolicy(self._readers.idle_status).resolve(
             candidate, observed
         )
         if reconciled is None:
-            return 0
+            return PollOutcome.FAILED
         return await self._commits.commit_activity(
             candidate, reconciled, self._generation
         )
@@ -194,7 +196,8 @@ class EnrichmentSweepExecutor:
         Returns
         -------
         PollOutcome
-            ``SETTLED`` when a synced, persisted answer is still ``unknown``.
+            ``SETTLED`` when a synced, persisted answer is still ``unknown``,
+            and ``FAILED`` when a read gave no usable answer.
         """
         started_ms = self.clock_ms()
         result: int | PollOutcome | None = 0

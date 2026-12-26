@@ -803,7 +803,9 @@ adds three records from `ishiban.quiet_polls`:
   poll. `sessions` is the number of live sessions, not a list of them. An
   `outcome` of `declined` means that an update or a pause stopped the poll.
   `skipped` means that no read could start, for example because the provider
-  was away.
+  was away. `failed` means that an activity read started and gave no usable
+  answer. Its child may now run for 45 seconds, and wait and run for 90 in
+  total.
 - `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>` is
   WARNING, once when a pause starts. A repeated report extends the pause
   without another record.

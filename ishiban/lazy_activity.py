@@ -28,8 +28,10 @@ SUCCESS_CACHE_SECONDS = 300.0
 FAILURE_CACHE_SECONDS = 30.0
 MAX_CONCURRENT_OBSERVERS = 4
 MAX_IN_FLIGHT_OBSERVATIONS = 64
-MAX_OBSERVATION_LIFETIME_SECONDS = 45.0
-DEFAULT_TIMEOUT_SECONDS = 20.0
+# On a busy host, a session that Lody must first synchronize can take 40 seconds.
+DEFAULT_TIMEOUT_SECONDS = 45.0
+# This also covers the wait for a permit, so it leaves room for one read before.
+MAX_OBSERVATION_LIFETIME_SECONDS = 2 * DEFAULT_TIMEOUT_SECONDS
 
 type _SessionKey = tuple[str, int] | tuple[str, int, int]
 

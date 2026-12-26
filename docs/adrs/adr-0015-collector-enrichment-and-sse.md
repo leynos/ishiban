@@ -361,16 +361,36 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
   the queue survives observer generations, so neither a restart nor a reconnect
   causes a burst. Slow reads and a longer queue lengthen the waits.
 - **Back-off.** The wait doubles after each poll that finds nothing new, up to
-  one hour. A failed read counts as finding nothing. A session that shows
-  background work stays at ten minutes, so that its label can clear.
-- **Final answers.** A synced, persisted `unknown` observation is final until
-  the session changes. It is not journalled, because it adds no evidence. The
-  `settled_sessions` table keeps the state, turn and message time that it
+  one hour. A session that shows background work stays at ten minutes, so that
+  its label can clear.
+- **Failed activity reads.** An activity read that reaches its time limit, or
+  gives no usable answer, says nothing about the session. It is tried again
+  after two minutes. That wait doubles separately, up to one hour, so a failure
+  does not lengthen the usual wait. Sessions that have waited longer still go
+  first. The other two kinds of poll still count a failed read as finding
+  nothing.
+- **Time limits.** One activity observation may take 45 seconds instead of the
+  20 seconds in [ADR 0005][adr-0005] and [ADR 0009][adr-0009]. Lody can need 40
+  seconds to synchronize a session on a busy host. The total lifetime, which
+  includes the wait for a permit, is 90 seconds.
+- **Completed turns.** Lody can answer `unknown` and still report how the last
+  turn ended. A synced, persisted `unknown` whose last turn completed, with no
+  turn in progress, counts as `idle`. This is an inference: Lody has not
+  confirmed it. A failed or cancelled turn does not count. The journal keeps
+  Lody's own answer. `resolved_state` in `ishiban.runtime_evidence` applies the
+  rule to every observation, so a replay cannot undo it. Such an answer is
+  known activity for the watermark in [ADR 0004][adr-0004].
+- **Final answers.** Any other synced, persisted `unknown` observation is final
+  until the session changes. It is not journalled, because it adds no evidence.
+  The `settled_sessions` table keeps the state, turn and message time that it
   answered for, so a restarted collector does not ask again. It also keeps the
   private execution fence. Removal moves that fence, so a session that is found
   again with the same facts is asked about again. The private message revision
   does the same for a message time that changes and then returns to its earlier
-  value. An answer that an update overtook during the read is not stored.
+  value. An answer that an update overtook during the read is not stored. The
+  key also names the rule that produced the answer. An answer from a build
+  without the rule for completed turns therefore lapses, and the collector asks
+  once more.
 - **Skipped polls.** A poll that gains no process permit has read nothing. The
   session is tried again after ten minutes, whatever its wait was, and a
   finished turn keeps its check. A read that started and failed does use up the

@@ -760,6 +760,11 @@ for the rules. Each module owns one part:
   It marks a turn that the current observer generation saw end, so the first
   scan can find it behind an old message time. `public_projection.py` removes
   the mark.
+- `resolved_state` in `ishiban/runtime_evidence.py` turns a synced `unknown`
+  with a completed last turn into `idle`. Use it wherever a rule needs the
+  state of an `ObservedSession`, because the journal keeps the raw answer. When
+  you change the rule, raise `_SETTLED_RULE` in `session_activity.py`, so that
+  sessions settled under the old rule are asked about once more.
 - `SessionReads.polled_activity` lets a peer's `unknown` answer reach the poll,
   which settles it. On-demand reads use `activity_result`, which rejects it.
 - `ishiban/storage/poll_facts.py` is the queue's whole view of storage: two
@@ -3963,7 +3968,7 @@ transition warning.
 | `ishiban.observer_backoff`              | Lody refused the observer and a reconnect delay was chosen                        | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                                                                              |
 | `ishiban.quiet_polls`                   | A quiet-session poll could not reach storage                                      | `Quiet session poll storage unavailable; retrying.`                                                                                                                                                   |
 | `ishiban.quiet_polls`                   | Lody reported a rate limit, so the queue paused                                   | `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>`                                                                                                                                  |
-| `ishiban.quiet_polls`                   | A quiet-session poll completed (INFO, one per poll)                               | `operation=quiet_poll kind=<activity\|background\|repair> outcome=<changed\|unchanged\|settled\|skipped\|declined> sessions=<n> elapsed_ms=<n> wait_seconds=<n>`                                      |
+| `ishiban.quiet_polls`                   | A quiet-session poll completed (INFO, one per poll)                               | `operation=quiet_poll kind=<activity\|background\|repair> outcome=<changed\|unchanged\|settled\|failed\|skipped\|declined> sessions=<n> elapsed_ms=<n> wait_seconds=<n>`                              |
 | `ishiban.stale_active_reconciler`       | A stale-active repair completed (INFO, one per repair)                            | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                                                                                     |
 | `ishiban.activity_enrichment`           | An activity poll or non-empty recency sweep completed (INFO)                      | `operation=collector_enrichment unknown_candidates=<n> recency_candidates=<n> activity_committed=<n> recency_committed=<n> elapsed_ms=<n>`                                                            |
 | `ishiban.session_status`                | A confirmed-idle status probe failed or returned unusable facts                   | `Confirmed idle status unavailable category=<deadline\|protocol\|cli\|unavailable>`                                                                                                                   |
