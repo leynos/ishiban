@@ -10,6 +10,7 @@ import pytest
 import storage_support
 from lody_process_support import create_fake_lody
 from quiet_poll_support import VirtualTime
+from sqlalchemy import event as sql_event
 from test_collector_upstream_backoff import _exiting_lody
 
 from ishiban.collector import Collector, CollectorOptions
@@ -21,6 +22,7 @@ from ishiban.quiet_queue import BASE_WAIT_SECONDS, PollKind, PollOutcome
 from ishiban.quiet_selection import quiet_seconds
 from ishiban.read_pacer import READ_INTERVAL_SECONDS, ReadPacer
 from ishiban.storage import Store
+from ishiban.storage.poll_facts import PollFacts
 from ishiban.storage.quiet_rows import load_live_activity, load_quiet_rows
 from ishiban.task_ownership import cancel_and_reap
 
@@ -292,7 +294,7 @@ async def test_a_settled_answer_ends_when_a_session_is_found_again(
         ).polls
         (session,) = (await polls.scan(generation)).sessions
         if not is_read_overtaken:
-            assert await polls.settle(session), "Store an answer that still applies."
+            assert await polls.facts.settle(session), "Store a valid answer."
             (kept,) = (await polls.scan(generation)).sessions
             assert kept.is_settled, "The answer holds until something changes."
         removal = storage_support.envelope(
@@ -303,7 +305,7 @@ async def test_a_settled_answer_ends_when_a_session_is_found_again(
         )
         await _seed(store, entries, first_sequence=3)
         if is_read_overtaken:
-            assert not await polls.settle(session), "Drop an overtaken answer."
+            assert not await polls.facts.settle(session), "Drop an overtaken answer."
         (found,) = (await polls.scan(generation)).sessions
     visible = dc.replace(found.activity, fence=session.activity.fence)
     assert visible == session.activity, "The visible facts are the same."
@@ -326,3 +328,26 @@ async def test_a_recent_change_is_found_behind_an_old_message(
     assert quiet_seconds(session, scan.now_ms) < BASE_WAIT_SECONDS, (
         "An hour-old message must not make a new state look quiet."
     )
+
+
+@pytest.mark.asyncio
+async def test_the_poll_queries_only_read(tmp_path: pathlib.Path) -> None:
+    """A scan and a last check must never change the journal."""
+    statements: list[str] = []
+
+    def record(*call: object) -> None:
+        """Keep the SQL text, which is the third event argument."""
+        statements.append(str(call[2]))
+
+    async with storage_support.opened_store(tmp_path) as store:
+        await store.begin_generation()
+        await _seed(store, {"s1": _entry("s1")})
+        facts = PollFacts(store)
+        engine = store.registry.engine.sync_engine
+        sql_event.listen(engine, "before_cursor_execute", record)
+        rows = await facts.load()
+        activity = await facts.observe("s1")
+        sql_event.remove(engine, "before_cursor_execute", record)
+    assert [row.activity for row in rows] == [activity], "Both queries find it."
+    verbs = [text.split()[0] for text in statements]
+    assert verbs == ["BEGIN", "SELECT"] * 2, "Each query is one read."

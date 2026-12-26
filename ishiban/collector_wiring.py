@@ -39,6 +39,7 @@ from ishiban.source_supervision import SourceSupervision
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
+from ishiban.storage.poll_facts import PollFacts
 from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
@@ -365,7 +366,7 @@ class CollectorReaders:
             idle_status_reader=confirm_idle,
         )
         self.polls = CollectorPolls(
-            store=store,
+            facts=PollFacts(store),
             routes=poll_routes(selected.sweep_readers, has_lody=has_lody),
             poller=poller,
             live_background=self.live_background,
