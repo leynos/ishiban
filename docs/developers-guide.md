@@ -748,7 +748,8 @@ for the rules. Each module owns one part:
 - `ishiban/read_pacer.py` holds the pace. `ReadPacer` takes a clock and a sleep
   function.
 - `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the queue and the
-  pacer, and `note_rate_limit` pauses them.
+  pacer, and `note_rate_limit` pauses them. `UnsavedOutcome` holds the last
+  outcome until storage accepts it, and `PollReport` writes the log line.
 - `ishiban/poll_admission.py` repeats a poll's checks once it holds a process
   permit. Each `QuietPoller` owns one `PollGate`, and `PollGate.guard` wraps a
   shared semaphore in a `SharedAdmission` for the poll readers.
@@ -759,10 +760,13 @@ for the rules. Each module owns one part:
   It marks a turn that the current observer generation saw end, so the first
   scan can find it behind an old message time. `public_projection.py` removes
   the mark.
+- `SessionReads.polled_activity` lets a peer's `unknown` answer reach the poll,
+  which settles it. On-demand reads use `activity_result`, which rejects it.
 - `ishiban/storage/poll_facts.py` is the queue's whole view of storage: two
   queries, and `record`, which keeps what a poll established.
 - `ishiban/collector_polls.py` connects the loop to the services.
-  `CollectorPolls.run` takes one `PollGeneration`.
+  `CollectorPolls.run` takes one `PollGeneration`, and `GenerationPolls.read`
+  sends each session to one service.
 
 Build `CollectorPolls` once for each collector and keep it across generations.
 A new pacer for each generation would let every reconnect start a read early.
@@ -771,8 +775,8 @@ own upstream limit.
 
 Every CLI process that a poll starts needs its own slot. A poll that confirms a
 contradiction starts a second process, so wrap that reader in
-`paced_idle_reader`, which calls `ReadPacer.follow_on`. If you add a kind of
-poll, do the same for any later process it starts.
+`paced_idle_reader`, which calls `ReadPacer.follow_on`. When adding a poll
+kind, do the same for any later process it starts.
 
 Give every poll reader a semaphore from `QuietPoller.gate.guard`. It takes the
 shared permit first and then runs the last check for a rate limit or an update.
