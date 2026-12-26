@@ -11,6 +11,7 @@ from storage_support import as_snapshot, opened_store
 
 from ishiban import domain, stale_active_reconciler
 from ishiban.stale_active_candidates import IdleCatalogueRow
+from ishiban.stale_active_scheduler import StaleActiveScheduler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -18,6 +19,7 @@ if typ.TYPE_CHECKING:
 
     from cmd_mox import CmdMox
 
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
     from tests.storage_contracts import Projection
 
@@ -142,8 +144,7 @@ async def _sweep_fresh_idle_catalogue(
 async def _reconnected_reconciler(
     tmp_path: pathlib.Path,
     *,
-    reader_factory: cabc.Callable[[], stale_active_reconciler.TargetedReader]
-    | None = None,
+    reader_factory: cabc.Callable[[], TargetedReader] | None = None,
 ) -> cabc.AsyncIterator[
     tuple[Store, stale_active_reconciler.StaleActiveReconciler, _SweepPause, int, int]
 ]:
@@ -183,7 +184,7 @@ async def _reconnected_reconciler(
             stale_active_reconciler.StaleActiveOptions(
                 clock_ms=lambda: 1_796_997_900_000,
                 reader_factory=reader_factory,
-                sleep=pause,
+                scheduler=StaleActiveScheduler(pause),
             ),
         )
         _note_idle_catalogue(reconciler)

@@ -516,19 +516,24 @@ Streams `429` rate limits and the next diagnostic, so the collector never
 reached live following. A record with a version, or any other malformed record,
 still ends the generation.
 
-Lody 0.118 can still end the observer itself shortly after such a record, when
-the Streams service rate-limits room bootstrap. `ObserverErrorRecorder` keeps
-the last headline, and the exit becomes an `UpstreamObserverError` whose
-message names it. `ishiban.observer_backoff` then waits one minute, doubling to
-fifteen with up to ten per cent jitter, rather than the 30-second cap used for
-a plain exit, because every reconnect re-joins every session room and renews
-the limit. A generation that follows for five minutes resets the delay. During
-the wait the collector polls the catalogue at most once every five minutes
-across reconnects, even when a poll was cancelled. A two-minute cooperative
-deadline bounds each admitted refresh, subject to the Cuprum reap exception.
-All targeted reads for one provider use its share of the four collector slots.
-A blocked native status page waits within that share. Other providers retain
-capacity to check activity and recency. The
+Lody releases from 0.118 to at least 0.124.0 can still end the observer itself
+shortly after such a record, when the Streams service rate-limits room
+bootstrap. [Lody PR #4911](https://github.com/LodyAI/Lody/pull/4911), merged
+upstream on 22 December 2026, retries only the failing room, opens at most two
+histories at once and skips archived sessions. No release contained it by 23
+December. Keep the delay below while Ishiban supports a release without that
+change. `ObserverErrorRecorder` keeps the last headline, and the exit becomes an
+`UpstreamObserverError` whose message names it. `ishiban.observer_backoff`
+then waits one minute, doubling to fifteen with up to ten per cent jitter,
+rather than the 30-second cap used for a plain exit, because every reconnect
+re-joins every session room and renews the limit. A generation that follows for
+five minutes resets the delay. During the wait the collector polls the
+catalogue at most once every five minutes across reconnects, even when a poll
+was cancelled. A two-minute cooperative deadline bounds each admitted refresh,
+subject to the Cuprum reap exception. All targeted reads for one provider use
+its share of the four collector slots. A blocked native status page waits
+within that share, and only its four active probes queue for a slot. Other
+providers retain capacity to check activity and recency. The
 [admission policy](adrs/adr-0015-collector-enrichment-and-sse.md) also covers
 retained owners without an attached observer.
 

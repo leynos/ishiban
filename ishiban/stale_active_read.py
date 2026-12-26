@@ -11,7 +11,7 @@ values: ``ObservedRead`` when a verified persisted observation is available,
 ``RejectedReconcileRead`` naming the fixed reason (``not_synced``,
 ``ineligible`` or ``unavailable``) it cannot be published. Both steps are pure
 and side-effect free; the reconciler owns caching, counting and the guarded
-store commit.
+store commit. ``TargetedReader`` is the port that supplies those outcomes.
 """
 
 import dataclasses as dc
@@ -40,6 +40,20 @@ class UnavailableRead:
 
 type ReadOutcome = ObservedRead | IneligibleRead | UnavailableRead
 type ReadRejectionReason = typ.Literal["ineligible", "unavailable", "not_synced"]
+
+
+class TargetedReader(typ.Protocol):
+    """One generation-owned targeted reader with explicit close ownership."""
+
+    async def read_outcome(
+        self, session_id: str, revision: int, *, catalogue_revision: int | None = None
+    ) -> ReadOutcome:
+        """Return the typed persisted observation or failure category."""
+        ...
+
+    async def close(self) -> None:
+        """Cancel and reap any reader-owned work."""
+        ...
 
 
 @dc.dataclass(frozen=True, slots=True)

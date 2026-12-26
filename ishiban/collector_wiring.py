@@ -32,6 +32,7 @@ from ishiban.session_reads import ProviderReaders, SessionReads, scoped_provider
 from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
 from ishiban.source_supervision import SourceSupervision
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.session_queries import native_publisher, session_queries
@@ -46,7 +47,7 @@ if typ.TYPE_CHECKING:
     from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
     from ishiban.observation import SourcePorts
-    from ishiban.stale_active_reconciler import TargetedReader
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
 
     type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]
@@ -355,6 +356,7 @@ class CollectorReaders:
             publication_scope=self.live_background.publication_scope,
             reader_factory=selected.stale_active_reader_factory,
             semaphore=resources.lody_semaphore,
+            scheduler=StaleActiveScheduler(),
         )
         if selected.stale_active_clock is not None:
             stale_options = dc.replace(

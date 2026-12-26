@@ -6,7 +6,6 @@ probes through ``SessionReads`` within the captured provider generation.
 Reap probe tasks before reporting one count per failed category.
 """
 
-import asyncio
 import dataclasses as dc
 import functools
 import typing as typ
@@ -15,9 +14,10 @@ from ishiban import diagnostics
 from ishiban.native_status_reader import NativeStatusOutcome
 from ishiban.provider_sweep import provider_sweep
 from ishiban.session_reads import ReadResult, ReadStatus
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
+    import asyncio
     import collections.abc as cabc
 
     from ishiban import domain, session_reads
@@ -105,11 +105,13 @@ class NativeSweepBatch:
         int
             Persisted native membership changes in this bounded sweep.
         """
-        tasks = [asyncio.create_task(self._probe_one(sid)) for sid in candidates]
+        # Queue only active workers. A full page of semaphore waiters can
+        # consume the entire lifetime of a later metadata or activity read.
         try:
-            await asyncio.gather(*tasks)
+            await run_bounded_workers(
+                candidates, self._probe_one, concurrency=LIVE_STATUS_CONCURRENCY
+            )
         finally:
-            await cancel_and_reap(tasks)
             self.report_failures()
         return self.updated
 

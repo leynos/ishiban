@@ -1,4 +1,13 @@
-"""Fence stale session reads by source, catalogue revision and execution watermark."""
+"""Clear stale active sessions by reading their persisted state from Lody.
+
+A session can stay marked active after its generation ends. Each sweep takes a
+page from ``stale_active_candidates``, reads those sessions through a
+``TargetedReader`` and commits each verified result through the guarded store.
+
+A newer catalogue refuses a result twice: before its read starts and again
+inside the publication scope. ``StaleActiveScheduler`` owns pacing and retry.
+``note_catalogue`` tells it that a catalogue was published.
+"""
 
 import asyncio
 import contextlib
@@ -45,27 +54,12 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import IdleStatusReader
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
 
 STALE_ACTIVE_CONCURRENCY = 2
-type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
-
-
-class TargetedReader(typ.Protocol):
-    """One generation-owned targeted reader with explicit close ownership."""
-
-    async def read_outcome(
-        self, session_id: str, revision: int, *, catalogue_revision: int | None = None
-    ) -> ReadOutcome:
-        """Return the typed persisted observation or failure category."""
-        ...
-
-    async def close(self) -> None:
-        """Cancel and reap any reader-owned work."""
-        ...
-
-
 type ReaderFactory = cabc.Callable[[], TargetedReader]
+type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -81,7 +75,7 @@ class StaleActiveOptions:
     reader_factory: ReaderFactory | None = None
     read_idle_status: IdleStatusReader | None = None
     semaphore: asyncio.Semaphore | None = None
-    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    scheduler: StaleActiveScheduler = dc.field(default_factory=StaleActiveScheduler)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -119,7 +113,6 @@ class StaleActiveReconciler:
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
-        self._sleep = selected.sleep
         self._catalogue_sessions: tuple[IdleCatalogueRow, ...] = ()
         self._catalogue_revision = 0
         self._planner = CandidatePlanner()
@@ -127,7 +120,7 @@ class StaleActiveReconciler:
         self._publication_scope = selected.publication_scope or (
             lambda: self._publication_lock
         )
-        self._has_catalogue = asyncio.Event()
+        self._scheduler = selected.scheduler
 
     @property
     def publication_scope(
@@ -162,7 +155,7 @@ class StaleActiveReconciler:
         """Record the latest typed idle catalogue rows and wake reconciliation."""
         self._catalogue_sessions = tuple(sessions)
         self._catalogue_revision += 1
-        self._has_catalogue.set()
+        self._scheduler.published.set()
 
     def invalidate_catalogue(self) -> None:
         """Fence all candidates after an interrupted full publication."""
@@ -338,6 +331,9 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
+        if context.catalogue_revision != self._catalogue_revision:
+            outcomes.catalogue_changed += 1
+            return False
         watermark = candidate.expected_activity_event_id
         fence = candidate.expected_enrichment_fence_id
         read = await context.reader(candidate.session_id, fence)
@@ -353,31 +349,26 @@ class StaleActiveReconciler:
         if reconciled is None:
             # A later sweep may confirm this still-active session is idle.
             return False
-        observed = reconciled
         async with self._publication_scope():
             if context.catalogue_revision != self._catalogue_revision:
                 outcomes.catalogue_changed += 1
                 return False
             envelope = build_reconcile_envelope(
                 self.store.workspace_id,
-                observed,
-                ReconcileStamp(
-                    generation=context.generation,
-                    expected_activity_event_id=watermark,
-                    observed_at=self.clock_ms(),
-                ),
-            )
-            observation = WatermarkObservation(
-                envelope, context.generation, watermark, fence
+                reconciled,
+                ReconcileStamp(context.generation, watermark, self.clock_ms()),
             )
             result = await storage_call(
-                self.store.reconcile_stale_observation(observation)
+                self.store.reconcile_stale_observation(
+                    WatermarkObservation(envelope, context.generation, watermark, fence)
+                )
             )
-            if isinstance(result, Rejected):
+            is_rejected = isinstance(result, Rejected)
+            if is_rejected:
                 outcomes.record_write_rejection(result.reason)
-                return False
-            outcomes.committed += 1
-            return True
+            else:
+                outcomes.committed += 1
+            return not is_rejected
 
     async def run_forever(self, generation_supplier: cabc.Callable[[], int]) -> None:
         """Reconcile stale active sessions periodically until cancelled.
@@ -387,12 +378,9 @@ class StaleActiveReconciler:
         """
         try:
             async with self._owned_reader() as reader:
-                await self._has_catalogue.wait()
-                scheduler = StaleActiveScheduler(
-                    lambda: self._reconcile_once(generation_supplier(), reader),
-                    self._sleep,
+                await self._scheduler.run(
+                    lambda: self._reconcile_once(generation_supplier(), reader)
                 )
-                await scheduler.run()
         finally:
             self._catalogue_sessions = ()
-            self._has_catalogue.clear()
+            self._scheduler.published.clear()

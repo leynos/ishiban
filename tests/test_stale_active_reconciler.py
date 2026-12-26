@@ -20,14 +20,16 @@ from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.stale_active_reconciler import (
     StaleActiveOptions,
     StaleActiveReconciler,
-    TargetedReader,
 )
+from ishiban.stale_active_scheduler import StaleActiveScheduler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
     from cmd_mox import CmdMox
+
+    from ishiban.stale_active_read import TargetedReader
 
 
 async def _seed_stale_running_session(
@@ -118,7 +120,7 @@ async def _seeded_reconciler(
         StaleActiveOptions(
             clock_ms=lambda: 1_796_840_000_000,
             reader_factory=reader_factory,
-            sleep=sleep,
+            scheduler=StaleActiveScheduler(sleep),
             publication_scope=selected.publication_scope,
         ),
     )
