@@ -21,9 +21,10 @@ from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
 from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
+    import contextlib
     import pathlib
 
-    from sqlalchemy.ext.asyncio import AsyncEngine
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 LOGGER = logging.getLogger(__name__)
 
@@ -171,6 +172,21 @@ class RemoteCacheStore:
             raise RuntimeError(message)
         return self._engine
 
+    def write(self) -> contextlib.AbstractAsyncContextManager[AsyncConnection]:
+        """Open a transaction that reserves the writer before its first statement.
+
+        Every cache write uses this, because the collector and other requests
+        write to the same file. SQLite lets a reserved writer wait for them. It
+        refuses at once a transaction that reads first and writes after another
+        commit. For example, ``async with store.write() as conn``.
+
+        Returns
+        -------
+        contextlib.AbstractAsyncContextManager
+            The connection, which commits on a clean exit.
+        """
+        return self.engine.execution_options(reserve_writer=True).begin()
+
     async def initialize(self) -> None:
         """Create ``remote-cache.sqlite3`` with ``0o700`` parent mode and schema.
 
@@ -203,7 +219,7 @@ class RemoteCacheStore:
             When the cache schema version has changed.
         """
         self._engine = create_engine(_database_url(self.db_path))
-        async with self._engine.begin() as conn:
+        async with self.write() as conn:
             for statement in REMOTE_CACHE_DDL:
                 await conn.execute(sa.text(statement))
             current = await conn.scalar(
@@ -267,7 +283,7 @@ class RemoteCacheStore:
             ``True`` when a different App or host triggered a purge.
         """
         identity = {"github_app_id": str(app_id), "github_host": api_base_url}
-        async with self.engine.begin() as conn:
+        async with self.write() as conn:
             stored = {
                 key: await conn.scalar(_READ_META, {"key": key}) for key in identity
             }
@@ -331,7 +347,7 @@ class RemoteCacheStore:
 
     async def write_watermark(self, watermark: SyncWatermark) -> None:
         """Insert or replace one ``sync_watermarks`` record atomically."""
-        async with self.engine.begin() as conn:
+        async with self.write() as conn:
             await put_watermark(conn, watermark)
 
     async def prune_lru_issues(self) -> int:

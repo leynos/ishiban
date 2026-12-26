@@ -67,7 +67,7 @@ async def replace_workspace_repositories(
             "row cache limit."
         )
         raise ProtocolError(message)
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         await conn.execute(
             sa.text("DELETE FROM workspace_repositories WHERE workspace_id = :ws"),
             {"ws": workspace_id},
@@ -116,7 +116,7 @@ async def replace_lody_catalogues(
     fetched_at: str,
 ) -> None:
     """Replace all five Lody dispatch catalogue tables for ``workspace_id``."""
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         for statement in (
             "DELETE FROM lody_machines WHERE workspace_id = :ws",
             "DELETE FROM lody_agent_configs WHERE workspace_id = :ws",

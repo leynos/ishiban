@@ -2551,6 +2551,10 @@ The Studio service owns its clients and cache for one API worker. See the
   `after_iso(seconds)` instead of the system time, so tests can fix the time.
 - `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
   one App on one host, and drops all GitHub rows when either changes.
+- `RemoteCacheStore.write()` opens each write transaction. It reserves SQLite's
+  writer first, so a request waits for another writer. Do not use
+  `engine.begin()` here: a transaction that reads and then writes fails at once
+  if another request or process commits in between.
 - `put_watermark` writes a watermark in the caller's transaction. Use it with
   the rows that the watermark describes. `renew_watermark` answers a 304, and
   returns False when the ETag has gone and the caller must read in full.

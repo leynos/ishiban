@@ -170,7 +170,7 @@ class StudioGitHubSync:
         by_owner = {info.account_login.lower(): info for info in installations}
         await self._persist_installations(installations, now)
         purged = 0
-        async with self._store.engine.begin() as conn:
+        async with self._store.write() as conn:
             repo_rows = (
                 await conn.execute(
                     sa.text(

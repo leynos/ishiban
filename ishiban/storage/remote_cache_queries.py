@@ -85,7 +85,7 @@ async def upsert_installation(
     store: RemoteCacheStore, item: CachedInstallationWrite
 ) -> None:
     """Insert or update one non-secret ``github_app_installations`` row."""
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         await conn.execute(
             sa.text(
                 "INSERT INTO github_app_installations ("
@@ -132,7 +132,7 @@ async def upsert_repository(
 ) -> None:
     """Insert or update one normalized ``github_repositories`` row."""
     repo_key = item.repository.lower()
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         await conn.execute(
             sa.text(
                 "INSERT INTO github_repositories ("
@@ -176,7 +176,7 @@ async def save_issue_detail(
         ``False`` when a private repository without proven access kept them out
         of the cache. The caller must not record a successful sync.
     """
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         if not await write_proven_issue(conn, issue):
             return False
         await _replace_comments(conn, issue, comments)
@@ -235,7 +235,7 @@ async def forget_issue(
     store: RemoteCacheStore, repository: str, issue_number: int
 ) -> None:
     """Drop an issue that GitHub no longer has, with its cached comments."""
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         await conn.execute(
             sa.text(
                 "DELETE FROM github_issues WHERE github_host = :host "
@@ -256,7 +256,7 @@ async def touch_issue_access(
     accessed_at: str,
 ) -> None:
     """Update ``last_accessed_at`` for one cached issue when read."""
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         await conn.execute(
             sa.text(
                 "UPDATE github_issues SET last_accessed_at = :ts "

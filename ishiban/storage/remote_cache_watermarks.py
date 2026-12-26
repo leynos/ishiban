@@ -84,7 +84,7 @@ async def renew_watermark(store: RemoteCacheStore, watermark: SyncWatermark) -> 
     bool
         ``False``, with nothing written, when the caller must read in full.
     """
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         if not await _holds_etag(conn, watermark):
             return False
         await put_watermark(conn, watermark)
@@ -99,7 +99,7 @@ async def put_failed_watermark(
     The caller read that ETag earlier. If a purge has since deleted it, putting
     it back would turn the next 304 into an empty list.
     """
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         if not await _holds_etag(conn, watermark):
             watermark = dc.replace(watermark, etag=None)
         await put_watermark(conn, watermark)

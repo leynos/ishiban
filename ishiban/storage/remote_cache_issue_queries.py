@@ -144,7 +144,7 @@ async def prune_lru_issues(store: RemoteCacheStore) -> int:
     int
         Number of evicted issue rows.
     """
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         evicted_repos = (
             (
                 await conn.execute(
@@ -293,7 +293,7 @@ async def upsert_issues(
         private repository without proven access. The caller must not record a
         successful sync.
     """
-    async with store.engine.begin() as conn:
+    async with store.write() as conn:
         repositories = {item.repository for item in issues}
         if replace_open_for:
             repositories.add(replace_open_for)
