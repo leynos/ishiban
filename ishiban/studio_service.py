@@ -271,6 +271,9 @@ class StudioService:
     async def get_roadmap(self, repo: str, *, refresh: bool) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
+        This read can contact GitHub, run ``mapsplice`` and update the disposable
+        remote cache. ``refresh`` ignores the last result kept in memory.
+
         Returns
         -------
         RoadmapRead

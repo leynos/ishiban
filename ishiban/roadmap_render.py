@@ -357,6 +357,12 @@ def _operator_branch(name: str) -> str:
     return name
 
 
+def _check_size(size: int) -> None:
+    """Refuse a prompt of more bytes than the limit."""
+    if size > _LIMIT:
+        problem("Rendered prompt exceeds 128 KiB.")
+
+
 def _bounded(pieces: cabc.Iterable[str]) -> str:
     """Stop collecting at the rendered output limit.
 
@@ -369,10 +375,12 @@ def _bounded(pieces: cabc.Iterable[str]) -> str:
     size = 0
     for piece in pieces:
         size += len(piece.encode("utf-8"))
-        if size > _LIMIT:
-            problem("Rendered prompt exceeds 128 KiB.")
+        _check_size(size)
         parts.append(piece)
     prompt = re.sub(r"\n{3,}", "\n\n", "".join(parts)).strip()
     if not prompt:
         problem("The template produced an empty prompt.")
-    return prompt + "\n"
+    prompt += "\n"
+    # Counting again includes the final newline, which the template did not write.
+    _check_size(len(prompt.encode("utf-8")))
+    return prompt

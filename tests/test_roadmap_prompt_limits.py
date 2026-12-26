@@ -90,6 +90,21 @@ async def test_rendered_prompt_limit_counts_bytes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("width", "status"), [(16_383, 200), (16_384, 400)])
+async def test_the_final_newline_counts_towards_the_limit(
+    client: testing.ASGIConductor, width: int, status: int
+) -> None:
+    """Accept exactly 128 KiB with the newline, and refuse one byte more."""
+    source = "{{ focus }}" * 8 + "x" * (7 if status == 200 else 0)
+    result = await client.post(
+        _URL, json={**_REQUEST, "source": source, "options": f"focus: {'x' * width}"}
+    )
+    assert result.status_code == status, "Count the prompt as it is returned."
+    if status == 200:
+        assert len(result.json["prompt"].encode()) == 131_072, "Reach the limit."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("change", "reason"),
     [

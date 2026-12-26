@@ -108,8 +108,8 @@ def save_bank(
     """Write one document if nothing changed since ``update.revision`` was read.
 
     The check and the write share the caller's worker thread, so cancelling the
-    request cannot separate them. The store's lock covers this process only, so
-    an edit that another program makes after the check is replaced.
+    request cannot separate them. The lock belongs to this store object, so an
+    edit that another program or store makes after the check is replaced.
 
     Returns
     -------
