@@ -3,13 +3,16 @@
 import typing as typ
 
 import msgspec
+import pytest
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.runtime_evidence import (
     MetadataObservation,
     PersistedObservation,
+    advances_execution_watermark,
     plan_observation,
     plan_turn,
+    resolved_state,
 )
 from ishiban.storage.projections import apply_observation, apply_turn_event
 
@@ -259,4 +262,48 @@ def test_facade_keeps_optional_turn_shape_and_evidence_generations() -> None:
     }, "Metadata refresh retains the bounded failed-turn diagnostic."
     assert previous["lastMetadataGeneration"] is None, (
         "Projection updates cannot mutate the prior metadata generation."
+    )
+
+
+FINISHED = ObservedSession(
+    session_id="s1",
+    source="persisted",
+    freshness="synced",
+    state="unknown",
+    latest_turn=Turn("u1", "completed"),
+)
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        pytest.param({}, "idle", id="completed-turn"),
+        pytest.param({"state": "running"}, "running", id="known-state"),
+        pytest.param({"source": "metadata"}, "unknown", id="metadata"),
+        pytest.param({"freshness": "unavailable"}, "unknown", id="not-synced"),
+        pytest.param({"latest_turn": None}, "unknown", id="no-turn"),
+        pytest.param({"latest_turn": Turn("u1", "failed")}, "unknown", id="failed"),
+        pytest.param({"latest_turn": Turn("u1", "canceled")}, "unknown", id="stopped"),
+        pytest.param({"active_turns": [Turn("u2", "running")]}, "unknown", id="active"),
+    ],
+)
+def test_only_a_completed_last_turn_makes_an_unknown_session_idle(
+    changes: dict[str, object], expected: str
+) -> None:
+    """Every projection rule must use the same resolved state."""
+    observed = msgspec.structs.replace(FINISHED, **changes)
+    assert resolved_state(observed) == expected, "Infer idle from one fact only."
+    projection = apply_observation(None, observed, generation=1, observed_at=95)
+    assert projection["state"] == expected, "Publish the resolved state."
+    event = Envelope(
+        version=1,
+        stream_id="stream",
+        sequence=1,
+        observed_at=95,
+        workspace_id="w1",
+        type="session.changed",
+        session=observed,
+    )
+    assert advances_execution_watermark(event) is (expected != "unknown"), (
+        "Only known activity moves the watermark."
     )

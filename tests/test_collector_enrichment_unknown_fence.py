@@ -83,7 +83,7 @@ def _unknown_turn(user_turn_id: str) -> Envelope:
             state="unknown",
             source="persisted",
             freshness="synced",
-            latest_turn=Turn(user_turn_id, "completed"),
+            latest_turn=Turn(user_turn_id, "canceled"),
         ),
     )
 

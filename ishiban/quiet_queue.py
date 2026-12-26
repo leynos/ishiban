@@ -9,6 +9,8 @@ applies these rules to an injected monotonic time:
 - The wait doubles after a poll that finds nothing new, up to
   ``MAX_WAIT_SECONDS``. A session that shows background work keeps the base
   wait, so its label cannot long outlive the work.
+- A read that failed says nothing about the session. It is tried again after
+  ``RETRY_WAIT_SECONDS``, and that wait doubles separately, to the same limit.
 - A finished turn earns one prompt check, ahead of the quiet sessions and also
   across restarts.
 - A settled answer is final until the session changes, also across restarts.
@@ -30,6 +32,7 @@ if typ.TYPE_CHECKING:
 BASE_WAIT_SECONDS = 600.0
 MAX_WAIT_SECONDS = 3600.0
 PROMPT_WAIT_SECONDS = 60.0
+RETRY_WAIT_SECONDS = 120.0
 
 
 class PollKind(enum.StrEnum):
@@ -41,11 +44,16 @@ class PollKind(enum.StrEnum):
 
 
 class PollOutcome(enum.StrEnum):
-    """Say what one poll contributed. ``SKIPPED`` means that no read started."""
+    """Say what one poll contributed.
+
+    ``FAILED`` means that a read started and gave no usable answer, for example
+    after a time limit. ``SKIPPED`` means that no read started.
+    """
 
     CHANGED = "changed"
     UNCHANGED = "unchanged"
     SETTLED = "settled"
+    FAILED = "failed"
     SKIPPED = "skipped"
 
 
@@ -145,6 +153,22 @@ class _Entry:
     wait: float = BASE_WAIT_SECONDS
     prompt_at: float | None = None
     is_settled: bool = False
+    failures: int = 0
+
+    @property
+    def due_after(self) -> float:
+        """How long the session must wait, given its latest failures.
+
+        Returns
+        -------
+        float
+            Seconds from ``waiting_since``.
+        """
+        if not self.failures:
+            return self.wait
+        # A long outage must not grow the exponent without limit.
+        doublings = min(self.failures - 1, 16)
+        return min(RETRY_WAIT_SECONDS * 2**doublings, MAX_WAIT_SECONDS)
 
     def update(self, session: QuietSession, now: float) -> None:
         """Take the newest facts, restarting the timer only for a real change."""
@@ -152,6 +176,7 @@ class _Entry:
         if session.activity != previous.activity:
             self.waiting_since = now
             self.wait = BASE_WAIT_SECONDS
+            self.failures = 0
             self.is_settled = False
         # A contradiction with the catalogue is a turn end that we did not see.
         is_new_repair = (
@@ -191,7 +216,7 @@ class _Entry:
             self.session.kind is not None
             and self.session.is_recent
             and not self.is_settled
-            and self.waiting_since + self.wait <= now
+            and self.waiting_since + self.due_after <= now
         )
 
 
@@ -305,7 +330,7 @@ class QuietQueue:
             Zero for a session that has left the queue.
         """
         entry = self._entries.get(session_id)
-        return 0.0 if entry is None else entry.wait
+        return 0.0 if entry is None else entry.due_after
 
     def finish(self, session_id: str, outcome: PollOutcome, *, now: float) -> None:
         """Record one poll and set the session's next wait.
@@ -313,12 +338,14 @@ class QuietQueue:
         A skipped poll learned nothing, so the session returns to the base
         wait and a finished turn keeps its check. The check moves back by the
         same wait, or it would block the queue while a provider is away. A session
-        that left the queue during its poll is ignored.
+        that left the queue during its poll is ignored. A failed poll leaves the
+        usual wait as it was, and is repeated on its own shorter one.
         """
         entry = self._entries.get(session_id)
         if entry is None:
             return
         entry.waiting_since = now
+        entry.failures = entry.failures + 1 if outcome is PollOutcome.FAILED else 0
         if outcome is PollOutcome.SKIPPED:
             entry.wait = BASE_WAIT_SECONDS
             if entry.prompt_at is not None:
@@ -326,6 +353,8 @@ class QuietQueue:
             return
         entry.prompt_at = None
         entry.is_settled = outcome is PollOutcome.SETTLED
+        if outcome is PollOutcome.FAILED:
+            return
         is_flat = outcome is PollOutcome.CHANGED or entry.session.has_background_work
         entry.wait = (
             BASE_WAIT_SECONDS if is_flat else min(entry.wait * 2, MAX_WAIT_SECONDS)

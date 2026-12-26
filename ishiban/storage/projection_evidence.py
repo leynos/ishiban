@@ -20,6 +20,7 @@ from ishiban.runtime_evidence import (
     RecencyUpdate,
     TargetedProjectionEvidence,
     quiet_activity_invalidates_recency,
+    resolved_state,
 )
 from ishiban.stale_active_candidates import CandidateProjection
 
@@ -237,7 +238,7 @@ def changed_unknown_execution(
     )
     return (
         observed.source == "persisted"
-        and observed.state == "unknown"
+        and resolved_state(observed) == "unknown"
         and quiet_activity_invalidates_recency(
             previous_facts, projection_execution_facts(current)
         )

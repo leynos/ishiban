@@ -1144,8 +1144,13 @@ been quiet. For this it keeps one queue for each attached provider:
 - After each check that finds nothing new, the next wait doubles, up to one
   hour. The wait stays at ten minutes while Lody's own background work keeps
   the **Awaiting background** label.
-- If Lody confirms that a session's state is unknown, the collector does not
-  ask again until the session changes, even after a restart.
+- If a check of an unknown session fails or takes longer than 45 seconds, the
+  collector tries again after two minutes. That wait also doubles after each
+  failure, up to one hour.
+- If Lody says that a session's state is unknown but its last turn completed,
+  the board shows the session as idle. Lody has not confirmed that state.
+- If Lody says that the state is unknown and no completed turn explains it, the
+  collector does not ask again until the session changes, even after a restart.
 - A session is also checked about a minute after a turn finishes. This
   includes a turn that finished while the collector was not connected, if the
   session list reports the session idle and its last message is recent. The

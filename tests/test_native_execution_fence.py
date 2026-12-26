@@ -37,7 +37,7 @@ async def _advance(store: storage.Store, change: str) -> None:
         await _publish(store, ["schedule"])
         return
     metadata = observed_session(source="metadata", state="unknown")
-    changed = observed_session(state="unknown", latest_turn=Turn("new", "completed"))
+    changed = observed_session(state="unknown", latest_turn=Turn("new", "canceled"))
     updates = {
         "turn": [EventOptions(event_type="turn.started", user_turn_id="new")],
         "private": [EventOptions(session=changed)],

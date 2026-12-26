@@ -10,6 +10,7 @@ from ishiban.quiet_queue import (
     BASE_WAIT_SECONDS,
     MAX_WAIT_SECONDS,
     PROMPT_WAIT_SECONDS,
+    RETRY_WAIT_SECONDS,
     PollKind,
     PollOutcome,
     QuietQueue,
@@ -130,6 +131,37 @@ def test_the_wait_doubles_only_while_nothing_changes(
         assert _wait_after(queue, now) == pytest.approx(expected), (
             "Double after an empty poll, up to an hour, unless background work shows."
         )
+
+
+@hyp.given(failures=st.integers(1, 9), empty=st.integers(0, 3))
+def test_a_failed_read_is_retried_soon_and_then_less_often(
+    failures: int, empty: int
+) -> None:
+    """Failures back off on their own, and an answer returns to the usual wait."""
+    queue = QuietQueue()
+    _scan(queue, _session(), now=0.0)
+    for _ in range(empty):
+        queue.finish("s1", PollOutcome.UNCHANGED, now=0.0)
+    usual = queue.wait_seconds("s1")
+    for count in range(failures):
+        queue.finish("s1", PollOutcome.FAILED, now=0.0)
+        expected = min(RETRY_WAIT_SECONDS * 2**count, MAX_WAIT_SECONDS)
+        assert queue.wait_seconds("s1") == expected, "Double from two minutes."
+        assert queue.next_due(expected - 1) is None, "Wait for the whole time."
+        assert queue.next_due(expected) == _session(), "Then ask again."
+    queue.finish("s1", PollOutcome.UNCHANGED, now=0.0)
+    assert queue.wait_seconds("s1") == min(usual * 2, MAX_WAIT_SECONDS), (
+        "A failure does not count as an answer that found nothing."
+    )
+
+
+def test_an_update_ends_the_retries() -> None:
+    """A session that changes after a failure waits as any other does."""
+    queue = QuietQueue()
+    _scan(queue, _session(), now=0.0)
+    queue.finish("s1", PollOutcome.FAILED, now=0.0)
+    _scan(queue, _session(activity=dc.replace(IDLE, last_message_at=2.0)), now=60.0)
+    assert queue.wait_seconds("s1") == BASE_WAIT_SECONDS, "Start the wait again."
 
 
 @hyp.given(st.floats(0, 1e7, allow_nan=False))

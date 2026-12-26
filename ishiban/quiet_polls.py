@@ -200,7 +200,8 @@ class QuietPoller:
             return None
         finally:
             self.pacer.finish()
-        if outcome is PollOutcome.UNCHANGED and not attempt.has_started:
+        is_empty = outcome in {PollOutcome.UNCHANGED, PollOutcome.FAILED}
+        if is_empty and not attempt.has_started:
             return PollOutcome.SKIPPED
         return outcome
 

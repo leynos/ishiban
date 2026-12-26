@@ -125,6 +125,14 @@ async def _seeded_reconciler(
     yield reconciler, gen2, stale_watermark
 
 
+class _FinalAnswer(typ.NamedTuple):
+    """One final answer from Lody, and the state that it supports."""
+
+    observed_state: str
+    turn_state: str
+    stored_state: str
+
+
 def _stub_final_observation(
     cmd_mox: CmdMox, observed_state: str, turn_state: str
 ) -> dict[str, object]:
@@ -166,18 +174,21 @@ def _stub_final_observation(
 
 @pytest.mark.parametrize(
     "case",
-    [("idle", "failed", True), ("unknown", "completed", False)],
-    ids=["persisted-idle-failed-turn", "persisted-unknown-completed-turn"],
+    [
+        _FinalAnswer("idle", "failed", "idle"),
+        _FinalAnswer("unknown", "completed", "idle"),
+        _FinalAnswer("unknown", "canceled", "unknown"),
+    ],
+    ids=["idle-failed-turn", "unknown-completed-turn", "unknown-stopped-turn"],
 )
 @pytest.mark.asyncio
 async def test_reconciler_clears_stale_running_via_persisted_observe(
     tmp_path: Path,
     cmd_mox: CmdMox,
-    case: tuple[str, str, bool],
+    case: _FinalAnswer,
 ) -> None:
     """Targeted observe replaces stale running state with real persisted outcome."""
-    observed_state, turn_state, advances_watermark = case
-    latest_turn = _stub_final_observation(cmd_mox, observed_state, turn_state)
+    latest_turn = _stub_final_observation(cmd_mox, case.observed_state, case.turn_state)
 
     async with storage_support.opened_store(tmp_path) as store:
         async with _seeded_reconciler(store) as (
@@ -200,8 +211,8 @@ async def test_reconciler_clears_stale_running_via_persisted_observe(
             )
 
         after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
-        assert after["state"] == observed_state, (
-            "Reconciled session must preserve Lody's persisted activity state."
+        assert after["state"] == case.stored_state, (
+            "Reconciled session must show the state that the answer supports."
         )
         assert after["activeTurns"] == [], (
             "Stale active turns must be cleared by the persisted snapshot."
@@ -215,13 +226,14 @@ async def test_reconciler_clears_stale_running_via_persisted_observe(
         assert after["lastEvidenceGeneration"] == gen2, (
             "Evidence generation must advance to the current collector generation."
         )
-        assert (after["lastActivityEventId"] > stale_watermark) is advances_watermark, (
+        has_advanced = after["lastActivityEventId"] > stale_watermark
+        assert has_advanced is (case.stored_state != "unknown"), (
             "Execution watermark advances only for known persisted states."
         )
         events = storage_support.as_events(await store.events(after=stale_watermark))
         assert any(
             event["source"] == "lody.observe"
-            and event["projection"].get("state") == observed_state
+            and event["projection"].get("state") == case.stored_state
             for event in events
         ), "Reconciled state must be journalled as a replayable observe event."
 
