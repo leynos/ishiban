@@ -117,14 +117,7 @@ class QuietPoller:
         if session is None or not self.pacer.try_start():
             return False
         started_at = clock()
-        outcome: PollOutcome | None = None
-        try:
-            with self.gate.checking(self._admission(session, ports.observe)):
-                outcome = await ports.read(session)
-        except PollDeclinedError:
-            pass
-        finally:
-            self.pacer.finish()
+        outcome = await self._read(session, ports)
         if outcome is not None:
             # The queue learns first, so a storage outage cannot repeat a read.
             self.queue.finish(session.session_id, outcome, now=clock())
@@ -133,9 +126,32 @@ class QuietPoller:
             f"operation=quiet_poll kind={session.kind} "
             f"outcome={outcome or 'declined'} "
             f"sessions={len(self.queue)} "
-            f"elapsed_ms={max(0, int((clock() - started_at) * 1000))}"
+            f"elapsed_ms={max(0, int((clock() - started_at) * 1000))} "
+            f"wait_seconds={int(self.queue.wait_seconds(session.session_id))}"
         )
         return True
+
+    async def _read(
+        self, session: QuietSession, ports: PollPorts
+    ) -> PollOutcome | None:
+        """Run the chosen read in the slot that the caller has started.
+
+        Returns
+        -------
+        PollOutcome or None
+            ``SKIPPED`` when the service found no reason or no way to read, and
+            None when the last check declined the poll.
+        """
+        try:
+            with self.gate.checking(self._admission(session, ports.observe)) as attempt:
+                outcome = await ports.read(session)
+        except PollDeclinedError:
+            return None
+        finally:
+            self.pacer.finish()
+        if outcome is PollOutcome.UNCHANGED and not attempt.has_started:
+            return PollOutcome.SKIPPED
+        return outcome
 
     def _admission(
         self, session: QuietSession, observe: ObserveActivity

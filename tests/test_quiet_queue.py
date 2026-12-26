@@ -151,6 +151,20 @@ def test_a_finished_turn_is_checked_once_ahead_of_quiet_sessions() -> None:
     assert queue.next_due(due_at) == quiet, "Check each finished turn only once."
 
 
+def test_a_skipped_poll_keeps_the_check_without_blocking_others() -> None:
+    """A provider that is away costs one slot now and one after the base wait."""
+    queue = QuietQueue()
+    _scan(queue, _session(activity=RUNNING, kind=None), _session("other"), now=0.0)
+    ended = _session(activity=dc.replace(RUNNING, state="idle"), is_recent=False)
+    _scan(queue, ended, _session("other"), now=600.0)
+    assert queue.next_due(660.0) == ended, "Check the finished turn first."
+    queue.finish("s1", PollOutcome.SKIPPED, now=660.0)
+    assert queue.next_due(660.0) == _session("other"), "Let the others go on."
+    queue.finish("other", PollOutcome.UNCHANGED, now=660.0)
+    assert queue.next_due(660.0 + BASE_WAIT_SECONDS) == ended, "Keep the check due."
+    assert queue.wait_seconds("s1") == BASE_WAIT_SECONDS, "Do not double the wait."
+
+
 def test_a_replayed_turn_does_not_earn_a_second_check() -> None:
     """A reconnect can show the same turn running and finished again."""
     queue = QuietQueue()
@@ -236,22 +250,22 @@ def test_turn_ends_are_recognized(
 
 
 @pytest.mark.parametrize(
-    ("scans_before", "last_message_at", "is_fresh", "prompt_at"),
+    ("scans_before", "last_message_at", "is_fresh", "is_due"),
     [
-        (1, 1.0, True, 70.0),
-        (1, None, True, 70.0),
-        (0, 1.0, True, 70.0),
-        (0, None, True, None),
-        (1, 1.0, False, None),
+        (1, 1.0, True, True),
+        (1, None, True, True),
+        (0, 1.0, True, True),
+        (0, None, True, False),
+        (1, 1.0, False, False),
     ],
     ids=["new", "new-undated", "restart-recent", "restart-undated", "long-quiet"],
 )
 def test_a_session_first_seen_after_its_turn_is_still_checked(
     scans_before: int,
     last_message_at: float | None,
-    prompt_at: float | None,
     *,
     is_fresh: bool,
+    is_due: bool,
 ) -> None:
     """A short turn can finish before the first scan that sees its session."""
     queue = QuietQueue()
@@ -259,9 +273,8 @@ def test_a_session_first_seen_after_its_turn_is_still_checked(
         _scan(queue, now=0.0)
     activity = dc.replace(IDLE, turn="t1", last_message_at=last_message_at)
     _scan(queue, _session(activity=activity, has_fresh_message=is_fresh), now=10.0)
-    assert queue._entries["s1"].prompt_at == prompt_at, (
-        "Check only a fresh turn end, about a minute later."
-    )
+    assert queue.next_due(69.0) is None, "Give the turn a minute to settle."
+    assert (queue.next_due(70.0) is not None) is is_due, "Check only a fresh turn end."
 
 
 def test_a_stored_final_answer_survives_a_restart() -> None:

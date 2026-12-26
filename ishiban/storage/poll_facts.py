@@ -55,8 +55,10 @@ class PollFacts:
         """Keep what a restarted collector would otherwise ask again.
 
         For example, a background check of an idle session also covers the
-        turn that has just finished there.
+        turn that has just finished there. A skipped poll established nothing.
         """
+        if outcome is PollOutcome.SKIPPED:
+            return
         if outcome is PollOutcome.SETTLED:
             await self.settle(session)
         if session.kind is PollKind.BACKGROUND and session.has_unchecked_turn:

@@ -10,11 +10,12 @@ import msgspec
 import pytest
 import storage_support
 from lody_process_support import create_fake_lody
+from quiet_collector_support import poll_generation
 from quiet_poll_support import VirtualTime
 from test_quiet_poll_end_to_end import _entry
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_polls import PollGeneration, guarded_reads
+from ishiban.collector_polls import guarded_reads
 from ishiban.poll_admission import PollDeclinedError, PollGate
 from ishiban.session_reads import SessionReads
 from ishiban.source_supervision import SourceSupervision
@@ -108,13 +109,7 @@ async def _running_polls(
     None
         For example, while a poll waits for its permit.
     """
-    generation = PollGeneration(
-        number=collector.generation,
-        persist_native=mock.AsyncMock(return_value=True),
-        readers=collector._observer.readers,
-        scope=scope,
-    )
-    polls = asyncio.create_task(collector.polls.run(generation))
+    polls = asyncio.create_task(collector.polls.run(poll_generation(collector, scope)))
     try:
         async with asyncio.timeout(20):
             yield

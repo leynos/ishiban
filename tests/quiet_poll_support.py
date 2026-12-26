@@ -23,6 +23,10 @@ if typ.TYPE_CHECKING:
     from ishiban.stale_active_reconciler import StaleActiveReconciler
 
 
+class HorizonError(Exception):
+    """End a queue at the horizon of its virtual clock."""
+
+
 @dc.dataclass(slots=True)
 class VirtualTime:
     """Advance a monotonic clock only when something sleeps on it."""
@@ -45,6 +49,29 @@ class VirtualTime:
             Its first slot opens one interval from now.
         """
         return ReadPacer(lambda: self.now, self.sleep)
+
+    def pacer_until(self, horizon: float) -> ReadPacer:
+        """Build a pacer that ends its queue once this clock passes ``horizon``.
+
+        Returns
+        -------
+        ReadPacer
+            Its first sleep past the horizon raises ``HorizonError``.
+        """
+
+        async def sleep(delay: float) -> None:
+            """Advance, then stop as when the collector stops.
+
+            Raises
+            ------
+            HorizonError
+                Past the horizon.
+            """
+            await self.sleep(delay)
+            if self.now > horizon:
+                raise HorizonError
+
+        return ReadPacer(lambda: self.now, sleep)
 
 
 def shared_permits(guarded: asyncio.Semaphore) -> asyncio.Semaphore:

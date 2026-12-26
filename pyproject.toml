@@ -1212,6 +1212,7 @@ members = [
   "tests/test_enrichment_boundary.py",
   "tests/enrichment_boundary_support.py",
   "tests/quiet_poll_support.py",
+  "tests/quiet_collector_support.py",
   "ishiban/storage/source_journal.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."

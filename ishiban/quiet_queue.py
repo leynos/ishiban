@@ -41,11 +41,12 @@ class PollKind(enum.StrEnum):
 
 
 class PollOutcome(enum.StrEnum):
-    """Say what one read contributed, independently of its transport."""
+    """Say what one poll contributed. ``SKIPPED`` means that no read started."""
 
     CHANGED = "changed"
     UNCHANGED = "unchanged"
     SETTLED = "settled"
+    SKIPPED = "skipped"
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -295,15 +296,33 @@ class QuietQueue:
         chosen = prompt or quiet
         return self._entries[min(chosen)[1]].session if chosen else None
 
-    def finish(self, session_id: str, outcome: PollOutcome, *, now: float) -> None:
-        """Record one completed poll and set the session's next wait.
+    def wait_seconds(self, session_id: str) -> float:
+        """Report the quiet time that a session needs before its next poll.
 
-        A session that left the queue during its poll is ignored.
+        Returns
+        -------
+        float
+            Zero for a session that has left the queue.
+        """
+        entry = self._entries.get(session_id)
+        return 0.0 if entry is None else entry.wait
+
+    def finish(self, session_id: str, outcome: PollOutcome, *, now: float) -> None:
+        """Record one poll and set the session's next wait.
+
+        A skipped poll learned nothing, so the wait does not double and a
+        finished turn keeps its check. The check still moves back by the base
+        wait, or it would block the queue while a provider is away. A session
+        that left the queue during its poll is ignored.
         """
         entry = self._entries.get(session_id)
         if entry is None:
             return
         entry.waiting_since = now
+        if outcome is PollOutcome.SKIPPED:
+            if entry.prompt_at is not None:
+                entry.prompt_at = now + BASE_WAIT_SECONDS
+            return
         entry.prompt_at = None
         entry.is_settled = outcome is PollOutcome.SETTLED
         is_flat = outcome is PollOutcome.CHANGED or entry.session.has_background_work

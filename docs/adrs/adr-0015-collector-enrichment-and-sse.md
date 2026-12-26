@@ -371,6 +371,9 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
   again with the same facts is asked about again. The private message revision
   does the same for a message time that changes and then returns to its earlier
   value. An answer that an update overtook during the read is not stored.
+- **Skipped polls.** A poll that gains no process permit has read nothing. Its
+  wait does not double, and a finished turn keeps its check for the next try
+  ten minutes later. A read that started and failed does use up the check.
 - **Finished turns.** A session is checked once, a minute after its turn ends,
   ahead of quiet sessions. A stored active state that the catalogue contradicts
   counts as a turn end that was missed. So does a finished turn on a session
