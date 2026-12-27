@@ -1577,8 +1577,9 @@ Mapsplice runs once per new cache key under the worker's roadmap lock. It is
 the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final
 rejection, like an incompatible export. A private temporary Markdown file is
-closed and removed on every exit path. The browser validates the version 2
-hierarchy with Effect. It calculates progress from numbered tasks in the source
+closed and removed on every exit path. The browser uses Effect to validate the
+version 2 or 3 hierarchy. Each version 3 table row must have as many cells as
+its header. The browser calculates progress from numbered tasks in the source
 document. Selection cannot change completion. The Markdown outline remains
 available on parser failure.
 

@@ -1187,17 +1187,22 @@ remains open.
 
 Choose a phase or step to jump to it. The structured ledger keeps the question,
 success criteria and subtasks together. Each checkbox keeps its notes, even
-without a number. Closing notes follow the tasks or steps they describe. Search
-for a title, number or hypothesis. Filter by readiness to find work. Select a
-task to inspect what it requires and what depends on it. **Dependency Graph
-(DAG)** places dependent tasks in later columns. Solid arrows mark satisfied
-prerequisites; dashed arrows mark unmet ones. Its legend identifies task
-states, and the selected task and connected arrows are emphasized. A task that
-requires itself shows a loop beside its box. Select a graph box with a pointer
-or keyboard to inspect it in the ledger. Referenced phases, steps and numbered
-details also appear as graph boxes and can be inspected from their ledger
-anchors. **Canonical JSON**
-shows the original export, and the footer names its Mapsplice format version.
+without a number. Closing notes follow the tasks or steps they describe.
+
+Search by title, number, hypothesis,
+trailing note, table header or cell. A phase or step match also shows its
+tasks. Choose **All** to include sections with notes but no tasks. A readiness
+filter hides those sections because they have no task status.
+
+Select a task to inspect what it requires and what depends on it. **Dependency
+Graph (DAG)** places dependent tasks in later columns. Solid arrows mark
+satisfied prerequisites; dashed arrows mark unmet ones. Its legend identifies
+task states, and the selected task and connected arrows are emphasized. A task
+that requires itself shows a loop beside its box. Select a graph box with a
+pointer or keyboard to inspect it in the ledger. Referenced phases, steps and
+numbered details also appear as graph boxes and can be inspected from their
+ledger anchors. **Canonical JSON** shows the original export, and the footer
+names its Mapsplice format version.
 
 The page reads Mapsplice export format versions 2 and 3. Version 3 exports
 tables written in phase and step content. They appear in the ledger and, with

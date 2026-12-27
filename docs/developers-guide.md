@@ -4839,7 +4839,9 @@ chooses between them: pass `isBlock` outside a button. The
 [cache design](studio-remote-cache-design.md) gives the reason. Show the
 `trailing` entries of a phase or step after its steps or tasks, and include
 them in search and in the inspector. Search reads `src/ui/gist/search-text.ts`,
-which lists the words a reader sees and never the export's key names.
+where `phaseText` and `stepText` include section numbers as well as headings.
+`entryText` and `detailText` collect visible content recursively. `showsText`
+matches this text without regard to case or the export's field names.
 
 The same model indexes current Mapsplice task numbers for session
 cross-linking. Structural anchors are excluded from branch and title matches.
