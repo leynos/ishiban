@@ -124,7 +124,7 @@ def test_abandoned_records_are_reported_once() -> None:
             os.close(writer)
         assert stream.read() == (
             b"ishiban.command_diagnostics [WARN] Diagnostic records abandoned at "
-            b"shutdown reason=deadline elapsed_ms=5050 dropped=3\n"
+            b"shutdown reason=deadline elapsed_ms=5050 root_dispatch_dropped=3\n"
         ), "Explain the loss without quoting a record."
 
 
@@ -140,7 +140,7 @@ def test_reporting_abandoned_records_never_waits_for_a_reader() -> None:
         elapsed = time.monotonic() - started
         assert elapsed < 3, "Wait for half a second, plus a loaded host's delay."
         stream.read(filled)
-        assert stream.readline().endswith(b"dropped=3\n"), "Resume later."
+        assert stream.readline().endswith(b"root_dispatch_dropped=3\n"), "Resume later."
         os.close(writer)
 
 
@@ -182,8 +182,8 @@ def test_a_command_reports_abandonment_through_its_injected_edges() -> None:
         ):
             pass
         os.close(writer)
-        assert stream.read().endswith(b"elapsed_ms=5250 dropped=7\n"), (
-            "Measure with the given clock and count the overflow."
+        assert stream.read().endswith(b"elapsed_ms=5250 root_dispatch_dropped=7\n"), (
+            "Measure with the given clock and report root dispatch drops."
         )
 
 

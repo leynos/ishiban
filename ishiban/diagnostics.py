@@ -131,8 +131,7 @@ _WARNING_LOGGERS = (
     "ishiban.task_annotations_api",
 )
 # 1,024 records is Femtologging's own default handler capacity. The queue is
-# bounded on purpose: a saturated handler drops and counts rather than stalling
-# the event loop.
+# bounded so a slow stream cannot stall the event loop.
 _STDERR_CAPACITY = 1_024
 
 
@@ -194,10 +193,9 @@ def install_stderr_handler() -> femtologging.FemtoStreamHandler:
     """Attach a bounded stderr handler to the root logger and return it.
 
     Records propagate to ``root``, so one handler there serves every Ishiban
-    logger. The queue is bounded: when it fills, Femtologging drops the record
-    and counts it on the root logger's ``get_dropped()`` instead of blocking
-    the caller, and its own drop warnings go straight to stderr rather than
-    back through this handler.
+    logger. When its queue fills, the stream handler drops incoming records.
+    Its Python interface exposes no count of those losses. The root logger's
+    ``get_dropped()`` counts refusals earlier, during dispatch.
 
     Returns
     -------
