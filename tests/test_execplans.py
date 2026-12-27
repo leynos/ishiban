@@ -115,7 +115,7 @@ async def _ask(
         record_quota or mock.AsyncMock(),
         typ.cast("GitHubAppTransport", github),
         "a/b",
-        CacheClock(),
+        CacheClock().read,
     )
     return await plans.ask_github("w", "1.2.3")
 

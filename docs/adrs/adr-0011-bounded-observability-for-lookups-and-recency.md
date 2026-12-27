@@ -749,9 +749,9 @@ as the fixed `deadline` category.
 
 [ADR 0021](adr-0021-studio-dependency-boundaries.md) moves response formatting
 out of the cache reader. `ishiban.studio_payloads` now logs
-`Roadmap summary unavailable category=malformed_export`. The amendment on
-roadmap read, export and prompt diagnostics names the logger before that move.
-The message and its meaning are unchanged.
+`Roadmap summary unavailable category=malformed_export`. Before the split,
+`ishiban.studio_github_readers` logged the same warning. The message and its
+meaning are unchanged.
 
 ### 2026-12-25: Event log reads
 
@@ -780,8 +780,8 @@ The record names no phase, step or table.
 
 ### 2026-12-27: Roadmap summary diagnostics
 
-When the repository reader cannot decode a non-empty stored export,
-`ishiban.studio_github_readers` logs the warning
+When the response formatter cannot decode a non-empty stored export,
+`ishiban.studio_payloads` logs the warning
 `Roadmap summary unavailable category=malformed_export`. The picker keeps the
 fallback label for that repository and omits its totals, ready tasks, and
 graph. The warning contains neither the repository name nor the export.

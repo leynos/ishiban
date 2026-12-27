@@ -73,7 +73,7 @@ def lookup(
         github = simulated_transport(server)
         try:
             record_quota = functools.partial(record_graphql_quota, cache, repository)
-            plans = ExecPlans(record_quota, github, repository, cache.clock)
+            plans = ExecPlans(record_quota, github, repository, cache.clock.read)
             response = await plans.ask_github("w", number)
             assert response.result == "found", (
                 "A confirmed absence is a successful read."
