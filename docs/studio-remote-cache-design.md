@@ -1636,12 +1636,14 @@ Details never enter local progress totals.
 The repository list includes a nullable `roadmapProgress` summary from a local
 join on accessible default-branch publications. The repository reader projects
 each cached export into totals, `roadmapReady` task numbers and an optional
-`roadmapUnverified` flag. Access checks skip loading exports. The browser
-matches those numbers against unarchived sessions in the same workspace and
-repository, giving unclaimed ready work priority over in-flight work. Filters
-affect the dropdown only. A project-qualified fragment selects an accessible
-repository before an anchor is resolved in its verified document. The
-structured menu uses original Markdown line positions and section text.
+`roadmapUnverified` flag. `roadmapReady` excludes candidates with external
+requirements even when all local prerequisites are complete. Access checks skip
+loading exports. The browser matches those numbers against unarchived sessions
+in the same workspace and repository, giving unclaimed ready work priority over
+in-flight work. Filters affect the dropdown only. A project-qualified fragment
+selects an accessible repository before an anchor is resolved in its verified
+document. The structured menu uses original Markdown line positions and section
+text.
 
 The optional `roadmapGraph` projection shares this access-controlled join. It
 contains ordered task numbers, source states, outstanding local requirements,

@@ -3,8 +3,7 @@ import {afterAll, expect, spyOn} from 'bun:test';
 import {withState} from './cucumber.js';
 import {cleanup, render, screen, fireEvent, waitFor, within} from '@testing-library/react/pure';
 import {createElement} from 'react';
-import {roadmapWithTasks} from './gist-roadmap-fixtures';
-import {createDemoSnapshot} from '../src/demo';
+import {appResponse, lines, revision} from './roadmap-http-fixture';
 import {StudioPage} from './studio-page';
 
 const originalPage = globalThis.location.href;
@@ -61,98 +60,6 @@ Then('the picker shows cached progress without scanning the other projects', (st
   expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
   return state;
 });
-
-const lines = [
-  '## 2. Delivery',
-  'Phase introduction',
-  '### 2.0. Shipping',
-  'Step introduction',
-  '- [ ] 2.0.1. First task',
-  '- [ ] 2.0.2. Ship changes',
-  '  - Success: changes ship.'
-];
-const revision = 'a'.repeat(40);
-const rows = [
-  ['plain', 'Markdown only', []],
-  ['done', '4/4 · 100%', []],
-  ['busy', '0/2 · 0%', ['2.0.1', '2.0.2']],
-  ['blocked', '1/2 · 50%', []],
-  ['next', '1/2 · 50%', ['2.0.2']],
-  ['missing', 'Unavailable', []]
-] as const;
-
-/** A downstream chain and a second path that also needs the other upstream task. */
-const consumerGraph = {
-  groups: {},
-  tasks: [
-    {number: '1.1.1', state: 'open', requires: [], external_requires: [{project: 'busy', start: '2.0.2', end: null}]},
-    {number: '1.1.2', state: 'open', requires: ['1.1.1'], external_requires: []},
-    {number: '1.1.3', state: 'open', requires: [], external_requires: [{project: 'busy', start: '2.0', end: null}]}
-  ]
-};
-
-/** Simulate two actionable tasks and a single matching Lody observation. */
-function appResponse(url: URL, reads: string[]) {
-  const metadata = {workspaceId: 'ws', freshness: 'cached', syncedAt: null, errorCategory: null};
-  if (url.pathname.endsWith('/repositories'))
-    return Response.json({
-      ...metadata,
-      repositories: rows.map(([name, roadmapProgress, roadmapReady]) => ({
-        repository: `org/${name}`,
-        roadmapProgress,
-        roadmapReady,
-        roadmapGraph: name === 'next' ? consumerGraph : undefined,
-        accessStatus: 'accessible',
-        isPrivate: false,
-        openIssueCount: 0,
-        graphqlRemaining: null
-      }))
-    });
-  if (url.pathname.endsWith('/snapshot')) {
-    const snapshot = createDemoSnapshot();
-    const session = {
-      ...snapshot.sessions[0],
-      sessionId: 'live',
-      title: 'Shipping',
-      source: 'metadata',
-      archived: false,
-      removed: false,
-      repoFullName: 'org/busy',
-      branchName: '2-0-2-ship',
-      pullRequests: [],
-      state: 'running'
-    };
-    return Response.json({
-      ...snapshot,
-      workspaceId: 'ws',
-      workspaceSlug: 'owner',
-      sessions: [session, {...session, sessionId: 'other', repoFullName: 'Org/Next'}]
-    });
-  }
-  if (!url.pathname.endsWith('/roadmap')) return new Response(null, {status: 503});
-  const repository = url.searchParams.get('repo');
-  const number = url.searchParams.get('plan');
-  if (number)
-    return Response.json({
-      ...metadata,
-      repository,
-      number,
-      plan: {filename: '2-0-2-ship.md', branch: 'main', commitOid: revision}
-    });
-  reads.push(String(repository));
-  const data = roadmapWithTasks(
-    ['First task', 'Ship changes'].map((title, i) => ({number: `2.0.${i + 1}`, title, state: 'open', requires: []}))
-  );
-  return Response.json({
-    ...metadata,
-    repository,
-    oid: 'file',
-    commitOid: revision,
-    path: 'docs/roadmap.md',
-    markdown: lines.join('\n'),
-    export: data
-  });
-}
 
 Given('a task link to the second entry with a running session', () => {
   cleanup();
@@ -377,5 +284,50 @@ Then('Back restores the task that was on screen', async (state) => {
   globalThis.history.back();
   await waitFor(() => expect(globalThis.location.hash).toBe('#org/busy/2.0.1'));
   await screen.findByRole('button', {name: /First task/, pressed: true});
+  return state;
+});
+
+When('the operator saves Ambitious and leaves the roadmap', (state) => {
+  fireEvent.change(screen.getByLabelText('Unlock outlook'), {target: {value: 'Ambitious'}});
+  cleanup();
+  return state;
+});
+Then('the workspace restores the enabled overlay and Ambitious outlook', async (state) => {
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  await screen.findByRole('button', {name: 'Unlock potential', pressed: true});
+  expect(screen.getByLabelText<HTMLSelectElement>('Unlock outlook').value).toBe('Ambitious');
+  cleanup();
+  return state;
+});
+Then('another workspace starts with the overlay off and Immediate selected', async (state) => {
+  const read = async (input: RequestInfo | URL) =>
+    appResponse(new URL(String(input), 'http://localhost'), state.reads, 'other');
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  fireEvent.click(await screen.findByRole('button', {name: 'Unlock potential', pressed: false}));
+  expect(screen.getByLabelText<HTMLSelectElement>('Unlock outlook').value).toBe('Immediate');
+  return state;
+});
+Then('the Ikarean inspector distinguishes later tasks from shared blockers', (state) => {
+  fireEvent.change(screen.getByLabelText('Unlock outlook'), {target: {value: 'Ikarean'}});
+  expect(
+    screen.getByText(
+      'Adds shared work at half credit per outside blocker. Later tasks inherit the lowest incoming credit.'
+    )
+  ).toBeTruthy();
+  for (const [label, id, credit] of [
+    ['Later in the chain · 1', 'org/next/1.1.2', ''],
+    ['Tasks with other blockers · 1', 'org/next/1.1.3', '0.5']
+  ] as const) {
+    const summary = screen.getByText(label);
+    const details = summary.closest('details');
+    if (!details) throw new Error('Unlock evidence must be expandable');
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    const link = within(details).getByRole('link');
+    expect(link.getAttribute('href')).toBe(`#${id}`);
+    expect(link.textContent).toBe(id + credit);
+  }
   return state;
 });
