@@ -30,18 +30,18 @@ export function detailText(details: readonly Detail[]): string[] {
 /**
  * Collect the words that belong to a phase itself, without its steps.
  * @param phase Phase with notes before and after its steps.
- * @returns Title and note text.
+ * @returns Number, title and note text.
  */
 export function phaseText(phase: Phase): string[] {
-  return [phase.title, ...entryText([...phase.entries, ...phase.trailing])];
+  return [phase.number, phase.title, ...entryText([...phase.entries, ...phase.trailing])];
 }
 /**
  * Collect the words that belong to a step itself, without its tasks.
  * @param step Step with notes before and after its tasks.
- * @returns Title, question and note text.
+ * @returns Number, title, question and note text.
  */
 export function stepText(step: Step): string[] {
-  return [step.title, step.question ?? '', ...entryText([...step.entries, ...step.trailing])];
+  return [step.number, step.title, step.question ?? '', ...entryText([...step.entries, ...step.trailing])];
 }
 /**
  * Test a search against some text, without regard to case.
