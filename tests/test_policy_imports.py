@@ -118,6 +118,9 @@ def _imported_modules(source: str) -> set[str]:
                 | ast.ImportFrom(level=1, module=None, names=names)
             ):
                 modules.update(f"ishiban.{alias.name}" for alias in names)
+            case ast.ImportFrom(level=1, module=str() as target):
+                # All checked modules are direct children of ishiban.
+                modules.add(f"ishiban.{target}")
             case ast.ImportFrom(level=level, module=target):
                 modules.add("." * level + (target or ""))
     return modules
@@ -149,10 +152,10 @@ def test_policy_dependencies(module: str) -> None:
 _IMPORT_EXAMPLES = [
     ("import typing, falcon as web", "falcon"),
     ("def load():\n    from ishiban.storage import Store", "ishiban.storage"),
-    ("from .lody import read_catalogue", ".lody"),
+    ("from .lody import read_catalogue", "ishiban.lody"),
     ("from ishiban import commands", "ishiban.commands"),
     ("from . import storage as db", "ishiban.storage"),
-    ("from .storage import Store", ".storage"),
+    ("from .storage import Store", "ishiban.storage"),
 ]
 
 
@@ -175,7 +178,8 @@ def _adapter_imports(draw: st.DrawFn) -> tuple[str, str]:
     """
     name = draw(st.sampled_from(["storage", "lody", "commands", "api"]))
     external = draw(st.sampled_from(["falcon", "fastapi", "sqlalchemy.orm"]))
-    relative = "." * draw(st.integers(min_value=1, max_value=3)) + name
+    level = draw(st.integers(min_value=1, max_value=3))
+    relative = "." * level + name
     local = f"ishiban.{name}"
     statement, target = draw(
         st.sampled_from([
@@ -184,7 +188,7 @@ def _adapter_imports(draw: st.DrawFn) -> tuple[str, str]:
             (f"import {local}", local),
             (f"from ishiban import {name}", local),
             (f"from . import {name}", local),
-            (f"from {relative} import Client", relative),
+            (f"from {relative} import Client", local if level == 1 else relative),
         ])
     )
     alias = draw(st.sampled_from(["", " as adapter", " as domain"]))
@@ -240,8 +244,8 @@ def test_session_reads_do_not_import_storage(module: str) -> None:
     forbidden = {
         name
         for name in imports
-        if name in {"ishiban.storage", ".storage", "sqlalchemy"}
-        or name.startswith(("ishiban.storage.", ".storage.", "sqlalchemy."))
+        if name in {"ishiban.storage", "sqlalchemy"}
+        or name.startswith(("ishiban.storage.", "sqlalchemy."))
     }
     assert not forbidden, f"{module} imports storage directly: {forbidden}"
 
@@ -266,7 +270,12 @@ def _runtime_source(source: str) -> str:
             ast.AST or list
                 The ``else`` branch of a guard, or any other statement whole.
             """
-            if ast.unparse(node.test).endswith("TYPE_CHECKING"):
+            if ast.unparse(node.test) in {
+                "TYPE_CHECKING",
+                "typ.TYPE_CHECKING",
+                "typing.TYPE_CHECKING",
+            }:
+                self.generic_visit(node)
                 return node.orelse
             return self.generic_visit(node)
 
@@ -313,6 +322,8 @@ def test_roadmap_coordination_does_not_import_adapters(module: str) -> None:
         ("from ishiban.github_app_transport import A", False, True),
         ("from ishiban.github_app_transport import A", True, False),
         ("from ishiban.github_transport import B", False, True),
+        ("from .github_transport import B", False, True),
+        ("from .storage.remote_cache_roadmaps import R", True, True),
         ("from ishiban import github_transport", False, True),
         ("from ishiban.github_app_config import E", False, False),
         ("from ishiban.studio_roadmap_reads import R", True, True),
@@ -325,3 +336,13 @@ def test_only_types_may_name_a_transport(
     guard = "typ.TYPE_CHECKING" if is_type_only else "enabled"
     source = f"if {guard}:\n    {statement}"
     assert bool(_roadmap_adapters(source)) is expected, source
+
+
+@pytest.mark.parametrize(
+    "condition",
+    ["not typ.TYPE_CHECKING", "OTHER_TYPE_CHECKING", "enabled or typ.TYPE_CHECKING"],
+)
+def test_runtime_conditions_keep_transport_imports(condition: str) -> None:
+    """A condition containing the guard can still run the import."""
+    source = f"if {condition}:\n    import ishiban.github_transport"
+    assert _roadmap_adapters(source) == {"ishiban.github_transport"}, source
