@@ -52,3 +52,15 @@ Feature: Roadmap progress from the collector
     Given a task link to the second entry with a running session
     When the operator opens the project alone and follows a portfolio leader
     Then Back restores the task that was on screen
+
+  Scenario: Keep the overlay and outlook local to a workspace
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    And the operator saves Ambitious and leaves the roadmap
+    Then the workspace restores the enabled overlay and Ambitious outlook
+    And another workspace starts with the overlay off and Immediate selected
+
+  Scenario: Explain shared credit in the task inspector
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    Then the Ikarean inspector distinguishes later tasks from shared blockers

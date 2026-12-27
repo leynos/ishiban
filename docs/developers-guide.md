@@ -1995,6 +1995,7 @@ a built bundle:
 ```sh
 make build build-web
 ISHIBAN_BROWSER_TESTS=1 bun test \
+  tests/roadmap-unlocks.browser.test.ts \
   tests/board-tooltip.browser.test.ts \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
@@ -5069,12 +5070,23 @@ owner names, and can simulate a rate limit after a cache has warmed. Ordinary
 transport unit tests keep their in-process fixtures.
 
 The roadmap menu shares the ledger's session matching and Lody link resolver.
-Use the Bun roadmap scenarios for fragment, filter, clipboard and menu
-behaviour. The React test harness uses the explicit cleanup entry point so a
-scenario can retain the mounted page between steps. The Python ExecPlan
-scenario uses the local Simulacat GitHub App script to check branch priority,
-fallback and numeric boundaries. `roadmap_summary.py` decides progress and
-readiness from plain values and serves only the repository list.
+Use the Bun roadmap scenarios for fragment, filter, clipboard, and menu
+behaviour. The scenarios and `tests/roadmap-unlocks.browser.test.ts` share the
+two-project dependency chain in `tests/roadmap-http-fixture.ts`. Use that
+fixture to compare the three outlooks and follow a portfolio leader without
+contacting GitHub or Lody. The React test harness uses the explicit cleanup
+entry point so a scenario can retain the mounted page between steps. The Python
+ExecPlan scenario uses the local Simulacat GitHub App script to check branch
+priority, fallback, and numeric boundaries.
+
+`roadmap_summary.py` decides progress and readiness from plain values and
+serves only the repository list. A candidate with external requirements is not
+ready because its own roadmap cannot prove that another project has finished
+the work. Each `ExternalSelector` names the project and selector endpoints. A
+`RoadmapVertex` pairs those selectors with a task's number, state, and unmet
+local requirements. `RoadmapStanding.graph` holds the `RoadmapGraph`, which
+preserves task order and section membership for the browser.
+
 `roadmap_picker.py` decodes the stored export into those values and formats the
 browser's fields. The storage reader decides what an undecodable export means.
 Neither module requests another repository. The browser decodes every graph in
