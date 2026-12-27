@@ -9,6 +9,7 @@ import msgspec
 from sqlalchemy.exc import SQLAlchemyError
 
 from ishiban.github_app_config import GitHubAppError
+from ishiban.github_app_limits import raise_for_graphql_limit
 from ishiban.roadmap_plans import plan_branches, plan_filename
 from ishiban.studio_responses import StudioResponse
 from ishiban.studio_roadmap_results import failure_category
@@ -18,6 +19,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_app_http import GitHubRateLimitSnapshot
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.storage.remote_cache_clock import CacheClock
 
 LOGGER = logging.getLogger(__name__)
 
@@ -187,11 +189,13 @@ class ExecPlans:
         record_quota: cabc.Callable[[GitHubRateLimitSnapshot], cabc.Awaitable[None]],
         transport: GitHubAppTransport,
         repository: str,
+        clock: CacheClock,
     ) -> None:
         """Bind one repository and the writer of the quota that its reads spend."""
         self.record_quota = record_quota
         self.transport = transport
         self.repository = repository
+        self.clock = clock
 
     async def _query(self, query: str, **values: str) -> _Repository:
         """Verify each response belongs to the requested repository.
@@ -218,6 +222,7 @@ class ExecPlans:
         except TimeoutError as error:
             message = "The quota was not stored in time."
             raise OSError(message) from error
+        raise_for_graphql_limit(result, self.clock.read())
         frame = msgspec.json.decode(result.body, type=_Frame)
         repo = frame.data.repository
         # GitHub keeps the owner's spelling; the Studio's name is lower case.

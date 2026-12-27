@@ -16,6 +16,7 @@ from test_github_pr_support import make_installation_payload
 from ishiban.github_app_config import GitHubAppAuthError, GitHubRateLimitError
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
+from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.studio_execplan import ExecPlans, reports_failed_storage
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
@@ -106,6 +107,7 @@ async def _ask(
         record_quota or mock.AsyncMock(),
         typ.cast("GitHubAppTransport", github),
         "a/b",
+        CacheClock(),
     )
     return await plans.ask_github("w", "1.2.3")
 
@@ -214,13 +216,22 @@ async def test_the_service_stores_the_quota_that_a_lookup_used(
     ("outcome", "quota", "category"),
     [
         (_response({}, errors=[{"message": "secret"}]), None, "protocol"),
+        (_response({}, errors=[{"type": "RATE_LIMITED"}]), None, "rate_limited"),
         (TimeoutError(), None, "deadline"),
         (GitHubAppAuthError("secret"), None, "auth"),
         (GitHubRateLimitError("secret"), None, "rate_limited"),
         (_response({}), TimeoutError("secret"), "storage"),
         (_response({}), OSError("secret"), "storage"),
     ],
-    ids=["graphql-errors", "timeout", "auth", "rate-limit", "slow-write", "write"],
+    ids=[
+        "graphql-errors",
+        "graphql-limit",
+        "timeout",
+        "auth",
+        "rate-limit",
+        "slow-write",
+        "write",
+    ],
 )
 async def test_a_failed_lookup_is_unavailable_and_logged(
     caplog: pytest.LogCaptureFixture,
