@@ -179,10 +179,12 @@ library, and the recorded gap in the server path.
   and waits at most half a second for room. A pipe that stays full cannot carry
   that line either. No exit status or file reports it, because the exit status
   is part of the contract and a second log would need its own owner.
-- That line's `dropped` field counts the records that the full queue refused
-  before shutdown. The abandoned records cannot be counted, because the closed
-  handler does not say how many it still held. Femtologging also writes its own
-  warning for records that it drops.
+- That line's `root_dispatch_dropped` field counts records the root logger
+  refused before dispatch. Femtologging's Python stream handler exposes neither
+  the number of records it refused when its queue filled nor the number still
+  waiting when it closed. A zero count can accompany lost records. A process
+  test verifies this by pausing the reader while a second handler confirms that
+  the root logger dispatched every record.
 - Ishiban exports no counter for overflow or abandonment. It has no metrics
   backend, and the counts end with the process. [Issue #113][issue-113] tracks
   the metrics, and the RFC in pull request #180 may add these.
@@ -190,9 +192,8 @@ library, and the recorded gap in the server path.
 Three effects are visible to an operator. A `serve` record now starts with its
 logger name and level, for example `ishiban.studio_service [WARN]`; Python's
 fallback handler printed only the message. A burst larger than the handler's
-1,024-record queue drops and counts records instead of delaying a request.
-`collect` also writes its queued records on SIGTERM, which used to end it
-without a flush.
+1,024-record queue can lose records without delaying a request. `collect` also
+writes its queued records on SIGTERM, which used to end it without a flush.
 
 One limitation remains. Femtologging writes a record and its newline
 separately, so a line from Uvicorn can sometimes follow a record without a

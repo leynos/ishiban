@@ -174,29 +174,77 @@ async def test_a_child_that_never_reports_readiness_is_reaped(
 
 # This sink fails every flush, but standard error still has a reader.
 _UNCONFIRMED = """
+import threading
 from ishiban import command_diagnostics, diagnostics
 
 class Unconfirmed:
-    def handle(self, *_record): pass
+    dispatched = 0
+    batch = threading.Event()
+
+    def handle(self, *_record):
+        self.dispatched += 1
+        if self.dispatched % 128 == 0:
+            self.batch.set()
+
     def flush(self): return False
 
 with command_diagnostics.owned_stderr_handler():
-    diagnostics.get_logger("root").add_handler(Unconfirmed())
-    diagnostics.get_logger("ishiban.collector").warning("kept")
+    root = diagnostics.get_logger("root")
+    witness = Unconfirmed()
+    root.add_handler(witness)
 """
+_KEEP_ONE = (
+    _UNCONFIRMED + '    diagnostics.get_logger("ishiban.collector").warning("kept")'
+)
 
 
 @pytest.mark.asyncio
 async def test_a_command_reports_that_shutdown_gave_up() -> None:
     """An operator who can still read learns that records may be missing."""
     process = await asyncio.create_subprocess_exec(
-        sys.executable, "-c", _UNCONFIRMED, stderr=asyncio.subprocess.PIPE
+        sys.executable, "-c", _KEEP_ONE, stderr=asyncio.subprocess.PIPE
     )
     _, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
     record, report = stderr.decode().splitlines()
     assert record == "ishiban.collector [WARN] kept", "Write the accepted record."
     assert "records abandoned at shutdown reason=deadline" in report, "Report once."
     assert process.returncode == 0, "Keep the command's exit status."
+
+
+@pytest.mark.asyncio
+async def test_stream_overflow_is_absent_from_root_dispatch_count() -> None:
+    """A full stream queue loses records even when the root dispatches all."""
+    # Wait for the second handler after each small batch to prevent root
+    # dispatch drops. The reader stays paused until the stream queue fills.
+    source = (
+        _UNCONFIRMED
+        + """
+    for _ in range(32):
+        for _ in range(128):
+            root.warning("probe " + "x" * 400)
+        if not witness.batch.wait(5):
+            raise RuntimeError("The root logger failed to dispatch a batch.")
+        witness.batch.clear()
+    print("stopping", flush=True)
+    print(witness.dispatched, flush=True)
+    # Drain accepted records first so the gap can only be stream overflow.
+    root.remove_handler(witness)
+    if not root.flush_handlers():
+        raise RuntimeError("The stream did not finish draining.")
+    root.add_handler(witness)
+"""
+    )
+    async with _paused_reader(asyncio.subprocess.PIPE, source) as process:
+        stdout, stderr = await finish(process, CHILD_DEADLINE_SECONDS)
+    assert process.returncode == 0, "Overflow must not fail the command."
+    dispatched = int(stdout)
+    assert dispatched == 4096, "The second handler must see every record."
+    assert 0 < stderr.count(b"[WARN] probe ") < dispatched, (
+        "The stream must both accept and refuse records."
+    )
+    assert stderr.endswith(b" root_dispatch_dropped=0\n"), (
+        "The root counter excludes the stream handler's own losses."
+    )
 
 
 @pytest.mark.asyncio

@@ -760,9 +760,14 @@ Every Ishiban logger now uses Femtologging, in `serve` as well as `collect`.
 The last amendment to [ADR 0014](adr-0014-femtologging-diagnostics-boundary.md)
 extends the collector-only selection that the status section records. The
 allowlist gains one warning, which `ishiban.command_diagnostics` writes
-directly to standard error:
-`Diagnostic records abandoned at shutdown reason=deadline elapsed_ms=<n> dropped=<n>`.
-Logger names, messages, levels and redaction are otherwise unchanged.
+directly to standard error.
+
+```text
+Diagnostic records abandoned at shutdown reason=deadline elapsed_ms=<n> root_dispatch_dropped=<n>
+```
+
+The count covers refusals at the root logger before dispatch. Logger names,
+messages, levels and redaction are otherwise unchanged.
 
 ### 2026-12-25: Event log reads
 

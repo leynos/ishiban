@@ -74,7 +74,7 @@ def shut_down(
 
 
 def report_abandoned_records(
-    elapsed_ms: int, dropped: int, *, descriptor: int = _STDERR
+    elapsed_ms: int, root_dispatch_dropped: int, *, descriptor: int = _STDERR
 ) -> None:
     """Say that shutdown gave up, without waiting for a stalled reader.
 
@@ -82,14 +82,15 @@ def report_abandoned_records(
     blocks its writer, so a daemon thread writes and this waits for at most half
     a second. If the reader never makes room, this record is lost as well.
 
-    ``dropped`` counts the records that a full queue refused earlier. Nobody can
-    count the abandoned ones, because the closed handler does not say how many
-    it still held. For example, ``report_abandoned_records(5050, 3)`` writes one
-    line that ends with ``reason=deadline elapsed_ms=5050 dropped=3``.
+    ``root_dispatch_dropped`` counts refusals at the root logger. The stream
+    handler exposes no count of records it refused or abandoned. For example,
+    ``report_abandoned_records(5050, 3)`` writes a line that ends with
+    ``reason=deadline elapsed_ms=5050 root_dispatch_dropped=3``.
     """
     line = (
         "ishiban.command_diagnostics [WARN] Diagnostic records abandoned at "
-        f"shutdown reason=deadline elapsed_ms={elapsed_ms} dropped={dropped}\n"
+        f"shutdown reason=deadline elapsed_ms={elapsed_ms} "
+        f"root_dispatch_dropped={root_dispatch_dropped}\n"
     )
 
     def write() -> None:
@@ -111,9 +112,11 @@ def _finish(
     started = clock()
     if not shut_down(handler, clock=clock):
         elapsed_ms = round((clock() - started) * 1000)
-        # The handler sits on the root logger, which counts what its queue refused.
-        dropped = diagnostics.get_logger("root").get_dropped()
-        report_abandoned_records(elapsed_ms, dropped, descriptor=descriptor)
+        report_abandoned_records(
+            elapsed_ms,
+            diagnostics.get_logger("root").get_dropped(),
+            descriptor=descriptor,
+        )
 
 
 @contextlib.contextmanager

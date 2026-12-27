@@ -3843,10 +3843,11 @@ Design constraints that must hold:
 - Messages are final strings. Femtologging has no `%`-style lazy formatting, so
   call sites build the text with an f-string. Guard expensive context behind
   `isEnabledFor` where it matters.
-- The handler queue is bounded (1,024 records). When it fills, Femtologging
-  drops the record and counts it on the root logger's `get_dropped()`; it does
-  not block the caller or the event loop, and its own drop warnings go straight
-  to stderr rather than back through the application queue.
+- The stream handler drops incoming records when its queue of 1,024 records
+  fills. Its Python interface exposes no count of those losses or of records
+  left at shutdown. The warning's `root_dispatch_dropped` field comes from the
+  root logger's `get_dropped()`, which counts refusals before dispatch. A zero
+  value therefore gives no guarantee that the stream delivered every record.
 - `tests/conftest.py` bridges Femtologging records into pytest's `caplog`
   through `StdlibHandlerAdapter`. It wraps `caplog.at_level` and
   `caplog.set_level` so a narrowed level also governs the Femtologging loggers.

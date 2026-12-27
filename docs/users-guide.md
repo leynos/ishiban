@@ -1171,9 +1171,10 @@ Both commands write their remaining lines before they stop on Ctrl+C or
 `SIGTERM`. If a pager or a pipe stops reading, they wait for up to about nine
 seconds and then stop without the rest. They then try to write
 `Diagnostic records abandoned at shutdown`, which appears only if standard
-error can still accept a line. Its `dropped` value counts lines that Ishiban
-had already refused because too many were waiting. If more than 1,024 lines are
-waiting, Ishiban drops new lines so that requests are not delayed.
+error can still accept a line. Its `root_dispatch_dropped` value counts only
+the records the root logger refused to pass on. Even a zero value can mean
+lines are missing. The standard error handler can drop lines when its queue of
+1,024 records fills or leave lines unwritten at shutdown.
 
 ## Turn a roadmap task into a prompt
 
