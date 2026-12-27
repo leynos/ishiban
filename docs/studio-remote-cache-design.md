@@ -1174,6 +1174,9 @@ index over `session_transcript_entries`, and rebuild the disposable cache.
 
 ### 5.1 Read-through and conditional revalidation flow
 
+The permitted cache writes follow the
+[Studio amendment to ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md#2026-12-27-studio-read-through-cache).
+
 For screen readers: The following sequence diagram traces a roadmap request
 through the cache, showing fast cache hit, cheap Git blob OID revalidation,
 full fetch plus `mapsplice` parse on change, and stale-cache fallback on
@@ -1404,6 +1407,9 @@ defaults.
 _Table 8: Design-level verification obligations and non-vacuity controls._
 
 ### 7.1 ExecPlan handoff and readiness
+
+Check each new route against the
+[Studio amendment to ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md#2026-12-27-studio-read-through-cache).
 
 The [Issue Studio implementation](execplans/issue-to-prompt-studio.md) delivers
 slices 1, 2, 4 and 6 and the catalogue portion of slice 3. Session history and

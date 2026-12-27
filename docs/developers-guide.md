@@ -1941,6 +1941,7 @@ ISHIBAN_BROWSER_TESTS=1 bun test \
   tests/board-interface-state.browser.test.ts \
   tests/board-middle-click.browser.test.ts \
   tests/board-reveal.browser.test.ts \
+  tests/issue-studio.browser.test.ts \
   tests/task-annotations.browser.test.ts
 ```
 
@@ -2477,6 +2478,10 @@ accepted POC split. Classify every new route by effect, not by HTTP method:
   `lody` or `gh` child and may write only the activity sidecar. A batch may
   start one child per pending member within its concurrency bound. Keep each
   route's process, output, time, cache and concurrency bounds explicit.
+- Issue Studio routes under `GET /api/v1/studio/*` may read GitHub or Lody
+  and update only `remote-cache.sqlite3`. The
+  [Studio amendment to ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md#2026-12-27-studio-read-through-cache)
+  excludes writes to the journal, the activity sidecar and upstream state.
 - A collector command has no HTTP route. Only the collector writes the journal,
   advances collector generations and owns evidence generation.
 - `POST` is acceptable for a bounded read that carries a JSON body; it is not
@@ -2529,6 +2534,27 @@ Test seams:
   exercise the contract.
 
 ## Verify Issue Studio
+
+Apply the [route rules](#enrichment-command-and-query-boundaries) when testing
+a cache miss. Keep provider calls separate from cache reads and response
+assembly.
+
+- `fetch_selected_repositories` asks GitHub for the repositories available
+  to active installations with selected access.
+- `read_cached_issue_detail` reads the issue, comments and extracted prompt
+  from local storage without contacting GitHub.
+- `cached_outcome` checks the watermark and supplied time. A result of
+  `None` means the caller should refresh.
+- `backoff_seconds` computes the retry delay from failures and the provider's
+  retry advice without sleeping.
+- `pick_freshness` combines sync outcomes into a freshness label and optional
+  error code for the response.
+- `StudioResponse` pairs the JSON payload with the read outcome so the HTTP
+  adapter can distinguish absence from unavailability.
+
+Run `tests/test_studio_http.py` to exercise all four Issue Studio routes
+through Uvicorn. The opt-in `tests/issue-studio.browser.test.ts` covers the
+operator workflow in Chromium.
 
 Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
 behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
