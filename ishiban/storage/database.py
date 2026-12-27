@@ -1,11 +1,7 @@
 """SQLite connection configuration, Alembic schema initialization and sidecars.
 
-For example, ``Store`` initializes the observation journal schema through this
-module, while ``ActivityCache`` and ``TaskAnnotationsStore`` extend
-``SidecarDatabase`` here to reuse sidecar URL derivation
-(``sidecar_database_url``), idempotent table creation
-(``ensure_sidecar_table``) and bounded SQLite lock retries for their sibling
-databases.
+For example, Store migrates the journal here. SidecarDatabase shares URL
+derivation, table creation and bounded lock retries across sidecars.
 """
 
 import asyncio
@@ -22,6 +18,7 @@ from sqlalchemy import event as sa_event
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.util import asbool
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -144,7 +141,10 @@ def create_read_only_engine(database_url: str | URL) -> AsyncEngine:
     """
     url = make_url(database_url)
     if url.database not in {None, "", ":memory:"} and url.query.get("mode") != "memory":
-        uri = Path(url.database or "").absolute().as_uri()
+        # Preserve SQLite's URI escaping so the reader opens the writer's file.
+        filename = url.database or ""
+        is_uri = filename.startswith("file:") and asbool(url.query.get("uri", False))
+        uri = filename if is_uri else Path(filename).absolute().as_uri()
         url = url.set(database=uri, query={**url.query, "mode": "ro", "uri": "true"})
     return create_engine(url, is_read_only=True)
 

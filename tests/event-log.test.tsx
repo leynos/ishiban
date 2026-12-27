@@ -22,6 +22,8 @@ afterEach(() => {
 const page = {
   workspaceId: 'one',
   indexedThrough: 90,
+  repositories: ['a/b'],
+  configs: ['agent'],
   next: 41,
   entries: Array.from({length: 80}, (_, index) => ({
     id: 120 - index,
@@ -41,6 +43,8 @@ it('reads only requested pages, limits mounted rows and encodes filters', async 
   );
   globalThis.fetch = Object.assign(spy, {preconnect: () => null});
   const view = render(<EventLog isDemo workspace={undefined} />);
+  expect(screen.getByText('Demo sessions have no recorded events.')).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>('button', {name: 'Refresh log'}).disabled).toBe(true);
   expect(spy).not.toHaveBeenCalled();
   view.rerender(<EventLog isDemo={false} workspace="one" />);
   const older = await screen.findByRole('button', {name: 'Load older events'});
@@ -48,6 +52,13 @@ it('reads only requested pages, limits mounted rows and encodes filters', async 
   expect(spy).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.queryAllByRole('listitem').length).toBeGreaterThan(0));
   expect(screen.queryAllByRole('listitem').length).toBeLessThan(80);
+  for (const [id, value] of [
+    ['repository', 'a/b'],
+    ['config', 'agent']
+  ] as const) {
+    const choices = view.container.querySelectorAll<HTMLOptionElement>(`#log-${id} option`);
+    expect(Array.from(choices, (option) => option.value)).toEqual([value]);
+  }
   fireEvent.click(older);
   await waitFor(() => expect(spy.mock.calls[1]?.[0]).toBe('/api/v1/event-log?before=41'));
   fireEvent.change(screen.getByLabelText('Repository'), {target: {value: 'a/b'}});
@@ -55,6 +66,11 @@ it('reads only requested pages, limits mounted rows and encodes filters', async 
   fireEvent.change(screen.getByLabelText('Search events'), {target: {value: 'c++'}});
   fireEvent.click(screen.getByText('Apply filters'));
   await waitFor(() => expect(spy.mock.calls[2]?.[0]).toBe('/api/v1/event-log?q=c%2B%2B&repository=a%2Fb&config=agent'));
+  fireEvent.click(screen.getByRole('button', {name: 'Clear'}));
+  for (const label of ['Repository', 'Agent provider config', 'Search events']) {
+    expect(screen.getByLabelText<HTMLInputElement>(label).value).toBe('');
+  }
+  await waitFor(() => expect(spy.mock.calls[3]?.[0]).toBe('/api/v1/event-log?'));
 });
 
 it.each([

@@ -96,6 +96,7 @@ async def test_local_log(tmp_path: Path) -> None:
             testing.ASGIConductor(create_app(cold_reader)) as client,
         ):
             cold = await client.get("/api/v1/event-log")
+            assert cold.headers["cache-control"] == "no-store", "Retry a cold index."
             assert cold.status_code == 503, "API reads must never launch backfill."
         await _record(store)
         snapshot = await store.snapshot()
@@ -132,6 +133,8 @@ async def test_local_log(tmp_path: Path) -> None:
                 "config": "provider-a",
             },
         )
+        assert result.status_code == 200, "Read the published index."
+        assert result.headers["cache-control"] == "no-store", "Never cache log rows."
         assert result.json["entries"] == [_failure_row(entries[1])], (
             "Combine all filters and keep the browser's field names."
         )
@@ -186,6 +189,57 @@ async def test_a_turn_needs_no_lody_evidence(tmp_path: Path, raw: bytes | None) 
         "Turn started · one",
         "First observed",
     ], "Read the facts that every source shares."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", ["", "e" * 4097], ids=["absent", "oversized"])
+async def test_bounded_failure_details(tmp_path: Path, error: str) -> None:
+    """The index bounds text and identifies a failed turn without an error."""
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        session = ObservedSession("s1", title="A" * 513)
+        await store.ingest(
+            envelope(1, options=EventOptions(session=session)), generation
+        )
+        options = EventOptions(
+            event_type="turn.finished", user_turn_id="t" * 257, outcome="failed"
+        )
+        event = envelope(2, options=options)
+        event.error = error
+        await store.ingest(event, generation)
+        await store.log.writer.collect_batch()
+        page = await store.log.reader.page(LogQuery())
+    details = {row.kind: row.detail for row in page.entries}
+    assert page.entries[-1].title == "A" * 512, "Bound the indexed title."
+    assert details["turn-end"] == "failed · " + "t" * 256, "Bound the turn ID."
+    expected = "e" * 4096 if error else "Failed turn · " + "t" * 256
+    assert details["error"] == expected, "Bound the error or name the failed turn."
+
+
+@pytest.mark.asyncio
+async def test_first_page_filter_choices(tmp_path: Path) -> None:
+    """Offer each non-empty choice once in sorted order."""
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        for index, suffix in enumerate(("z", "", "a", "z")):
+            entry = CatalogueEntry(
+                session_id=f"s{index}",
+                machine_id="machine",
+                title="Task",
+                archived=False,
+                repo_full_name=f"org/{suffix}" if suffix else "",
+                branch_name=None,
+                pull_requests=[],
+                stage="unclassified",
+                stage_reason="",
+                agent_config_id=f"agent-{suffix}" if suffix else "",
+            )
+            await store.catalogue(entry, generation)
+        await store.log.writer.collect_batch()
+        async with testing.ASGIConductor(create_app(store)) as client:
+            first = (await client.get("/api/v1/event-log")).json
+    assert first["repositories"] == ["org/a", "org/z"], "Offer known repositories."
+    assert first["configs"] == ["agent-a", "agent-z"], "Offer known configurations."
 
 
 scenarios("features/event_log.feature")
