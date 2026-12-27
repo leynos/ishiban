@@ -118,7 +118,7 @@ it.each(['open', 'done'] as const)('leaves local progress alone when the upstrea
 });
 
 /** Respond with a different completion state on the release. */
-function showRoadmap(change: Record<string, string> = {}, refresh = false) {
+function showRoadmap(change: Record<string, string> = {}, refresh = false, options = scope.options) {
   const read = mock(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://localhost');
     const repository = url.searchParams.get('repo');
@@ -140,7 +140,7 @@ function showRoadmap(change: Record<string, string> = {}, refresh = false) {
   render(
     <Workspace
       data={local()}
-      scope={{...scope, refresh}}
+      scope={{...scope, refresh, options}}
       source={null}
       sessions={new Map()}
       path="docs/roadmap.md"
@@ -188,4 +188,43 @@ it.each<[string, Record<string, string>]>([
   fireEvent.click(screen.getByText('Dependency Graph (DAG)'));
   const box = screen.getByRole('link', {name: /Publish, unverified/}).querySelector('rect');
   expect(box?.getAttribute('fill')).toBe('#eee7f5');
+});
+
+it.each([
+  ['missing', ['team/weaver', 'team/tools']],
+  ['ambiguous', [...scope.options, 'other/orthoconfig']]
+] as const)('disables the %s upstream without requesting it', async (_reason, options) => {
+  const read = showRoadmap({}, false, [...options]);
+  await screen.findByText(/team\/tools · main/);
+  expect(screen.getByLabelText<HTMLSelectElement>('OrthoConfig revision').disabled).toBe(true);
+  expect(screen.getByText('Missing or ambiguous linked repository')).toBeTruthy();
+  expect(read.mock.calls.map(([input]) => String(input))).toEqual([
+    '/api/v1/studio/roadmap?repo=team%2Ftools&revision=main'
+  ]);
+});
+
+it.each([
+  ['open', ['2.1.8'], ['Missing'], 'blocked'],
+  ['done', [], ['Blocked'], 'done'],
+  ['open', [], ['Missing', 'Blocked'], 'blocked'],
+  ['open', [], ['Met', 'Missing'], 'unverified']
+] as const)('classifies the %s task requiring %p locally and %p externally as %s', (state, requires, projects, expected) => {
+  const data = roadmapWithTasks(
+    [
+      {...task, number: '2.1.8'},
+      {...task, state, requires}
+    ],
+    '2.1'
+  );
+  const document = withExternalRequires(data, (item) =>
+    item.number === task.number ? projects.map((name) => ({...selector, project: name})) : []
+  );
+  const sources = new Map([
+    ['Blocked', indexRoadmap(roadmapWithTasks([task], '2.1'), new Map())],
+    ['Met', indexRoadmap(roadmapWithTasks([{...task, state: 'done'}], '2.1'), new Map())]
+  ]);
+  const index = indexRoadmap(document, new Map(), sources);
+  const target = index.nodes.get(task.number);
+  if (!target) throw new Error('Expected the local publishing task');
+  expect(index.status(target)).toBe(expected);
 });

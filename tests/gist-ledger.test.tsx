@@ -62,13 +62,15 @@ it('draws the same completed share for the roadmap and its phase', () => {
   expect(within(rail).getByText('1/3')).toBeTruthy();
 });
 
-it('counts an unresolved external prerequisite as unverified without changing progress', () => {
+it('counts an unresolved external prerequisite as unverified without changing progress', async () => {
   const selector = {project: 'Tools', start: '2.1', end: null};
-  mount(withExternalRequires(threeTasks(), (task) => (task.number === '2.2' ? [selector] : [])));
+  const user = mount(withExternalRequires(threeTasks(), (task) => (task.number === '2.2' ? [selector] : [])));
   expect(statusTotals()).toEqual(['1 done', '0 in flight', '1 blocked', '0 ready', '1 unverified']);
   const row = screen.getByRole('checkbox', {name: 'Task 2.2 complete'}).closest<HTMLElement>('.task-row');
   if (!row) throw new Error('The ledger must show task 2.2 in a row');
   expect(within(row).getByText('Unverified')).toBeTruthy();
+  await user.click(pill('unverified'));
+  expect(visibleTasks()).toEqual(['Task 2.2 complete']);
   expect(screen.getAllByText('1/3 · 33%').length).toBeGreaterThan(0);
   expect(screen.getByText('1/3 tasks')).toBeTruthy();
 });
