@@ -76,6 +76,12 @@ These modules exchange cached GitHub data. All SQL for it stays in
   `RepositoryRecord`. `RepositoryAccess` carries one access decision.
   `GraphqlQuota` is the protocol for a remaining quota. `IssueQueryFilters` and
   `matches_issue_filters` select issues without a query.
+- In `ishiban/studio_github_selection.py`, `_has_selection` skips suspended
+  installations and those that cover every repository. `_selected_names` raises
+  `ProtocolError` if the listing fills the page limit. When a listing fails,
+  `SelectionInventory.access` returns `None` to preserve the last known rows.
+  Otherwise it returns a `RepositoryAccess` decision based on the installation
+  status and the selected repositories.
 - `storage/remote_cache_issue_reads.py` reads issues through
   `list_cached_issues` and `read_cached_issue_detail`.
 - `storage/remote_cache_repositories.py` reads repositories through
