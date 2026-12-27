@@ -176,12 +176,21 @@ class CollectorPolls:
         )
         return QuietScan([quiet_session(row, scope) for row in rows], now_ms)
 
+    async def record(self, session: QuietSession, outcome: PollOutcome) -> None:
+        """Save final answers and turn checks before starting another poll."""
+        if outcome is PollOutcome.SETTLED:
+            # An overtaking update makes this write a no-op. The next scan
+            # sees that update and starts the wait again.
+            await self.facts.settle(session)
+        if session.should_record_turn(outcome):
+            await self.facts.record_checked_turn(session)
+
     async def run(self, generation: PollGeneration) -> None:
         """Poll until this generation ends, keeping the queue for the next one.
 
         Each generation opens its own readers, so a refusal cancels only its
-        reads. Its catalogue contradictions are dropped, because the next
-        generation must confirm them against its own first catalogue.
+        reads. On exit, invalidate the stale-active catalogue so the next
+        generation must confirm contradictions against its own catalogue.
         """
         await self.live_background.wait_for_catalogue()
         gate, scope = self.poller.gate, generation.scope
@@ -209,7 +218,7 @@ class CollectorPolls:
                         scan=lambda: self.scan(generation.number),
                         read=polls.read,
                         observe=self.facts.observe,
-                        record=self.facts.record,
+                        record=self.record,
                     )
                 )
         finally:

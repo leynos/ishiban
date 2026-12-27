@@ -14,6 +14,7 @@ from ishiban.domain import Turn
 from ishiban.live_background_probe import epoch_ms
 from ishiban.public_projection import public_session
 from ishiban.quiet_queue import PROMPT_WAIT_SECONDS, PollKind, QuietQueue
+from ishiban.storage.poll_facts import PollFacts
 from ishiban.storage.quiet_rows import quiet_row
 
 if typ.TYPE_CHECKING:
@@ -145,3 +146,29 @@ def test_only_native_work_keeps_a_session_in_the_queue(
     })
     assert row is not None, "A session ID is enough for a row."
     assert row.has_background_work is expected, f"Unexpected rule for {sources}"
+
+
+@pytest.mark.asyncio
+async def test_a_late_check_does_not_cover_a_newer_turn(tmp_path: pathlib.Path) -> None:
+    """A check belongs to the turn observed before the upstream read."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await _seed(store, {"s1": _old_entry()})
+        await _observe_turn(store, 2, generation, state="idle")
+        polls = Collector.primary(
+            store, "w1", options=CollectorOptions(github=False)
+        ).polls
+        facts = PollFacts(store)
+        (asked,) = (await polls.scan(generation)).sessions
+        newer = Turn(user_turn_id="t3", state="completed")
+        session = storage_support.observed_session(state="idle", latest_turn=newer)
+        event = storage_support.envelope(
+            3, options=storage_support.EventOptions(session=session)
+        )
+        await store.ingest(event, generation)
+        await facts.record_checked_turn(asked)
+        (pending,) = (await polls.scan(generation)).sessions
+        assert pending.has_unchecked_turn, "The late write only covers t2."
+        await facts.record_checked_turn(pending)
+        (checked,) = (await polls.scan(generation)).sessions
+    assert checked.is_turn_checked, "The check for t3 must survive a fresh scan."

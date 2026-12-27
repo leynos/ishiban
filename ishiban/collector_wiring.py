@@ -115,7 +115,8 @@ class CollectorOptions:
     Injected ``source_ports`` never start Lody reads or use its background
     reader. Registered provider readers can still answer polls for activity
     and native status. Stale-active repair remains Lody-only.
-    ``poll_pacer`` controls time in tests; each collector owns its own pacer.
+    ``poll_pacer`` controls monotonic waits. ``poll_clock_ms`` supplies the wall
+    time in milliseconds used to calculate session age.
 
     ``cli.collect_workspace`` enters each of ``companions`` once, with the open
     store and the workspace selector, around the whole supervisor run. A
@@ -133,6 +134,7 @@ class CollectorOptions:
     github_transport: GitHubTransport | None = None
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
     poll_pacer: ReadPacer | None = None
+    poll_clock_ms: cabc.Callable[[], int] = epoch_ms
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
     live_sweeper_factory: LiveSweeperFactory | None = None
@@ -372,7 +374,7 @@ class CollectorReaders:
             live_background=self.live_background,
             stale_active=self.stale_active,
             enrichment=self.activity_enrichment,
-            clock_ms=epoch_ms,
+            clock_ms=selected.poll_clock_ms,
         )
 
 
