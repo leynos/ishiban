@@ -35,6 +35,7 @@ class HeldProvider:
     calls: collections.Counter[str] = dc.field(default_factory=collections.Counter)
     is_full: asyncio.Event = dc.field(default_factory=asyncio.Event)
     release: asyncio.Event = dc.field(default_factory=asyncio.Event)
+    release_other: asyncio.Event | None = None
 
     async def __call__(self, session_id: str, _revision: int) -> SessionHistory:
         """Count the read, and report when two later reads hold the slots.
@@ -49,7 +50,10 @@ class HeldProvider:
         if held == 2:
             self.is_full.set()
         if held > 0:
-            await self.release.wait()
+            if session_id != "child" and self.release_other is not None:
+                await self.release_other.wait()
+            else:
+                await self.release.wait()
         return visible_history(session_id, "Reply")
 
 
@@ -85,6 +89,9 @@ async def _queued_child(
     asyncio.Task[ReadResult[SessionHistory]]
         The waiting read, which has finished when the block ends.
     """
+    # Only a child may free the first slot. If the unrelated read wins
+    # that race, the queued lookup can legitimately miss an empty cache.
+    provider.release_other = asyncio.Event()
     others = () if other == "child" else (other,)
     reads, revision = await child_reads(store, provider, others=others)
     reads, has_looked = with_lookup_signal(reads)
@@ -99,8 +106,11 @@ async def _queued_child(
         try:
             await has_looked.wait()
             yield queued
+            provider.release.set()
+            await queued
         finally:
             provider.release.set()
+            provider.release_other.set()
 
 
 @pytest.mark.asyncio
