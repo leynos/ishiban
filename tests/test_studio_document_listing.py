@@ -16,6 +16,7 @@ from ishiban import studio_roadmap
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision
 from ishiban.studio_roadmap import Roadmaps
+from ishiban.studio_roadmap_github import GitHubRoadmaps, decode_documents
 from tests import studio_roadmap_support as support
 from tests.test_studio_roadmap import store
 
@@ -155,4 +156,28 @@ async def test_other_revisions_list_no_documents(
     assert result.document["documents"] is None, "Offer no listing."
     assert support.requested_expressions(github) == [f"{commit}:docs/roadmap.md"], (
         "Read only the roadmap."
+    )
+
+
+@pytest.mark.asyncio
+async def test_missing_directory_is_a_successful_listing(
+    store: RemoteCacheStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A missing docs directory warrants neither a warning nor a retry."""
+    missing = support.roadmap_frame(None)
+    assert not decode_documents(missing.body, "a/b"), "No directory means no files."
+    github = GitHubRoadmaps(support.scripted_github(missing), store)
+    key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
+    assert await studio_roadmap.list_documents(github, key) == (), "No retry needed."
+    assert_warning_contract(caplog, [])
+
+
+@pytest.mark.parametrize("mode", [0o100644, 0o100755], ids=["regular", "executable"])
+def test_only_regular_files_are_listed(mode: int) -> None:
+    """The executable bit is immaterial, but links and trees stay excluded."""
+    frame = support.directory_frame("guide.md")
+    payload = msgspec.json.decode(frame.body)
+    payload["data"]["repository"]["object"]["entries"][-1]["mode"] = mode
+    assert decode_documents(msgspec.json.encode(payload), "a/b") == ("guide.md",), (
+        "Keep the file and reject both decoys."
     )

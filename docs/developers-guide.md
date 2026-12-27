@@ -4938,7 +4938,9 @@ requires remote-cache schema version 3, which adds the nullable
 
 - `gist/sources.tsx` owns the repository picker. It shows the totals that the
   repository list carries and requests no roadmap for the other rows. The
-  collector checks the linked repositories one at a time.
+  collector checks the linked repositories one at a time. The `Document` schema
+  accepts an optional `documents` array of paths. An empty array means no files
+  were found and `null` means discovery was unavailable.
 - `gist/workspace.tsx` owns the selection, filters and view. After a jump it
   moves focus to the ledger only when the control that was used has gone.
 - `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
@@ -4946,10 +4948,19 @@ requires remote-cache schema version 3, which adds the nullable
 - `issue-studio/roadmap-page.tsx` loads one repository's roadmap. It shows the
   structured view, or the Markdown outline when there is no export, and keeps
   the drafts. `tests/roadmap-fallback.test.tsx` covers the fallback.
+- The roadmap page and outline pass document suggestions through `Draft` in
+  `issue-studio/roadmap-draft.tsx` to `PromptBank`. Its `suggestions` type is
+  `readonly string[] | null | undefined`. A missing field leaves suggestions
+  undefined and a failed lookup supplies `null`.
 - `issue-studio/prompt-bank.tsx` edits the shared templates and one repository's
   settings through `/api/v1/roadmap-prompts`. It rejects a frame from another
   repository or workspace. A preview waits for a pause in typing, and a newer
-  one cancels it. A save sends the revision that was loaded.
+  one cancels it. A save sends the revision that was loaded. The editor selects
+  `documents.withFiles` for a non-empty list and `documents.withoutFiles`
+  otherwise. The `project` choice uses repository references, `template`
+  enables inheritance and `discovered` uses the listing. When suggestions are
+  `null` and the choice with files is `discovered`, `ProjectControls` uses
+  `isUndiscovered` to offer manual entry or a refresh.
   `tests/roadmap-bank.test.tsx` and `tests/roadmap-bank-rules.test.tsx` cover
   it.
 - `issue-studio/roadmap.ts` builds the Markdown outline. `tests/roadmap.test.ts`
