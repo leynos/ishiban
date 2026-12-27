@@ -756,10 +756,10 @@ for the rules. Each module owns one part:
 - `ishiban/storage/settled_sessions.py` stores final answers, unless an update
   overtook them, and the last finished turn that had its check. `quiet_rows`
   reads both back.
-- `mark_finished_turn` in `session_activity.py` runs with each session commit.
-  It marks a turn that the current observer generation saw end, so the first
-  scan can find it behind an old message time. `public_projection.py` removes
-  the mark.
+- `mark_finished_turn_in_place` in `session_activity.py` runs with each session
+  commit. It marks a turn that the current observer generation saw end, so the
+  first scan can find it behind an old message time. `public_projection.py`
+  removes the mark.
 - `resolved_state` in `ishiban/runtime_evidence.py` turns a synced `unknown`
   with a completed last turn into `idle`. Use it wherever a rule needs the
   state of an `ObservedSession`, because the journal keeps the raw answer. When
@@ -768,7 +768,9 @@ for the rules. Each module owns one part:
 - `SessionReads.polled_activity` lets a peer's `unknown` answer reach the poll,
   which settles it. On-demand reads use `activity_result`, which rejects it.
 - `ishiban/storage/poll_facts.py` is the queue's whole view of storage: two
-  queries, and `record`, which keeps what a poll established.
+  queries and the commands `settle` and `record_checked_turn`.
+  `CollectorPolls.record` saves final answers and asks
+  `QuietSession.should_record_turn` whether the poll used a turn check.
 - `ishiban/collector_polls.py` connects the loop to the services.
   `CollectorPolls.run` takes one `PollGeneration`, and `GenerationPolls.read`
   sends each session to one service.
@@ -799,12 +801,15 @@ The queue does not cover the catalogue, family recency or on-demand reads. Do
 not add another periodic sweep over sessions. Give the queue a new `PollKind`
 instead.
 
-Pass `CollectorOptions(poll_pacer=ReadPacer(clock, sleep))` to control time in
-a test. `VirtualTime` in `tests/quiet_poll_support.py` supplies both, and
-`probe_all`, `reconcile_all` and `enrich_unknown` call one service for every
-session it admits, without the queue. `tests/test_quiet_queue.py` and
-`tests/test_quiet_polls.py` hold the properties for order, waits and pace.
-`tests/test_quiet_poll_end_to_end.py` runs real child processes.
+Use `CollectorOptions.poll_pacer` for monotonic waits and
+`CollectorOptions.poll_clock_ms` for wall time in milliseconds. To move both
+together in a test, use `VirtualTime.pacer()` from
+`tests/quiet_poll_support.py` and add its elapsed milliseconds to a fixed
+epoch. The helpers `probe_all`, `reconcile_all` and `enrich_unknown` call one
+service for every session it admits, without the queue.
+`tests/test_quiet_queue.py` and `tests/test_quiet_polls.py` hold the properties
+for order, waits and pace. `tests/test_quiet_poll_end_to_end.py` runs real
+child processes.
 
 #### Collector publication
 

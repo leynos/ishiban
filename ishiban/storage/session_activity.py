@@ -5,7 +5,7 @@
 projection in the same way, or an answer could outlive the facts it was given
 for. ``activity_key`` owns the stored encoding.
 
-``ishiban.storage.session_events`` calls ``mark_finished_turn`` for each commit,
+``session_events`` calls ``mark_finished_turn_in_place`` for each commit,
 so that a turn's end is known even before the queue's first scan.
 """
 
@@ -129,7 +129,7 @@ def _has_ended(turn: object) -> bool:
     return isinstance(turn, dict) and turn.get("state") not in STALE_ACTIVE_STATES
 
 
-def mark_finished_turn(
+def mark_finished_turn_in_place(
     previous: cabc.Mapping[str, object] | None, projection: dict[str, object]
 ) -> None:
     """Record a turn that this observer generation saw end.

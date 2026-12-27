@@ -125,6 +125,20 @@ class QuietSession:
         """
         return self.activity.turn is not None and not self.is_turn_checked
 
+    def should_record_turn(self, outcome: PollOutcome) -> bool:
+        """Decide whether a poll used the latest turn's background check.
+
+        Returns
+        -------
+        bool
+            False for a skipped read, which leaves the turn eligible.
+        """
+        return (
+            outcome is not PollOutcome.SKIPPED
+            and self.kind is PollKind.BACKGROUND
+            and self.has_unchecked_turn
+        )
+
 
 def is_turn_end(before: SessionActivity, after: SessionActivity) -> bool:
     """Recognize a turn that finished between two observations.

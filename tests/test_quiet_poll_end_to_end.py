@@ -181,6 +181,8 @@ async def test_a_collector_polls_live_sessions_one_at_a_time(
     tmp_path: pathlib.Path,
 ) -> None:
     """Quiet sessions reach the CLI in order and their answers reach storage."""
+    time = VirtualTime()
+    origin = epoch_ms()
     executable, calls = create_fake_lody(tmp_path / "bin", STATUS_RESPONSE)
     entries = {
         "a": _entry("a"),
@@ -194,13 +196,19 @@ async def test_a_collector_polls_live_sessions_one_at_a_time(
             options=CollectorOptions(
                 github=False,
                 executable=str(executable),
-                poll_pacer=VirtualTime().pacer(),
+                poll_pacer=time.pacer(),
+                poll_clock_ms=lambda: origin + int(time.now * 1000),
             ),
         )
         collector.generation = await store.begin_generation()
         await _seed(store, entries)
         collector.live_background.note_catalogue(entries)
+        collector.polls.stale_active.note_catalogue(frozenset({"sentinel"}))
         offered = await _poll_until_saved(collector, frozenset({"a", "b"}))
+        assert not collector.polls.stale_active.idle_ids, "Fence the old generation."
+        scan = await collector.polls.scan(collector.generation)
+        assert time.now > 0, "Polling must advance the virtual pacer."
+        assert scan.now_ms == origin + int(time.now * 1000), "Use the supplied clock."
         rows = await load_quiet_rows(store.registry.engine, "w1")
     assert offered == [("a", True), ("b", True)], "Commit each answer once, in order."
     assert all(row.has_background_work for row in rows), "The board shows the work."
