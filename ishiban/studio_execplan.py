@@ -17,10 +17,10 @@ from ishiban.studio_roadmap_results import failure_category
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import datetime as dt
 
     from ishiban.github_app_http import GitHubRateLimitSnapshot
     from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.storage.remote_cache_clock import CacheClock
 
 LOGGER = logging.getLogger(__name__)
 
@@ -168,13 +168,13 @@ class ExecPlans:
         record_quota: cabc.Callable[[GitHubRateLimitSnapshot], cabc.Awaitable[None]],
         transport: GitHubAppTransport,
         repository: str,
-        clock: CacheClock,
+        read_time: cabc.Callable[[], dt.datetime],
     ) -> None:
         """Bind one repository and the writer of the quota that its reads spend."""
         self.record_quota = record_quota
         self.transport = transport
         self.repository = repository
-        self.clock = clock
+        self.read_time = read_time
 
     async def _query(self, query: str, **values: str) -> _Repository:
         """Verify each response belongs to the requested repository.
@@ -201,7 +201,7 @@ class ExecPlans:
         except TimeoutError as error:
             message = "The quota was not stored in time."
             raise OSError(message) from error
-        raise_for_graphql_limit(result, self.clock.read())
+        raise_for_graphql_limit(result, self.read_time())
         frame = msgspec.json.decode(result.body, type=_Frame)
         repo = frame.data.repository
         # GitHub keeps the owner's spelling; the Studio's name is lower case.
