@@ -302,7 +302,7 @@ class StudioService:
         if transport is None:
             return StudioResponse({}, "unavailable")
         record_quota = functools.partial(record_graphql_quota, self.cache, repository)
-        plans = ExecPlans(record_quota, transport, repository)
+        plans = ExecPlans(record_quota, transport, repository, self.cache.clock)
         return await plans.ask_github(self._config.workspace_id, number)
 
     @recovers_cache

@@ -4999,7 +4999,9 @@ pass publishes every roadmap.
 for matching branches, searches the plan directory of the first three by name
 and then of `main`, and stops at the first match. The lookup has twelve
 seconds. A failure returns `unavailable` and logs only its category. The caller
-supplies the port that records the quota each query used. `roadmap_plans.py`
+supplies the quota writer and the cache clock. After recording the quota,
+`raise_for_graphql_limit` checks for a refusal even when GitHub returns HTTP
+200. Only then does the lookup decode the repository. `roadmap_plans.py`
 holds the rules for which branches and files identify a task.
 `reports_failed_storage` wraps `StudioService.get_execplan` outside
 `recovers_cache`, so a damaged file is rebuilt first and a lock becomes
