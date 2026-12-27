@@ -57,17 +57,25 @@ async def test_a_read_before_indexing_creates_nothing(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_reader_cannot_change_the_index(tmp_path: Path) -> None:
+@pytest.mark.parametrize("is_uri", [False, True], ids=["path", "uri"])
+async def test_the_reader_cannot_change_the_index(
+    tmp_path: Path, *, is_uri: bool
+) -> None:
     """A published index refuses writes, even in an unusual directory."""
     directory = tmp_path / "a ?#% dir"
     directory.mkdir()
-    store = Store(database_url(directory), "w1")
+    journal = database_url(directory)
+    if is_uri:
+        journal = journal.set(
+            database=(directory / "journal.db").as_uri(), query={"uri": "true"}
+        )
+    store = Store(journal, "w1")
     await store.initialize()
     await store.log.writer.collect_batch()
     assert (await store.log.reader.page(LogQuery())).entries == (), "Readable."
     assert _sidecar_files(directory), "The collector wrote beside the journal."
     path = next(directory.glob("*.log.sqlite3"))
-    url = database_url(directory).set(database=str(path))
+    url = journal.set(database=path.as_uri() if is_uri else str(path))
     engine = create_read_only_engine(url)
     with pytest.raises(OperationalError, match="readonly"):
         async with engine.begin() as db:
