@@ -277,7 +277,11 @@ def test_positional_cache_directory(tmp_path: pathlib.Path) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("is_uneven", [False, True], ids=["table", "uneven"])
 async def test_roadmap_route_validates_tables(
-    tmp_path: pathlib.Path, cmd_mox: CmdMox, *, is_uneven: bool
+    tmp_path: pathlib.Path,
+    cmd_mox: CmdMox,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    is_uneven: bool,
 ) -> None:
     """Keep the Markdown even when a malformed table rules out the export."""
     fixture = pathlib.Path(__file__).parent / "fixtures" / "mapsplice-export-v3.json"
@@ -301,3 +305,5 @@ async def test_roadmap_route_validates_tables(
     assert response.json["export"] == (None if is_uneven else payload), (
         "Only a complete rectangular export may reach the viewer."
     )
+    if is_uneven:
+        assert "category=table_width" in caplog.text, "Explain the rejected table."
