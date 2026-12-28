@@ -25,6 +25,7 @@ from ishiban.roadmap_resolution import (
     UnknownRevisionError,
 )
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_privacy import RoadmapAccess
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_responses import LinkedRepositories
@@ -337,7 +338,8 @@ def test_copies_are_keyed_by_repository_and_revision(
     reads: list[tuple[str, RoadmapRevision]],
 ) -> None:
     """For any order of reads, a copy answers only for the pair that made it."""
-    reader = Roadmaps("w", mock.Mock(), support.ScriptedExporter())
+    store = mock.Mock(roadmap_access=RoadmapAccess())
+    reader = Roadmaps("w", store, support.ScriptedExporter())
 
     def resolved(revision: RoadmapRevision, repository: str) -> Resolution:
         """Name the pair in the text, so that a borrowed copy is visible.
@@ -351,7 +353,9 @@ def test_copies_are_keyed_by_repository_and_revision(
         ref = RoadmapRef(revision, support.FIRST_COMMIT)
         return Resolution(source, "refreshed", ref=ref)
 
-    def ports(_transport: object, revision: RoadmapRevision) -> mock.Mock:
+    def ports(
+        _transport: object, revision: RoadmapRevision, _pending: object
+    ) -> mock.Mock:
         """Bind the scripted resolution as the reader binds GitHub.
 
         Returns
