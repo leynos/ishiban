@@ -1262,6 +1262,10 @@ members = ["tests/session-directory.test.tsx::openDirectory", "tests/session-his
 reason = "Only the SessionViewer render call matches. The directory test varies archived rows and the history test builds an annotated family. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/collector_roadmaps.py", "ishiban/studio_execplan.py"]
+reason = "Only imports match. The roadmap worker and the on-demand plan lookup share no executable logic here. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/pull_request_details.py", "ishiban/studio_roadmap.py"]
 reason = "Only the standard-library import block matches. PR titles and roadmap reads share no executable logic beyond the cache_entries helpers that both already use. See docs/developers-guide.md#duplication-review."
 
@@ -1422,17 +1426,21 @@ reason = "Only protocol method declarations and ellipses match. The collector di
 [[tool.duplication_gate.allow]]
 members = [
   "ishiban/collector_publication.py",
+  "ishiban/collector_roadmaps.py",
   "ishiban/studio_config.py",
   "tests/test_stale_active_reconciler_reconnect.py",
   "ishiban/api_routes.py",
   "ishiban/storage/source_fence.py",
   "tests/studio_roadmap_support.py",
+  "tests/test_collector_storage_recovery.py",
+  "tests/test_enrichment_boundary.py",
   "ishiban/github_app_lookup.py",
   "ishiban/pull_request_details.py",
   "ishiban/storage/remote_cache_queries.py",
   "ishiban/studio_payloads.py",
   "tests/test_collector_diagnostic_phase.py",
   "tests/test_session_history_slots.py",
+  "ishiban/activity_enrichment.py",
   "ishiban/api_readers.py",
   "ishiban/board_api.py",
   "ishiban/collector_enrichment.py",
@@ -1443,6 +1451,7 @@ members = [
   "ishiban/source_supervision.py",
   "ishiban/studio_roadmap.py",
   "tests/test_background_tasks.py",
+  "ishiban/enrichment_sweep.py",
   "ishiban/session_reads.py",
   "tests/test_storage_snapshot_dedup.py",
 ]

@@ -2976,6 +2976,10 @@ API, storage and test modules have an allowance in `pyproject.toml`. Check the
 exact member list there when imports change. The repeated declarations keep
 runtime dependencies local to each component.
 
+`ishiban/collector_roadmaps.py` and `ishiban/studio_execplan.py` import the
+same diagnostics and error types. Keep the imports with their callers so the
+background worker and the on-demand lookup can change independently.
+
 `ishiban/native_sweep_batch.py` and `ishiban/enrichment_sweep.py` share imports
 for `run_bounded_workers` and their annotations. The worker logic already has
 one owner in `ishiban/task_ownership.py`, so leave the import blocks alone.
