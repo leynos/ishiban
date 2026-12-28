@@ -14,8 +14,8 @@ import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.repository_access import RepositoryStatus
 from ishiban.github_facts import GraphqlQuota, RepositoryAccess, RepositoryRecord
+from ishiban.repository_access import RepositoryStatus
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_issue_queries import (
     FORGET_REFUSED_SYNC,
@@ -105,7 +105,10 @@ async def repository_statuses(
     """
     async with store.engine.connect() as conn:
         rows = (await conn.execute(_LINKED, {"ws": workspace_id})).mappings()
-        return {str(row["repository"]): RepositoryStatus(row["access_status"]) for row in rows}
+        return {
+            str(row["repository"]): RepositoryStatus(row["access_status"])
+            for row in rows
+        }
 
 
 async def reconcile_repository_access(

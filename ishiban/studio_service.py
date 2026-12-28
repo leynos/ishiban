@@ -280,8 +280,7 @@ class StudioService:
         linked = await self._linked()
         if repository not in linked.names:
             return RoadmapRead("unlinked" if linked.is_known else "unavailable")
-        transport = self._github.transport
-        if transport is None:
+        if (transport := self._github.transport) is None:
             return RoadmapRead("unavailable")
         cached = self._roadmaps.cached
         if not refresh and (recent := await cached.recent(repository, revision)):
@@ -304,8 +303,7 @@ class StudioService:
         linked = await self._linked()
         if repository not in linked.names:
             return linked.unlisted({})
-        transport = self._github.transport
-        if transport is None:
+        if (transport := self._github.transport) is None:
             return StudioResponse({}, "unavailable")
         record_quota = functools.partial(record_graphql_quota, self.cache, repository)
         plans = ExecPlans(record_quota, transport, repository, self.cache.clock.read)

@@ -457,7 +457,7 @@ allowed = ["lody_decoding", "catalogue_facts", "messages", "codec", "ports"]
 
 [[tool.hecate.groups]]
 name = "github_decoding"
-prefixes = ["ishiban.studio_github_readers", "ishiban.studio_roadmap_github"]
+prefixes = ["ishiban.studio_github_readers", "ishiban.studio_roadmap_github", "ishiban.studio_github_directory"]
 allowed = [
   "github_decoding",
   "github_facts",
@@ -599,7 +599,7 @@ allowed = [
 
 [[tool.hecate.groups]]
 name = "studio_workers"
-prefixes = ["ishiban.collector_log", "ishiban.collector_roadmaps"]
+prefixes = ["ishiban.collector_log", "ishiban.collector_roadmaps", "ishiban.roadmap_events"]
 allowed = [
   "studio_workers",
   "studio_config",

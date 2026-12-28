@@ -745,6 +745,7 @@ counters, duration histograms or tracing. The five-second deadline is visible
 as the fixed `deadline` category.
 [PR #180](https://github.com/leynos/ishiban/pull/180) proposes counters.
 [Issue #15][issue-15] tracks timing and trace ownership.
+
 ### 2026-12-24: Owner of the malformed export warning
 
 [ADR 0021](adr-0021-studio-dependency-boundaries.md) moves response formatting

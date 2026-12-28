@@ -12,7 +12,7 @@ from test_github_pr_support import (
 
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
-from ishiban.storage.remote_cache_queries import CachedIssueWrite
+from ishiban.github_facts import IssueFacts
 from ishiban.studio_lody import StudioLodyReader
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_service import StudioService, StudioServiceConfig
@@ -27,15 +27,15 @@ _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
 
 
-def cached_issue(repository: str) -> CachedIssueWrite:
+def cached_issue(repository: str) -> IssueFacts:
     """Supply a second issue for filter and access tests, e.g. for leynos/ishiban.
 
     Returns
     -------
-    CachedIssueWrite
+    IssueFacts
         Open issue ready for the cache.
     """
-    return CachedIssueWrite(
+    return IssueFacts(
         repository=repository,
         issue_number=108,
         node_id="I_108",

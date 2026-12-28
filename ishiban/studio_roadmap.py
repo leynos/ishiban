@@ -38,6 +38,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_resolution import ExporterIdentity, Publications, RoadmapKey
+    from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
 LISTING_SECONDS = 5.0
@@ -55,7 +56,7 @@ _READ_ERRORS = (
 async def list_documents(
     read: cabc.Callable[[RoadmapKey], cabc.Awaitable[tuple[str, ...]]],
     key: RoadmapKey,
-) -> tuple[str, ...] | None:
+) -> tuple[str, ...] | typ.Literal[ListingState.FAILED]:
     """Keep a failed document listing from failing its roadmap.
 
     ``read`` is ``GitHubRoadmaps.documents`` in production.
@@ -101,6 +102,7 @@ class CachedRoadmaps:
         self,
         workspace: str,
         identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]],
+        begin_read: cabc.Callable[[str], RoadmapCopy],
         publications: cabc.Callable[[RoadmapRevision], Publications],
     ) -> None:
         """Bind the exporter's identity and the shared cache for this workspace.
@@ -108,6 +110,7 @@ class CachedRoadmaps:
         ``publications`` returns the stored exports of one revision.
         """
         self._workspace = workspace
+        self.begin_read = begin_read
         self._identify = identify
         self._publications = publications
 
@@ -128,7 +131,7 @@ class CachedRoadmaps:
         """
         if not revision.is_answered_by_commit:
             return None
-        pending = self._store.roadmap_access.begin_roadmap_read(repository)
+        pending = self.begin_read(repository)
         try:
             exporter = await self._identify()
             digest = None if exporter is None else exporter.sha256
@@ -186,7 +189,9 @@ class RoadmapRefresher:
     def __init__(
         self,
         cached: CachedRoadmaps,
-        ports: cabc.Callable[[GitHubAppTransport, RoadmapRevision], ResolutionPorts],
+        ports: cabc.Callable[
+            [GitHubAppTransport, RoadmapRevision, RoadmapCopy], ResolutionPorts
+        ],
     ) -> None:
         """Bind the cache query and the adapters of each check.
 
@@ -220,18 +225,41 @@ class RoadmapRefresher:
             The document, a confirmed absence, or an unavailable source. A
             damaged cache raises instead, so that the caller can rebuild it.
         """
+        pending = self.cached.begin_read(repository)
         async with self._lock:
+            if pending.is_revoked:
+                return RoadmapRead("unavailable")
             recent = (
                 None if is_forced else await self.cached.recent(repository, revision)
             )
             if recent is not None:
                 return recent
-            try:
-                resolved = await self._ports(transport, revision).refresh(repository)
-            except _READ_ERRORS as error:
-                if is_cache_damage(error):
-                    raise
-                return _unavailable(error, revision)
+            return await self._resolve(transport, repository, revision, pending)
+
+    async def _resolve(
+        self,
+        transport: GitHubAppTransport,
+        repository: str,
+        revision: RoadmapRevision,
+        pending: RoadmapCopy,
+    ) -> RoadmapRead:
+        """Resolve a cache miss under the worker lock and recheck access.
+
+        Returns
+        -------
+        RoadmapRead
+            For example, a purge during download makes the result unavailable.
+        """
+        try:
+            resolved = await self._ports(transport, revision, pending).refresh(
+                repository
+            )
+        except _READ_ERRORS as error:
+            if is_cache_damage(error):
+                raise
+            return _unavailable(error, revision)
+        if pending.is_revoked:
+            return RoadmapRead("unavailable")
         return self.cached.describe(repository, revision, resolved)
 
     async def collect(self, transport: GitHubAppTransport, repository: str) -> bool:
@@ -244,11 +272,14 @@ class RoadmapRefresher:
         bool
             False for an export that a retry could improve.
         """
+        pending = self.cached.begin_read(repository)
         async with self._lock:
-            resolved = await self._ports(transport, RoadmapRevision.HEAD).refresh(
-                repository
-            )
-        return resolved.is_final
+            if pending.is_revoked:
+                return False
+            resolved = await self._ports(
+                transport, RoadmapRevision.HEAD, pending
+            ).refresh(repository)
+        return resolved.is_final and not pending.is_revoked
 
 
 def _unavailable(

@@ -29,7 +29,6 @@ from ishiban.roadmap_collection import RoadmapCollection
 from ishiban.roadmap_events import RepositoryEvents
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.studio_config import StudioServiceConfig, compose_roadmaps
-from ishiban.studio_github import parse_repo_slug
 from ishiban.studio_roadmap_results import failure_category
 from ishiban.studio_service import StudioService
 from ishiban.task_ownership import cancel_and_reap, observed_task
