@@ -12,7 +12,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ishiban.roadmap_collection import RECHECK_SECONDS, Changes, RoadmapCollection
-from ishiban.roadmap_resolution import default_documents
+from ishiban.roadmap_document_policy import default_documents
 
 
 @pytest.mark.parametrize("module", ["roadmap_collection", "roadmap_resolution"])

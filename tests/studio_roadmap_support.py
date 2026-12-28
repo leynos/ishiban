@@ -104,7 +104,7 @@ async def grant_access(cache: RemoteCacheStore) -> None:
         )
 
 
-def directory_frame(*names: str) -> GitHubGraphQLResponse:
+def directory_frame(*names: str, repository: str = "a/b") -> GitHubGraphQLResponse:
     """Return a verified directory with decoy links and directories.
 
     Returns
@@ -117,7 +117,7 @@ def directory_frame(*names: str) -> GitHubGraphQLResponse:
         {"type": "blob", "mode": 0o120000, "name": "link.md"},
         *({"type": "blob", "mode": 0o100644, "name": name} for name in names),
     ]
-    return _frame({"entries": entries}, "a/b")
+    return _frame({"entries": entries}, repository)
 
 
 def scripted_github(*frames: GitHubGraphQLResponse) -> mock.AsyncMock:

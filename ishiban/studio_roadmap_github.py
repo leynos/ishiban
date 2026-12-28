@@ -13,37 +13,13 @@ import typing as typ
 import msgspec
 
 from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
+from ishiban.studio_github_directory import DIRECTORY_QUERY, Directory
 from ishiban.studio_github_readers import record_graphql_quota
 
 if typ.TYPE_CHECKING:
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
-
-DIRECTORY_QUERY = """
-query StudioDirectory($owner:String!, $name:String!, $expression:String!) {
-  repository(owner:$owner, name:$name) {
-    nameWithOwner
-    object(expression:$expression) { ... on Tree { entries { name type mode } } }
-  }
-  rateLimit { remaining resetAt cost }
-}
-"""
-
-
-class _Entry(msgspec.Struct):
-    """A direct child of the requested directory."""
-
-    name: str
-    type: str
-    mode: int | None = None
-
-
-class Directory(msgspec.Struct):
-    """The directory listing without file contents."""
-
-    entries: list[_Entry]
-
 
 HEAD_QUERY = """
 query RoadmapHead($owner:String!, $name:String!) {

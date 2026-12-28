@@ -7,8 +7,10 @@ from hypothesis import strategies as st
 from ishiban.roadmap_resolution import (
     ROADMAP_PATHS,
     CachedRoadmap,
+    DocumentListing,
     ExporterIdentity,
     ExportOutcome,
+    ListingState,
     ResolutionPorts,
     RoadmapKey,
     RoadmapRef,
@@ -31,7 +33,7 @@ class _World:
         self.is_readable = True
         self.stored: tuple[RoadmapKey, RoadmapSource | None] | None = None
         self.exports = 0
-        self.listing: tuple[str, ...] | None = None
+        self.listing: DocumentListing = ListingState.FAILED
         self.listed: list[str] = []
 
     async def ref(self, repository: str) -> RoadmapRef | None:
@@ -57,13 +59,13 @@ class _World:
         markdown = self.files.get(path)
         return None if markdown is None else RoadmapSource(path, "blob", markdown)
 
-    async def discover(self, key: RoadmapKey) -> tuple[str, ...] | None:
+    async def discover(self, key: RoadmapKey) -> DocumentListing:
         """Record the listed commit and return the scripted outcome.
 
         Returns
         -------
         tuple or None
-            None for a failed listing.
+            FAILED for a failed listing.
         """
         self.listed.append(key.commit_oid)
         return self.listing
@@ -172,9 +174,9 @@ async def test_missing_exporter_keeps_the_markdown(
     world = _World()
     world.binaries = binaries
     result = await world.ports().refresh("a/b")
-    assert result.source == RoadmapSource(ROADMAP_PATHS[0], "blob", "# Docs"), (
-        "Serve Markdown without an export."
-    )
+    assert result.source == RoadmapSource(
+        ROADMAP_PATHS[0], "blob", "# Docs", documents=ListingState.FAILED
+    ), "Serve Markdown without an export."
     assert world.stored is not None, "Markdown without an exporter is final."
     assert world.stored[0].exporter_sha256 is None, "Name no binary for this result."
     world.binaries = [_NEW]
@@ -253,7 +255,11 @@ async def test_a_listing_is_read_until_it_succeeds_and_then_kept(
     """A gap is retried without an export, and a stored listing is reused."""
     world = _World()
     for commit, binary, outcome in steps:
-        listings = {"failed": None, "empty": (), "found": (f"{commit}.md",)}
+        listings: dict[str, DocumentListing] = {
+            "failed": ListingState.FAILED,
+            "empty": (),
+            "found": (f"{commit}.md",),
+        }
         world.commit, world.binaries[:] = commit, [binary]
         world.listing, world.listed = listings[outcome], []
         hit = await world.lookup(RoadmapKey("a/b", commit, binary.sha256))
@@ -261,10 +267,10 @@ async def test_a_listing_is_read_until_it_succeeds_and_then_kept(
         exports = world.exports
         result = await world.ports().refresh("a/b")
         assert result.source is not None, "A failed listing must not hide the roadmap."
-        assert world.listed == ([commit] if kept is None else []), (
+        assert world.listed == ([commit] if not isinstance(kept, tuple) else []), (
             "List the checked commit until one listing succeeds."
         )
-        expected = world.listing if kept is None else kept
+        expected = world.listing if not isinstance(kept, tuple) else kept
         assert result.source.documents == expected, "Keep the commit's own listing."
         assert world.exports == exports + (hit is None), (
             "A listing must never cause another export."

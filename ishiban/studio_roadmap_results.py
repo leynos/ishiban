@@ -11,7 +11,6 @@ import typing as typ
 from sqlalchemy import exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
-from ishiban.roadmap_resolution import default_documents
 
 if typ.TYPE_CHECKING:
     from ishiban.roadmap_resolution import RoadmapSource
@@ -30,7 +29,7 @@ class RoadmapRead:
 
 
 def browser_document(
-    workspace: str, repository: str, source: RoadmapSource
+    workspace: str, repository: str, source: RoadmapSource, documents: list[str] | None
 ) -> dict[str, object]:
     """Return the fields that the Roadmap page decodes for one source.
 
@@ -46,9 +45,7 @@ def browser_document(
         "oid": source.blob_oid,
         "markdown": source.markdown,
         "export": source.export,
-        "documents": None
-        if source.documents is None
-        else default_documents(source.documents),
+        "documents": documents,
     }
 
 

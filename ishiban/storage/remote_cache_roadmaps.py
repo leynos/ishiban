@@ -18,6 +18,7 @@ import sqlalchemy as sa
 
 from ishiban.roadmap_resolution import (
     CachedRoadmap,
+    ListingState,
     RoadmapKey,
     RoadmapRef,
     RoadmapRevision,
@@ -133,7 +134,9 @@ class SharedPublications:
             return CachedRoadmap(None, ref)
         decoded = None if export is None else msgspec.json.decode(export, type=dict)
         documents = (
-            None if names is None else msgspec.json.decode(names, type=tuple[str, ...])
+            ListingState.NOT_LISTED
+            if names is None
+            else msgspec.json.decode(names, type=tuple[str, ...])
         )
         return CachedRoadmap(
             RoadmapSource(path, blob_oid, markdown, decoded, documents), ref
@@ -203,7 +206,7 @@ class SharedPublications:
             "export": export,
             "documents": (
                 None
-                if source is None or source.documents is None
+                if source is None or isinstance(source.documents, ListingState)
                 else msgspec.json.encode(source.documents).decode()
             ),
             "now": self.checked_at,

@@ -740,6 +740,12 @@ Each GitHub answer also stores the remaining quota, so a listing can fail in
 storage. A damaged cache is not reported here: it fails the whole read, which
 rebuilds the cache. Document names and paths stay out of these records.
 
+The proof of concept has no metrics backend. This change adds no listing
+counters, duration histograms or tracing. The five-second deadline is visible
+as the fixed `deadline` category.
+[PR #180](https://github.com/leynos/ishiban/pull/180) proposes counters.
+[Issue #15][issue-15] tracks timing and trace ownership.
+
 ### 2026-12-25: Event log reads
 
 `ishiban.event_log_api` reports a change in whether the index can be read, and
