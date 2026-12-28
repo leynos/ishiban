@@ -2719,8 +2719,8 @@ assembly.
 
 - `mount_studio` in `ishiban/studio_api.py` registers the Studio GET routes
   against one service. The caller closes the service at shutdown.
-- `read_cached_issue_detail` in `ishiban/studio_github_detail.py` reads the
-  issue, comments and extracted prompt without contacting GitHub.
+- `read_cached_issue_detail` in `ishiban/storage/remote_cache_issue_reads.py`
+  reads the issue, comments and extracted prompt without contacting GitHub.
 - `cached_outcome` checks the watermark and supplied time. A result of
   `None` means the caller should refresh.
 - `backoff_seconds` computes the retry delay from failures and the provider's
@@ -2829,8 +2829,8 @@ the workspace and transport factory. Construction does not refresh data.
 The decoders prepare values without writing them. `decode_agent_configs`,
 `decode_projects` and `decode_mcp_servers` turn Lody replies into
 configuration, project and server rows. `issue_from_graphql_node` converts a
-GitHub issue into a cache record. `decode_graphql_comments` produces comment
-rows, the extracted prompt and its source comment ID.
+GitHub issue into `IssueFacts`. `decode_graphql_comments` produces
+`CommentFacts`, the extracted prompt and its source comment ID.
 
 In `ishiban/storage/remote_cache_queries.py`, `upsert_installation` records the
 App installation and `upsert_repository` updates repository access and
@@ -2859,10 +2859,11 @@ through each active installation with selected access. Its `SelectionInventory`
 keeps successful repository sets separate from incomplete installation IDs and
 carries the longest requested retry delay.
 
-In `ishiban/studio_github_readers.py`, `classify_repo_access` combines the
-installation and selection evidence into an installation ID and access status.
-`record_graphql_quota` saves the remaining points and reset time for all
-repositories on that installation when GitHub reports a balance.
+In `ishiban/studio_github_selection.py`, `SelectionInventory.access` combines
+installation and selection evidence. An incomplete listing yields no decision
+for that installation, so reconciliation keeps its last known rows.
+`record_graphql_quota` in `ishiban/storage/remote_cache_repositories.py` saves
+the reported balance and reset time for repositories on the installation.
 
 ### Lody reader
 
@@ -2879,7 +2880,7 @@ repositories on that installation when GitHub reports a balance.
 
 ### Cache replacement
 
-- `list_cached_issues` in `ishiban/storage/remote_cache_queries.py` reads
+- `list_cached_issues` in `ishiban/storage/remote_cache_issue_reads.py` reads
   summaries by host, state and optional repository, most recently updated
   first. It defaults to open issues.
 - `ishiban/storage/remote_cache_issue_queries.py` owns issue writes and
