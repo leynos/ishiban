@@ -174,8 +174,8 @@ it('warns when a manual draft names a branch that a child session will not use',
 it.each(['', '   '])('omits a cleared branch %j from both generated outputs', async (value) => {
   const user = userEvent.setup();
   render(composer([]));
-  await user.clear(branchField());
-  if (value) await user.type(branchField(), value);
+  await user.clear(workContext().branch);
+  if (value) await user.type(workContext().branch, value);
   const command = preview();
   expect(command).not.toContain('--branch');
   expect(command).not.toContain('Branch:');
@@ -187,7 +187,7 @@ it('keeps a manual branch instruction and warns when the command branch is clear
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
   await user.type(prompt, ' More.');
   const draft = prompt.value;
-  await user.clear(branchField());
+  await user.clear(workContext().branch);
   expect(prompt.value).toBe(draft);
   expect(preview()).not.toContain('--branch');
   expect(screen.getByText(/command specifies no branch/).getAttribute('role')).toBe('status');

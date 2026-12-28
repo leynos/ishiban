@@ -66,7 +66,9 @@ function sectionFrom(match: RegExpExecArray): Section {
   };
 }
 /** A lazy continuation still belongs to its task, even at the left margin. */
-function endsBlock({line, place}: SourceRow, indent: number) {
+function endsBlock(row: SourceRow, indent: number) {
+  if (classify(row).section) return true;
+  const {line, place} = row;
   return place !== 'wrapped' && line.trim() !== '' && textColumn(line) <= indent;
 }
 /** Include child bullets and blank lines until the next sibling. */

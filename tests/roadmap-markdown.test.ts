@@ -116,3 +116,10 @@ it('retains lazy continuation until a heading or sibling interrupts the paragrap
 it('keeps a lazy continuation of a nested checkbox out of parent prerequisites', () => {
   expect(requirements('  - [ ] nested', 'Requires 9.9.9', '  - Requires 1.1.0')).toEqual(['1.1.0']);
 });
+
+it('starts a new section at an indented root heading after a task', () => {
+  const first = '- [ ] 1.1.1 Ship';
+  const tasks = outline(['## 1. Build', first, ' ## 2. Delivery', '- [ ] 2.1.1 Deploy'].join('\n'));
+  expect(tasks[0]?.lines).toEqual([first]);
+  expect(tasks[1]?.section).toBe('2. Delivery');
+});
