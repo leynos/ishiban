@@ -6,6 +6,7 @@ import pathlib
 import tempfile
 import threading
 import typing as typ
+from unittest import mock
 
 import pytest
 from hypothesis import settings
@@ -191,6 +192,17 @@ class _MemoryBank:
         """Store one profile."""
         assert self.is_locked, "Check and write under one lock."
         self.profiles[repository] = source
+
+
+def test_read_bank_never_writes() -> None:
+    """A bank query reads local documents even when writes are forbidden."""
+    store = _MemoryBank()
+    failure = AssertionError("A query attempted a write.")
+    with (
+        mock.patch.object(store, "write_template", side_effect=failure),
+        mock.patch.object(store, "write_profile", side_effect=failure),
+    ):
+        assert read_bank(store, _REPO)["revision"], "Read the starter bank."
 
 
 def test_bank_policy_runs_on_any_store() -> None:

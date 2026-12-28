@@ -4817,13 +4817,15 @@ The reader has these parts:
   roadmap. `Roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
   only, because drafts use the default branch. `list_documents` gives
   `GitHubRoadmaps.documents` five seconds. After a failure it logs a category
-  and returns None, so the roadmap stays available.
-- `RoadmapSource.documents` holds the listing in the shared cache. `refresh`
-  calls `discover` only while it is None, without exporting again.
-- `default_documents` in `roadmap_resolution.py` selects the paths to offer, by
-  `DOCUMENT_EXCLUSIONS` and `_DOCUMENT_SUFFIXES`. `browser_document` applies it
-  to the stored names, so a changed policy needs no new listing. Extend these
-  constants instead of filtering names elsewhere.
+  and returns `ListingState.FAILED`, so the roadmap stays available.
+- `RoadmapSource.documents` starts at `ListingState.NOT_LISTED`. A tuple, even
+  an empty one, records a successful listing. Only tuples are persisted as
+  JSON. Both other states map to SQL NULL and permit a later retry without
+  exporting again.
+- `default_documents` in `roadmap_document_policy.py` selects the paths to
+  offer using `DOCUMENT_EXCLUSIONS` and `_DOCUMENT_SUFFIXES`. The reader
+  applies this policy to the stored names before calling `browser_document`, so
+  a changed policy needs no new listing.
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. For a private repository, the
@@ -4852,19 +4854,20 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `RoadmapRead`, the `browser_document` wire format and the fixed
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
-`studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
-only the `studio` group may import it. In `architecture.toml`, the group
-`studio_http` holds the routes in `studio_api.py`, which parse a request and
-call the service, and the group `roadmap_github` holds this module. The routes
-therefore cannot name a GraphQL document. `GitHubRoadmaps` sends them for one
-refresh and records the quota each used. `REVISION_QUERIES` with
-`decode_revision` finds the commit behind the default branch, `main` or the
-latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
-then reads one path at that commit and refuses truncated text or more than
-`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the
-regular files in `docs`. `studio_execplan.py` reuses that query and its
-`Directory` type for its own directories. Every decoder rejects a partial
-response or one for another repository.
+The roadmap and ExecPlan readers share the tree query and entry schema in
+`studio_github_directory.py`. Both it and `studio_roadmap_github.py` belong to
+`roadmap_github`. For calls from another group, only the `studio` group may
+import them. In `architecture.toml`, the group `studio_http` holds the routes in
+`studio_api.py`, which parse a request and call the service, and the group
+`roadmap_github` holds this module. The routes therefore cannot name a GraphQL
+document. `GitHubRoadmaps` sends them for one refresh and records the quota
+each used. `REVISION_QUERIES` with `decode_revision` finds the commit behind
+the default branch, `main` or the latest release without downloading text.
+`BLOB_QUERY` with `decode_roadmap` then reads one path at that commit and
+refuses truncated text or more than `MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with
+`decode_documents` lists the regular files in `docs`. `studio_execplan.py`
+reuses that query and its `Directory` type for its own directories. Every
+decoder rejects a partial response or one for another repository.
 
 ### Removing repository text
 

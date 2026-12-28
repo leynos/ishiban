@@ -38,6 +38,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/collector_roadmaps.py` runs the background roadmap task, and
   `roadmap_collection.py` decides when each repository needs a check.
   `studio_roadmap.py` serves linked documents to the API and the collector.
+  `studio_github_directory.py` shares directory queries with the ExecPlan
+  reader. `roadmap_document_policy.py` selects default document paths.
   `studio_roadmap_github.py` reads them from GitHub and
   `studio_roadmap_results.py` describes the outcome for the browser and the log.
   `studio_execplan.py` finds the execution plan for one roadmap task, and

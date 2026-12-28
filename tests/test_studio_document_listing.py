@@ -14,7 +14,7 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban import studio_roadmap
 from ishiban.github_app_config import GitHubRateLimitError
-from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision
+from ishiban.roadmap_resolution import ListingState, RoadmapKey, RoadmapRevision
 from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_roadmap_github import GitHubRoadmaps, decode_documents
 from tests import studio_roadmap_support as support
@@ -106,7 +106,9 @@ async def test_a_listing_without_an_answer_ends_at_its_deadline(
     github = mock.Mock(documents=_wait)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
     with mock.patch.object(studio_roadmap, "LISTING_SECONDS", 0):
-        assert await studio_roadmap.list_documents(github, key) is None, "Give up."
+        assert (
+            await studio_roadmap.list_documents(github, key) is ListingState.FAILED
+        ), "Give up."
     message = "Studio document listing unavailable category=deadline"
     assert_warning_contract(caplog, [("ishiban.studio_roadmap", message)])
 

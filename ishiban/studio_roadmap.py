@@ -19,7 +19,9 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_collection import RECHECK_SECONDS
+from ishiban.roadmap_document_policy import default_documents
 from ishiban.roadmap_resolution import (
+    ListingState,
     Resolution,
     ResolutionPorts,
     RoadmapRevision,
@@ -57,13 +59,13 @@ _READ_ERRORS = (
 
 async def list_documents(
     github: GitHubRoadmaps, key: RoadmapKey
-) -> tuple[str, ...] | None:
+) -> tuple[str, ...] | typ.Literal[ListingState.FAILED]:
     """Keep a failed document listing from failing its roadmap.
 
     Returns
     -------
-    tuple or None
-        The names found, or None after a failure that a later check may retry.
+    tuple or ListingState.FAILED
+        The names found, or FAILED after a failure that a later check may retry.
         A damaged cache raises instead, so that the caller can rebuild it.
     """
     try:
@@ -75,7 +77,7 @@ async def list_documents(
         LOGGER.warning(
             "Studio document listing unavailable category=%s", failure_category(error)
         )
-        return None
+        return ListingState.FAILED
     LOGGER.debug("Studio document listing outcome=%s", "found" if names else "absent")
     return names
 
@@ -243,7 +245,11 @@ class Roadmaps:
             resolved.freshness,
             revision.value,
         )
-        document = browser_document(self._workspace, repository, resolved.source) | {
+        names = resolved.source.documents
+        paths = default_documents(names) if isinstance(names, tuple) else None
+        document = browser_document(
+            self._workspace, repository, resolved.source, paths
+        ) | {
             "revision": revision.value,
             "refName": resolved.ref.name,
             "commitOid": resolved.ref.oid,

@@ -1400,3 +1400,35 @@ reason = "The independent worker modules share standard library imports only. A 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/collector_roadmaps.py::RoadmapDiscovery", "ishiban/roadmap_bank.py::BankStore"]
 reason = "Only protocol method declarations and ellipses match. The collector discovers repositories asynchronously while the prompt bank owns synchronous document operations. Keep the ports separate and recheck if either gains an implementation. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "ishiban/collector_publication.py",
+  "ishiban/collector_roadmaps.py",
+  "tests/test_stale_active_reconciler_reconnect.py",
+  "ishiban/api_routes.py",
+  "ishiban/storage/source_fence.py",
+  "ishiban/studio_roadmap.py",
+  "tests/test_collector_storage_recovery.py",
+  "tests/test_enrichment_boundary.py",
+  "ishiban/github_app_lookup.py",
+  "ishiban/pull_request_details.py",
+  "ishiban/studio_config.py",
+  "tests/test_collector_diagnostic_phase.py",
+  "tests/test_session_history_slots.py",
+  "ishiban/activity_enrichment.py",
+  "ishiban/api_readers.py",
+  "ishiban/board_api.py",
+  "ishiban/collector_enrichment.py",
+  "ishiban/collector_retry.py",
+  "ishiban/inspector_api.py",
+  "ishiban/native_sweep_batch.py",
+  "ishiban/session_history_api.py",
+  "ishiban/source_supervision.py",
+  "tests/studio_roadmap_support.py",
+  "tests/test_background_tasks.py",
+  "ishiban/enrichment_sweep.py",
+  "ishiban/session_reads.py",
+  "tests/test_storage_snapshot_dedup.py",
+]
+reason = "Only TYPE_CHECKING guards and annotation imports match. Sharing them would couple independent collector, Studio and test modules at runtime. Recheck these members when imports change. See docs/developers-guide.md#duplication-review."

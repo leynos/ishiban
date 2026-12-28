@@ -116,9 +116,14 @@ async def test_a_recent_answer_writes_nothing(
     with contextlib.closing(sqlite3.connect(path)) as witness:
         # SQLite changes this number when another connection commits.
         before = witness.execute("PRAGMA data_version").fetchone()
-        assert await reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
-            "Answer from the cache."
-        )
+        with mock.patch(
+            "ishiban.github_app_transport.GitHubAppTransport.execute_graphql",
+            side_effect=AssertionError("A cached read contacted GitHub."),
+        ) as query:
+            assert await reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
+                "Answer from the cache."
+            )
+            query.assert_not_called()
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
         await support.link_repository(store, "c/d")

@@ -8,15 +8,22 @@ never stores an export that a retry could improve. GitHub, SQLite and the
 
 import dataclasses as dc
 import enum
-import fnmatch
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 ROADMAP_PATHS = ("docs/roadmap.md", "roadmap.md")
-DOCUMENT_EXCLUSIONS = ("contents.md", "roadmap.md", "*-roadmap.md")
-_DOCUMENT_SUFFIXES = (".md", ".json", ".html")
+
+
+class ListingState(enum.Enum):
+    """An unattempted or unsuccessful listing, distinct from an empty tuple."""
+
+    NOT_LISTED = enum.auto()
+    FAILED = enum.auto()
+
+
+type DocumentListing = tuple[str, ...] | ListingState
 
 
 class UnknownRevisionError(ValueError):
@@ -60,35 +67,6 @@ def parse_revision(value: str) -> RoadmapRevision:
         raise UnknownRevisionError(message) from error
 
 
-def _eligible(name: str) -> bool:
-    """Reject nested, ambiguous or multiline paths before prompt interpolation.
-
-    Returns
-    -------
-    bool
-        Whether a direct filename such as design.md can seed a project.
-    """
-    if not name.isprintable() or name.strip() != name:
-        return False
-    if any(char in name for char in "/\\`"):
-        return False
-    folded = name.casefold()
-    return folded.endswith(_DOCUMENT_SUFFIXES) and not any(
-        fnmatch.fnmatchcase(folded, pattern) for pattern in DOCUMENT_EXCLUSIONS
-    )
-
-
-def default_documents(names: tuple[str, ...]) -> list[str]:
-    """Select stable direct references, for example docs/design.md.
-
-    Returns
-    -------
-    list
-        Distinct eligible paths in deterministic order, preserving case.
-    """
-    return sorted({f"docs/{name}" for name in names if _eligible(name)})
-
-
 class RoadmapRef(typ.NamedTuple):
     """A revision resolved once, for example release ``v1.0`` at a commit."""
 
@@ -116,7 +94,7 @@ class RoadmapSource:
     blob_oid: str
     markdown: str
     export: dict[str, object] | None = None
-    documents: tuple[str, ...] | None = None
+    documents: DocumentListing = ListingState.NOT_LISTED
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -203,9 +181,7 @@ class ResolutionPorts:
     identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]]
     render: cabc.Callable[[str, ExporterIdentity], cabc.Awaitable[ExportOutcome]]
     publications: Publications
-    discover: (
-        cabc.Callable[[RoadmapKey], cabc.Awaitable[tuple[str, ...] | None]] | None
-    ) = None
+    discover: cabc.Callable[[RoadmapKey], cabc.Awaitable[DocumentListing]] | None = None
 
     async def refresh(self, repository: str) -> Resolution:
         """Reuse the export for the resolved commit and binary, or replace it.
@@ -245,11 +221,11 @@ class ResolutionPorts:
         Returns
         -------
         RoadmapSource or None
-            The source, whose ``documents`` stay None until a listing succeeds.
+            The source, with a tuple only after a successful listing.
         """
         if source is None or self.discover is None:
             return source
-        if source.documents is None:
+        if isinstance(source.documents, ListingState):
             source = dc.replace(source, documents=await self.discover(key))
         return source
 
