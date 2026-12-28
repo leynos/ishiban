@@ -210,6 +210,7 @@ class RemoteCacheStore:
                 raise
             await self.discard()
             await self._open_and_apply_schema()
+        self.roadmap_access.finish_reset()
 
     async def _open_and_apply_schema(self) -> None:
         """Open the engine, verify ``schema_version``, and apply STRICT DDL.
@@ -250,7 +251,7 @@ class RemoteCacheStore:
 
     async def discard(self) -> None:
         """Close and delete a damaged cache, for ``initialize`` to recreate."""
-        self.roadmap_access.retire()
+        self.roadmap_access.begin_reset()
         await self.close()
         _remove_database_files(self.db_path)
         LOGGER.warning("Remote cache reset category=storage")

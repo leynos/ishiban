@@ -24,6 +24,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.studio_roadmap import RoadmapRead
+
 _WS = "ws-1"
 _API = "https://api.github.com"
 _NOW = "2026-12-11T21:00:00Z"
@@ -240,3 +242,62 @@ def test_retire_only_clears_the_target_repository() -> None:
     assert public.payload == {"markdown": "# Public"}, "Keep unrelated text."
     access.retire()
     assert public.payload is None, "An App change clears every repository."
+
+
+@pytest.mark.asyncio
+async def test_read_during_disposal_cannot_restore_the_old_snapshot(
+    seeded: RemoteCacheStore,
+) -> None:
+    """A read can resume after access checks while the old engine is closing."""
+    name = "leynos/secret"
+    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    github = support.scripted_github(support.head_frame(name=name))
+    close = seeded.close
+    replies: list[RoadmapRead] = []
+
+    async def interrupted_close() -> None:
+        """Run the pending request before disposal returns control to discard."""
+        replies.append(await reader.refresh(github, name, is_forced=False))
+        await close()
+
+    with mock.patch.object(seeded, "close", interrupted_close):
+        await seeded.discard()
+    await seeded.initialize()
+    assert replies[0].status == "unavailable", "Do not expose the old snapshot."
+    assert reader.recent(name) is None, "Recovery must not reuse the old text."
+    await support.link_repository(seeded, name)
+    fresh = support.scripted_github(
+        support.head_frame(support.SECOND_COMMIT, name=name),
+        support.roadmap_frame("# New", name=name),
+    )
+    result = await reader.refresh(fresh, name, is_forced=False)
+    assert result.document["markdown"] == "# New", "Read from the rebuilt cache."
+
+
+@pytest.mark.asyncio
+async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> None:
+    """A lookup that already read the row cannot publish after replacement."""
+    name = "leynos/secret"
+    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    github = support.scripted_github(support.head_frame(name=name))
+    lookup = SharedPublications.lookup
+
+    async def reset_after_lookup(
+        publications: SharedPublications, key: RoadmapKey
+    ) -> CachedRoadmap | None:
+        """Replace the engine before handing the lookup result to the worker.
+
+        Returns
+        -------
+        CachedRoadmap or None
+            The snapshot held by the interrupted read.
+        """
+        previous = await lookup(publications, key)
+        await seeded.discard()
+        await seeded.initialize()
+        return previous
+
+    with mock.patch.object(SharedPublications, "lookup", reset_after_lookup):
+        result = await reader.refresh(github, name, is_forced=False)
+    assert result.status == "unavailable", "An older engine cannot supply a reply."
+    assert reader.recent(name) is None, "Do not retain the discarded snapshot."

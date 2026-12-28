@@ -82,6 +82,16 @@ class RoadmapAccess:
         """Let the reader own the bounded cache and the lifetime of each read."""
         self._copies: weakref.WeakSet[RoadmapCopy] = weakref.WeakSet()
         self._purging: set[str | None] = set()
+        self._is_resetting = False
+
+    def begin_reset(self) -> None:
+        """Stop admission before any reset await, including sync cancellation."""
+        self._is_resetting = True
+        self.retire()
+
+    def finish_reset(self) -> None:
+        """Allow fresh registrations only after the replacement schema is ready."""
+        self._is_resetting = False
 
     def begin_roadmap_read(self, repository: str) -> RoadmapCopy:
         """Register a read before waiting for a slot, for example for a/b.
@@ -91,7 +101,9 @@ class RoadmapAccess:
         RoadmapCopy
             A pending copy whose access can end during any await.
         """
-        blocked = None in self._purging or repository in self._purging
+        blocked = (
+            self._is_resetting or None in self._purging or repository in self._purging
+        )
         copy = RoadmapCopy(repository, is_revoked=blocked)
         self._copies.add(copy)
         return copy

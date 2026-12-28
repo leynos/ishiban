@@ -1546,6 +1546,13 @@ serving. Restoring access cannot revive an old read, even if the installation
 changes twice during a single download. A failed transaction may leave the
 worker cold, which only costs another commit check.
 
+A damaged cache closes admission to roadmap reads before the service cancels
+outstanding syncs. Direct disposal closes admission too. The worker retires
+pending and cached copies immediately and refuses new ones during disposal,
+file removal and schema creation. Only successful schema initialization reopens
+admission. An old lookup that finishes later remains revoked, so a retry on the
+new engine cannot pick up a result from its predecessor.
+
 Mapsplice runs once per new cache key under the worker's roadmap lock. It is
 the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final

@@ -1,8 +1,7 @@
 """Coordinated read-through service for Ishiban Studio API endpoints.
 
-Owns lazy ``remote-cache.sqlite3`` initialization, single-flight sync
-coalescing, stale-while-error fallback, and ADR 0011 redacted diagnostics
-without mutating ``observatory.sqlite3`` or spawning write operations.
+Owns cache setup and recovery, single-flight sync, stale fallback and ADR 0011
+diagnostics. Never writes to ``observatory.sqlite3`` or upstream services.
 """
 
 import asyncio
@@ -87,6 +86,7 @@ class StudioService:
         async with self._init_lock:
             if self._initialized and self.cache.is_open_on(damaged):
                 self._initialized = False
+                self.cache.roadmap_access.begin_reset()
                 await self._flights.close()
                 await self.cache.discard()
         await self.initialize()
