@@ -69,6 +69,8 @@ exits. Open `/studio/sessions` to verify the empty selection and search.
 - [x] 2026-12-26. Served cached conversations without a provider slot, moved the
   turn and notice rules into `history-rules.ts`, and documented the duplication
   allowances.
+- [x] 2026-12-28. Checked the selected revision after the generation lookup,
+  isolated turn attribution from storage and tested permit isolation.
 
 ## Surprises & discoveries
 
@@ -115,6 +117,13 @@ Python tests and 274 Bun tests. After the review repairs of 2026-12-23,
 author and have no linked run. A simulated revision change during a read
 returned 409.
 
+The [hosted lint and test job][viewer-tests] passed at `48ef583e` after the
+cache and presentation changes. The diff against `1c7089b0` then spanned 89
+files and 5,972 added lines, exceeding both original tolerances. The December
+13 exception covered the earlier line count only. The subsequent confirmation
+regression test reproduced a stale reply when the journal advanced during the
+generation lookup. The final revision check rejects that reply.
+
 A manual Chromium check, recorded on 2026-12-12, showed two illustrative
 messages without horizontal overflow at 390 pixels. It has not been repeated
 since, and no screenshot was kept. The eight-entry worker cache deliberately
@@ -127,3 +136,16 @@ Recorded test evidence and the persistence boundary after implementation.
 2026-12-23: Recorded the milestones completed since 2026-12-12, the exception
 to the line tolerance, the owner-routing and turn-evidence decisions, and the
 repairs from review. Corrected the module that mounts the route.
+
+2026-12-24. Moved tooltip facts to `task-tooltip-facts.ts` and declared the
+Skylos entry points explicitly when the developers' guide exceeded its
+300,000-byte scan limit.
+
+2026-12-26. Checked the cache before waiting for a provider slot and moved the
+browser's presentation rules to `history-rules.ts`.
+
+2026-12-28. Moved retained-turn attribution and limits to `history_facts.py`,
+checked the revision after resolving the connection and verified that history
+leaves all four shared permits available.
+
+[viewer-tests]: https://github.com/leynos/ishiban/actions/runs/52121881040/job/161168405456

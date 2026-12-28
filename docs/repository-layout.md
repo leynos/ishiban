@@ -238,13 +238,13 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/session_history.py` reads bounded visible history for one selected
   session revision through its registered owner, with its own slots and
   deadline. `ishiban/history_cache.py` holds a few recent replies until they
-  expire. `ishiban/history_facts.py` holds the provider-neutral messages and
-  their checks, `ishiban/lody_history.py` runs and decodes the Lody command, and
-  `ishiban/session_conversations.py` joins retained turns to that history and
-  publishes it only while the selection still holds, and
-  `ishiban/session_history_api.py` maps each outcome to an HTTP response.
-  `ishiban/storage/turn_evidence.py` attaches its exact-ID turn lookups to
-  `Store` as `store.turn_evidence`, beside `store.enrichment`.
+  expire. `ishiban/history_facts.py` holds the provider-neutral messages, their
+  checks and the retained-turn attribution rules. `ishiban/lody_history.py`
+  runs and decodes the Lody command. `ishiban/session_conversations.py` joins
+  retained turns to that history and publishes it only while the selection
+  still holds, and `ishiban/session_history_api.py` maps each outcome to an
+  HTTP response. `ishiban/storage/turn_evidence.py` attaches its exact-ID turn
+  lookups to `Store` as `store.turn_evidence`, beside `store.enrichment`.
 - `src/ui/session-viewer/` holds the Sessions page: `viewer.tsx` lists the
   sessions, `history.tsx` renders one conversation, `history-frame.ts` builds
   its request and checks the reply, and `demo-history.ts` supplies Demo text.

@@ -16,6 +16,8 @@ from read_count_assertions import counted_reads
 from sqlalchemy.ext.asyncio import create_async_engine
 from storage_support import opened_store
 
+from ishiban.domain import Turn
+from ishiban.history_facts import attribute_turns, check_turn_scope
 from ishiban.storage.models import turns
 from ishiban.storage.turn_evidence import TurnEvidenceScope, read_turn_evidence
 from ishiban.turn_fields import encode_turn_fields
@@ -247,3 +249,39 @@ async def test_limited_lookups_name_their_limit(
     finally:
         await engine.dispose()
     assert evidence.limit == category, "Name why some IDs stay undecorated."
+
+
+@pytest.mark.parametrize(
+    ("wanted", "limit"),
+    [
+        (set(), "empty_scope"),
+        (set(map(str, range(250))), None),
+        (set(map(str, range(251))), "oversize"),
+        ({"é" * (BYTE_BUDGET // 2)}, None),
+        ({"é" * (BYTE_BUDGET // 2), "x"}, "oversize"),
+    ],
+    ids=["empty", "full-count", "over-count", "full-bytes", "over-bytes"],
+)
+def test_turn_scope_before_query(wanted: set[str], limit: str | None) -> None:
+    """The domain enforces both bounds before a repository is involved."""
+    rejected = check_turn_scope(wanted)
+    assert (rejected.limit if rejected else None) == limit, "Apply both ID budgets."
+
+
+def test_attribution_preserves_unique_ids_in_ambiguous_rows() -> None:
+    """An assistant collision does not hide a distinct user ID."""
+    first = Turn("a", "failed", assistant_turn_id="shared")
+    second = Turn("b", "completed", assistant_turn_id="shared")
+    evidence = attribute_turns({"a", "shared"}, (first, second), row_count=2)
+    assert evidence.facts == {"a": first}, "Keep only the unique requested ID."
+    assert evidence.undecorated == ["shared"], "Suppress the shared assistant."
+    assert evidence.limit == "ambiguous", "Name the conflicting rows."
+
+
+def test_incomplete_turn_selection_blocks_every_id() -> None:
+    """The sentinel row makes every match unsafe, even a unique one."""
+    candidates = [Turn(str(i), "failed", assistant_turn_id="shared") for i in range(5)]
+    evidence = attribute_turns({"0", "shared"}, candidates, row_count=len(candidates))
+    assert evidence.limit == "incomplete", "Five rows exceed the two-ID limit."
+    assert evidence.undecorated == ["0", "shared"], "Block both requested IDs."
+    assert not evidence.facts, "No attribution is safe after a partial lookup."

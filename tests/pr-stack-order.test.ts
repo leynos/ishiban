@@ -1,6 +1,6 @@
 /** @file Verify inspector heading selection against actual session PR identities. */
 import {expect, it} from 'bun:test';
-import {selectStackTop} from '../src/ui/pr-stack-order';
+import {pullRequestNumber, selectStackTop} from '../src/ui/pr-stack-order';
 import {
   AXINITE_DEPENDENT as dependent,
   AXINITE_DEPENDENT_FACTS as dependentFacts,
@@ -85,4 +85,14 @@ it('ignores invalid merge times and compares equal instants without textual prec
     [upper.url]: {...dependentFacts, mergedAt: '2026-11-10T12:00:00Z', baseRefName: 'main'}
   };
   expect(selectStackTop([lower, upper], equal)).toEqual(upper);
+});
+
+it.each([
+  ['pull/123/', '123'],
+  ['pull/123?tab=files', '123'],
+  ['pull/123#discussion', '123'],
+  ['pull/0', null],
+  ['issues/123', null]
+] as const)('extracts only positive PR numbers from %s', (path, expected) => {
+  expect(pullRequestNumber(`https://github.com/a/b/${path}`)).toBe(expected);
 });

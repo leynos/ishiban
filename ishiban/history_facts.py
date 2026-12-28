@@ -10,9 +10,13 @@ import typing as typ
 import msgspec
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban import domain
 
 MAX_HISTORY_ENTRIES = 250
+MAX_TURN_EVIDENCE_IDS = MAX_HISTORY_ENTRIES
+MAX_TURN_EVIDENCE_ID_BYTES = 2 * 1024 * 1024
 MAX_HISTORY_TEXT_BYTES = 256 * 1024
 
 
@@ -80,3 +84,61 @@ def is_valid_history(history: SessionHistory, external_id: str) -> bool:
     return all(
         len(entry.text.encode()) <= MAX_HISTORY_TEXT_BYTES for entry in history.entries
     )
+
+
+def check_turn_scope(wanted: set[str]) -> TurnEvidence | None:
+    """Reject an empty or oversized selection before touching the journal.
+
+    Returns
+    -------
+    TurnEvidence | None
+        For example, 251 distinct IDs leave every turn undecorated.
+    """
+    if not wanted:
+        return TurnEvidence({}, [], "empty_scope")
+    if len(wanted) > MAX_TURN_EVIDENCE_IDS or (
+        sum(len(turn_id.encode()) for turn_id in wanted) > MAX_TURN_EVIDENCE_ID_BYTES
+    ):
+        return TurnEvidence({}, sorted(wanted), "oversize")
+    return None
+
+
+def turn_row_budget(wanted: set[str]) -> int:
+    """Bound the rows needed to detect conflicting turn identities.
+
+    Returns
+    -------
+    int
+        For example, one requested ID allows two matching rows. A third
+        signals that the lookup cannot establish complete coverage.
+    """
+    return 2 * len(wanted)
+
+
+def attribute_turns(
+    wanted: set[str], candidates: cabc.Iterable[domain.Turn], *, row_count: int
+) -> TurnEvidence:
+    """Attribute each requested identity to at most one retained turn.
+
+    Pass the row count alongside lazy candidates so that an incomplete
+    selection can be discarded before decoding any potentially damaged row.
+
+    Returns
+    -------
+    TurnEvidence
+        For example, two turns sharing an assistant ID leave that ID
+        undecorated while their distinct user IDs remain eligible.
+    """
+    if row_count > turn_row_budget(wanted):
+        return TurnEvidence({}, sorted(wanted), "incomplete")
+    matches: dict[str, domain.Turn] = {}
+    ambiguous: set[str] = set()
+    for turn in candidates:
+        for turn_id in wanted.intersection((turn.user_turn_id, turn.assistant_turn_id)):
+            if turn_id in matches:
+                ambiguous.add(turn_id)
+            else:
+                matches[turn_id] = turn
+    for turn_id in ambiguous:
+        del matches[turn_id]
+    return TurnEvidence(matches, sorted(ambiguous), "ambiguous" if ambiguous else None)

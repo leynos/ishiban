@@ -119,6 +119,10 @@ class SessionHistoryReader:
             if rejected is not None:
                 return rejected
             key = await self._key(session_id, revision)
+            # Owner and generation reads can yield while the journal advances.
+            _, rejected = await self._select(session_id, revision)
+            if rejected is not None:
+                return rejected
         except StorageUnavailableError as error:
             self._events.history_failure(self.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, revision)

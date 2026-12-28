@@ -13,7 +13,12 @@ import typing as typ
 import sqlalchemy as sa
 
 from ishiban import domain
-from ishiban.history_facts import TurnEvidence
+from ishiban.history_facts import (
+    TurnEvidence,
+    attribute_turns,
+    check_turn_scope,
+    turn_row_budget,
+)
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.models import turns
 from ishiban.storage.serialization import decode_object
@@ -25,9 +30,6 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.engine import RowMapping
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-_MAX_TURN_EVIDENCE_IDS = 250
-_MAX_TURN_EVIDENCE_ID_BYTES = 2 * 1024 * 1024
-
 
 @dc.dataclass(frozen=True, slots=True)
 class TurnEvidenceScope:
@@ -36,21 +38,6 @@ class TurnEvidenceScope:
     workspace_id: str
     session_id: str
     revision: int
-
-
-def _exceeds_evidence_limits(wanted: set[str]) -> bool:
-    """Bound one lookup by its ID count and their combined UTF-8 size.
-
-    Returns
-    -------
-    bool
-        For example, 251 distinct IDs are too many for one lookup.
-    """
-    if len(wanted) > _MAX_TURN_EVIDENCE_IDS:
-        return True
-    return sum(len(turn_id.encode()) for turn_id in wanted) > (
-        _MAX_TURN_EVIDENCE_ID_BYTES
-    )
 
 
 async def read_turn_evidence(
@@ -66,48 +53,16 @@ async def read_turn_evidence(
         Bounded turn facts, the author IDs without any and the limit met.
     """
     wanted = {turn_id for turn_id in turn_ids if turn_id}
-    if not wanted:
-        return TurnEvidence({}, [], "empty_scope")
-    if _exceeds_evidence_limits(wanted):
-        return TurnEvidence({}, sorted(wanted), "oversize")
+    rejected = check_turn_scope(wanted)
+    if rejected is not None:
+        return rejected
     rows = (
         (await connection.execute(_turn_evidence_statement(scope, wanted)))
         .mappings()
         .all()
     )
-    if len(rows) > 2 * len(wanted):
-        return TurnEvidence({}, sorted(wanted), "incomplete")
-    matches, ambiguous = _unambiguous_turn_matches(rows, wanted)
-    return TurnEvidence(matches, ambiguous, "ambiguous" if ambiguous else None)
-
-
-def _unambiguous_turn_matches(
-    rows: cabc.Sequence[RowMapping], wanted: set[str]
-) -> tuple[dict[str, domain.Turn], list[str]]:
-    """Keep exact turn IDs only when one retained row supplies each ID.
-
-    Returns
-    -------
-    tuple[dict[str, domain.Turn], list[str]]
-        Turn facts and sorted IDs that matched multiple retained rows.
-    """
-    matches: dict[str, domain.Turn] = {}
-    ambiguous: set[str] = set()
-    for row in rows:
-        facts = _retained_turn_facts(row)
-        for turn_id in {row.user_turn_id, row.assistant_turn_id} & wanted:
-            if turn_id in matches:
-                ambiguous.add(turn_id)
-            else:
-                matches[turn_id] = facts
-    return (
-        {
-            turn_id: facts
-            for turn_id, facts in matches.items()
-            if turn_id not in ambiguous
-        },
-        sorted(ambiguous),
-    )
+    candidates = (_retained_turn_facts(row) for row in rows)
+    return attribute_turns(wanted, candidates, row_count=len(rows))
 
 
 def _turn_evidence_statement(
@@ -133,7 +88,7 @@ def _turn_evidence_statement(
             ),
         )
         .order_by(turns.c.last_event_id.desc(), turns.c.user_turn_id)
-        .limit(2 * len(wanted) + 1)
+        .limit(turn_row_budget(wanted) + 1)
     )
 
 
