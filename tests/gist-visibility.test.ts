@@ -1,6 +1,7 @@
 /** @file Check section visibility independently of the ledger and browser. */
 import {expect, it} from 'bun:test';
-import {filters, indexRoadmap, type Phase} from '../src/ui/gist/model';
+import type {Phase} from '../src/ui/gist/format';
+import {filters, indexRoadmap} from '../src/ui/gist/model';
 import {isPhaseShown, visibleSteps} from '../src/ui/gist/search-text';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 

@@ -17,8 +17,8 @@ from studio_support import LEAK_MARKER, linked_reader, studio_service
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import REMOTE_CACHE_FILENAME, RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import read_cached_issue_detail
 from ishiban.storage.remote_cache_schema import SCHEMA_VERSION
-from ishiban.studio_github import read_cached_issue_detail
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

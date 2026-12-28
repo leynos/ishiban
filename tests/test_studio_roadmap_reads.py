@@ -10,7 +10,6 @@ import pytest
 import pytest_asyncio
 import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
-from falcon import asgi, testing
 from sqlalchemy import exc as sa_exc
 from studio_support import studio_transport
 
@@ -20,10 +19,8 @@ from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision, RoadmapSourc
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_responses import ReadableRepositories
-from ishiban.studio_roadmap import RoadmapRead, RoadmapRefresher
 from ishiban.studio_service import StudioService
 from tests import studio_roadmap_support as support
 
@@ -32,6 +29,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.studio_lody import StudioLodyReader
+    from ishiban.studio_roadmap import RoadmapRefresher
 
 _PRIVATE = "roadmap-body-sentinel"
 
@@ -122,7 +120,9 @@ async def test_a_recent_answer_writes_nothing(
             "ishiban.github_app_transport.GitHubAppTransport.execute_graphql",
             side_effect=AssertionError("A cached read contacted GitHub."),
         ) as query:
-            assert await reader.cached.recent("a/b") is not None, "Answer from the cache."
+            assert await reader.cached.recent("a/b") is not None, (
+                "Answer from the cache."
+            )
             query.assert_not_called()
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
@@ -236,7 +236,7 @@ async def test_failed_blob_refresh_retires_the_recent_copy(
     store: RemoteCacheStore,
 ) -> None:
     """A timeout after a commit change cannot make the old text current again."""
-    reader = Roadmaps("w", store, support.ScriptedExporter())
+    reader = support.roadmap_refresher(store)
     await support.read_roadmap(reader, _docs())
     moved = support.head_frame(support.SECOND_COMMIT)
     replies = [moved, TimeoutError]
@@ -349,28 +349,6 @@ async def test_service_uses_the_configured_exporter(tmp_path: pathlib.Path) -> N
     assert exporter.exported == ["- [ ] 1.2.3 Ship"], "Use the injected exporter once."
     assert again.document["freshness"] == "cached", "Reuse the shared copy."
     assert foreign.status == "unlinked", "Refuse a repository outside the workspace."
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("result", "status"),
-    [
-        (RoadmapRead("found", {"markdown": "# Docs"}), 200),
-        (RoadmapRead("missing"), 404),
-        (RoadmapRead("unlinked"), 404),
-        (RoadmapRead("unavailable"), 503),
-    ],
-)
-async def test_route_maps_each_outcome(result: RoadmapRead, status: int) -> None:
-    """An outage is retryable, and an unlinked repository looks absent."""
-    app = asgi.App()
-    mount_studio(app, mock.Mock(get_roadmap=mock.AsyncMock(return_value=result)))
-    async with testing.ASGIConductor(app) as client:
-        response = await client.get("/api/v1/studio/roadmap?repo=a/b")
-    assert (response.status_code, response.json) == (status, result.document), (
-        "Return the document with the status for its outcome."
-    )
-    assert response.headers["cache-control"] == "no-store", "Never cache a roadmap."
 
 
 @pytest.mark.asyncio

@@ -4873,9 +4873,12 @@ that name and commit to the response as `refName` and `commitOid`.
 
 The reader has these parts:
 
-- `CachedRoadmaps.recent` is a query over the shared cache. It holds only the
-  exporter's identity, the publications of a revision and the workspace, so it
-  cannot reach GitHub. A `RoadmapRefresher` exposes it as `cached`.
+- `CachedRoadmaps.recent` reads shared publications without reaching GitHub.
+  `compose_roadmaps` supplies the workspace, exporter identity, publications
+  and a callback to register each read. A `RoadmapRefresher` exposes this query
+  as `cached`. Refresh and collection register before waiting for the lock.
+  Their writer checks the same registration before saving, so a purge or reset
+  can revoke both a pending write and its reply.
 - `RoadmapRefresher.refresh` and `collect` are the commands. They hold the
   reader's lock and call `ResolutionPorts.refresh`. The ports come from
   composition as a factory, because the transport, the revision and the start
@@ -4887,10 +4890,11 @@ The reader has these parts:
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
 - `ResolutionPorts.discover` is an optional port that lists the files beside a
-  roadmap. `compose_roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
-  only, because drafts use the default branch. `list_documents` gives
-  `GitHubRoadmaps.documents` five seconds. After a failure it logs a category
-  and returns `ListingState.FAILED`, so the roadmap stays available.
+  roadmap. `compose_roadmaps` binds it to `list_documents` for
+  `RoadmapRevision.HEAD` only, because drafts use the default branch.
+  `list_documents` gives `GitHubRoadmaps.documents` five seconds. After a
+  failure it logs a category and returns `ListingState.FAILED`, so the roadmap
+  stays available.
 - `RoadmapSource.documents` starts at `ListingState.NOT_LISTED`. A tuple, even
   an empty one, records a successful listing. Only tuples are persisted as
   JSON. Both other states map to SQL NULL and permit a later retry without
@@ -4931,17 +4935,18 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `failure_category` labels. `studio_roadmap.py` keeps only reuse, locking and
 logging.
 
-`studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
-performs no I/O. `architecture.toml` forbids the routes from importing it.
-`GitHubRoadmaps` in `studio_roadmap_reads.py` sends them for one refresh and
-records the quota each used. `REVISION_QUERIES` with `decode_revision` finds
-the commit behind the default branch, `main` or the latest release without
-downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
-that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB).
-`DIRECTORY_QUERY` with `decode_documents` lists the regular files in `docs`.
-`studio_execplan.py` reuses that query and its `Directory` type for its own
-directories. Every decoder rejects a partial response or one for another
-repository.
+The roadmap and ExecPlan readers share the directory query and response schema
+in `studio_github_directory.py`. `studio_roadmap_github.py` holds the GraphQL
+documents and their decoders, and performs no I/O. `architecture.toml` forbids
+the routes from importing it. `GitHubRoadmaps` in `studio_roadmap_reads.py`
+sends them for one refresh and records the quota each used. `REVISION_QUERIES`
+with `decode_revision` finds the commit behind the default branch, `main` or
+the latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
+then reads one path at that commit and refuses truncated text or more than
+`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the
+regular files in `docs`. `studio_execplan.py` reuses that query and its
+`Directory` type for its own directories. Every decoder rejects a partial
+response or one for another repository.
 
 ### Removing repository text
 

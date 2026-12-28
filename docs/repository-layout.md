@@ -13,10 +13,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues. `studio_github_selection.py` decides access and
   `studio_github.py` coordinates reconciliation. `studio_github_readers.py`
-  reads issues, `studio_github_responses.py` assembles responses and
-  `issue_prompt.py` extracts plans. `github_facts.py` defines the values that
-  they exchange with the cache, and `studio_payloads.py` formats cached records
-  for the browser.
+  decodes GraphQL into `IssueFacts` and `CommentFacts`.
+  `studio_github_responses.py` assembles responses and `issue_prompt.py`
+  extracts plans. `github_facts.py` defines the values that they exchange with
+  the cache, and `studio_payloads.py` formats cached records for the browser.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries. Issue
   upserts live in `remote_cache_issue_queries.py` and issue reads in

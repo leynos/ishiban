@@ -105,7 +105,9 @@ async def test_a_listing_without_an_answer_ends_at_its_deadline(
 
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
     with mock.patch.object(studio_roadmap, "LISTING_SECONDS", 0):
-        assert await studio_roadmap.list_documents(_wait, key) is ListingState.FAILED, "Give up."
+        assert await studio_roadmap.list_documents(_wait, key) is ListingState.FAILED, (
+            "Give up."
+        )
     message = "Studio document listing unavailable category=deadline"
     assert_warning_contract(caplog, [("ishiban.studio_roadmap", message)])
 

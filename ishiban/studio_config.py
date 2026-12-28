@@ -26,6 +26,7 @@ if typ.TYPE_CHECKING:
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_exporter import RoadmapExporter
     from ishiban.storage.remote_cache import RemoteCacheStore
+    from ishiban.storage.remote_cache_privacy import RoadmapCopy
     from ishiban.studio_lody import StudioLodyReader
 
 
@@ -91,7 +92,7 @@ def compose_roadmaps(
         return SharedPublications(store, now(), revision)
 
     def ports(
-        transport: GitHubAppTransport, revision: RoadmapRevision
+        transport: GitHubAppTransport, revision: RoadmapRevision, pending: RoadmapCopy
     ) -> ResolutionPorts:
         """Bind the resolution policy to this worker's adapters.
 
@@ -108,11 +109,16 @@ def compose_roadmaps(
             render=functools.partial(
                 exporter.export, directory=store.cache_directory / "tmp"
             ),
-            publications=publications(revision),
+            publications=SharedPublications(store, now(), revision, pending),
             discover=functools.partial(list_documents, github.documents)
             if revision is RoadmapRevision.HEAD
             else None,
         )
 
-    cached = CachedRoadmaps(config.workspace_id, exporter.identity, publications)
+    cached = CachedRoadmaps(
+        config.workspace_id,
+        exporter.identity,
+        store.roadmap_access.begin_roadmap_read,
+        publications,
+    )
     return RoadmapRefresher(cached, ports)

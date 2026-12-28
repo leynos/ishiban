@@ -6,8 +6,8 @@ Decoding returns plain facts. The remote cache decides how to store them.
 import json
 import typing as typ
 
-from ishiban.github_facts import CommentFacts, IssueFacts
 from ishiban import issue_prompt
+from ishiban.github_facts import CommentFacts, IssueFacts
 
 ISSUES_LIST_QUERY = """
 query($owner: String!, $name: String!) {
