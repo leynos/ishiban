@@ -20,7 +20,9 @@ from ishiban.event_log import LogQuery, LogUnavailableError
 from ishiban.observation import CataloguePage
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.task_ownership import cancel_and_reap
+from tests.studio_roadmap_support import link_repository
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -75,10 +77,29 @@ async def _published(cache_directory: pathlib.Path) -> list[str]:
     await reader.initialize()
     try:
         async with reader.engine.connect() as conn:
-            rows = await conn.execute(sa.text("SELECT repository FROM roadmap_exports"))
+            # Retirement writes a row before the blob and directory reads finish.
+            rows = await conn.execute(
+                sa.text(
+                    "SELECT repository FROM roadmap_exports "
+                    "WHERE file_path IS NOT NULL AND documents_json IS NOT NULL"
+                )
+            )
             return [str(name) for name in rows.scalars()]
     finally:
         await reader.close()
+
+
+@pytest.mark.asyncio
+async def test_retirement_is_not_a_publication(tmp_path: pathlib.Path) -> None:
+    """A commit change retires the old row before the new listing arrives."""
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    try:
+        await link_repository(cache)
+        await SharedPublications(cache, "2026-12-15T10:00:00Z").forget("a/b")
+        assert await _published(tmp_path) == [], "Wait for the document itself."
+    finally:
+        await cache.close()
 
 
 @pytest.mark.asyncio
@@ -104,8 +125,9 @@ async def test_one_worker_publishes_and_survives_reconnects(
         cli.collect_workspace(state, "leynos", options, workspace_id="ws-1")
     )
     try:
-        await _until(lambda: calls.count("/graphql") >= 2 and source.attempts == 1)
+        await _until(lambda: source.attempts == 1)
         await _wait_published(cache, ["leynos/ishiban"])
+        assert calls.count("/graphql") == 3, "Check the head, blob and directory once."
         reads = len(calls)
         pacing.reconnect.set()
         source.queue.put_nowait(None)
