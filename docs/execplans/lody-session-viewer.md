@@ -106,6 +106,13 @@ to avoid reading private conversation text on navigation alone.
   selection and the cache again once a slot is held. The second check costs up
   to three short journal reads and prevents a provider read that is no longer
   needed.
+- 2026-12-28. Retain the owner checks, bounded history cache and turn
+  attribution with their tests in this layer despite both size overruns.
+  Splitting off the checks would leave a viewer that could show another
+  provider's messages or attach evidence to the wrong turn. Of the 6,168 lines
+  added at `edcff731`, 3,225 were tests and 584 were documentation. This
+  exception covers the delivered scope and its review corrections. The provider
+  limits and explicit selection requirement still apply.
 
 ## Outcomes & retrospective
 
@@ -123,6 +130,13 @@ files and 5,972 added lines, exceeding both original tolerances. The December
 13 exception covered the earlier line count only. The subsequent confirmation
 regression test reproduced a stale reply when the journal advanced during the
 generation lookup. The final revision check rejects that reply.
+
+At `edcff731` against `83ea9f76`, the comparison covered 90 files.
+[CI](https://github.com/leynos/ishiban/actions/runs/52275670119) and
+[Act validation](https://github.com/leynos/ishiban/actions/runs/52275670127)
+passed. The local Python suite passed 2,646 tests and skipped 45. The isolation
+test failed when history used the shared semaphore and passed with its own two
+permits.
 
 A manual Chromium check, recorded on 2026-12-12, showed two illustrative
 messages without horizontal overflow at 390 pixels. It has not been repeated
