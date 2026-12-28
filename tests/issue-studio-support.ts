@@ -45,7 +45,10 @@ function catalogueFrame() {
         canUse: true,
         availability: {},
         capabilities: {},
-        quota: []
+        quota: [
+          {provider: 'codex', agentConfigId: 'c1', usedPercent: 100, exhausted: true, resetsAt: '2026-12-12T01:00:00Z'},
+          {provider: 'anthropic', usedPercent: 12.5}
+        ]
       }
     ],
     agentConfigs: [

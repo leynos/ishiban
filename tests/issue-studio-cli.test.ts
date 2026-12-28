@@ -50,7 +50,7 @@ describe('buildLodyCreateCommand (lody 0.118.1 GAP-004)', () => {
     expect(cmd).toContain("--local-project 'p1'");
     expect(cmd).toContain('--worktree');
     expect(cmd).toContain("--branch 'issue-104-studio'");
-    expect(cmd).toContain('--prompt-file -');
+    expect(cmd).toContain('--prompt-file - --json');
   });
 
   it('never emits --worktree for github-only or missing local projects', () => {
@@ -104,11 +104,8 @@ function commandWords(command: string): string[] {
 
 /** List option names in order, skipping quoted values that merely spell an option. */
 function commandOptions(command: string): string[] {
-  // Every value is quoted, so a title of `--branch` is a value, never a flag.
-  const words = commandWords(command);
-  const names: string[] = [];
-  for (let i = 0; i < words.length; i += words[i] === '--worktree' ? 1 : 2) names.push(words[i] ?? '');
-  return names;
+  // All operator values are quoted, even when the title itself is "--branch".
+  return commandWords(command).filter((word) => word.startsWith('--'));
 }
 
 type ParentedInput = Omit<Parameters<typeof buildLodyCreateCommand>[0], 'workspaceSlug'>;
@@ -161,7 +158,7 @@ describe('buildLodyCreateCommand with a parent session', () => {
         title: 'Child task',
         prompt: 'Continue.'
       });
-      expect(commandOptions(cmd)).toEqual(['--workspace', '--title', '--parent', '--prompt-file']);
+      expect(commandOptions(cmd)).toEqual(['--workspace', '--title', '--parent', '--prompt-file', '--json']);
       expect(cmd).toContain("--parent 'upstream-1'");
     });
   }
@@ -172,7 +169,7 @@ describe('buildLodyCreateCommand with a parent session', () => {
 });
 
 describe('buildLodyCreateCommand without a parent session', () => {
-  it('keeps the existing flags, byte for byte', () => {
+  it('requests JSON output and preserves the prompt on standard input', () => {
     const cmd = buildLodyCreateCommand({
       workspaceSlug: 'leynos',
       repository: 'leynos/ishiban',
@@ -182,7 +179,7 @@ describe('buildLodyCreateCommand without a parent session', () => {
     });
     expect(cmd).toBe(
       "lody session create --workspace 'leynos' --repo 'leynos/ishiban' --branch 'issue-104-studio' " +
-        "--title 'Child task' --prompt-file - <<'ISHIBAN_PROMPT'\nShip it.\nISHIBAN_PROMPT"
+        "--title 'Child task' --prompt-file - --json <<'ISHIBAN_PROMPT'\nShip it.\nISHIBAN_PROMPT"
     );
   });
 
@@ -194,6 +191,6 @@ describe('buildLodyCreateCommand without a parent session', () => {
       useWorktree: true,
       prompt: 'Ship it.'
     });
-    expect(commandOptions(cmd)).toEqual(['--workspace', '--local-project', '--worktree', '--prompt-file']);
+    expect(commandOptions(cmd)).toEqual(['--workspace', '--local-project', '--worktree', '--prompt-file', '--json']);
   });
 });

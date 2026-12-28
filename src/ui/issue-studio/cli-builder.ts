@@ -56,7 +56,7 @@ function promptDelimiter(prompt: string) {
  * @returns Copyable command with quoted standard input.
  * @example
  * buildLodyCreateCommand({workspaceSlug: 'leynos', repository: 'o/r', parent: 'p1', prompt: 'Go.'});
- * // lody session create --workspace 'leynos' --parent 'p1' --prompt-file - <<'ISHIBAN_PROMPT' ...
+ * // lody session create --workspace 'leynos' --parent 'p1' --prompt-file - --json <<'ISHIBAN_PROMPT' ...
  */
 export function buildLodyCreateCommand(input: Command) {
   const parts = ['lody session create'];
@@ -72,5 +72,5 @@ export function buildLodyCreateCommand(input: Command) {
   pushFlag(parts, 'parent', input.parent);
   if (input.mcpServers?.length) pushFlag(parts, 'mcp-server-ids', JSON.stringify(input.mcpServers));
   const delimiter = promptDelimiter(input.prompt);
-  return `${parts.join(' ')} --prompt-file - <<'${delimiter}'\n${input.prompt}\n${delimiter}`;
+  return `${parts.join(' ')} --prompt-file - --json <<'${delimiter}'\n${input.prompt}\n${delimiter}`;
 }

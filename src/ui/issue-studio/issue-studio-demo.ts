@@ -28,7 +28,7 @@ export const demoCatalogue: Catalogue = {
   freshness: 'cached',
   errorCategory: null,
   syncedAt: 'illustrative',
-  machines: [{machineId: 'desk', name: 'Studio desk', onlineStatus: 'online', canUse: true}],
+  machines: [{machineId: 'desk', name: 'Studio desk', onlineStatus: 'online', canUse: true, quota: []}],
   agentConfigs: [{agentConfigId: 'codex', name: 'Codex', machineId: 'desk'}],
   agentRoles: [{roleId: 'reviewer', name: 'Reviewer', machineId: 'desk'}],
   projects: [

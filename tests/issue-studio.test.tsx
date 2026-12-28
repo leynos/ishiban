@@ -42,6 +42,7 @@ describe('IssueStudio', () => {
     expect(screen.getByRole('heading', {name: /Issue → Prompt Studio/i})).toBeTruthy();
     expect(screen.getByText(/Read-only preview/i)).toBeTruthy();
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole('option', {name: 'Studio desk · online · quota unknown'})).toBeTruthy();
 
     const editor = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
     await user.type(editor, '\n\nCustom operator note');
@@ -50,6 +51,16 @@ describe('IssueStudio', () => {
 
     expect(editor.value).toContain('python-router');
     expect(editor.value).toContain('Custom operator note');
+  });
+
+  it('shows each quota window without treating an exhausted provider as a machine ban', async () => {
+    const {user} = renderLive();
+    const machine = await screen.findByRole('option', {
+      name: 'workstation-01 · online · codex exhausted · anthropic 12.5% used'
+    });
+    await user.selectOptions(screen.getByLabelText('Machine'), machine);
+    expect(screen.getByText(/^lody session create/).textContent).toContain("--machine 'm1'");
+    expect(screen.getByText(/codex-default .*2026-12-12T01:00:00Z/)).toBeTruthy();
   });
 
   it('keeps the chosen repository on refresh and rejects a foreign issue list', async () => {

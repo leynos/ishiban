@@ -62,8 +62,25 @@ interface AgentSettingsProps {
   setConfig: (value: string) => void;
   setModel: (value: string) => void;
 }
+type MachineQuota = Catalogue['machines'][number]['quota'][number];
+
+/** Show usage per window because a single provider can have several limits. */
+function quotaSummary(entry: MachineQuota) {
+  const isExhausted = entry.exhausted || entry.usedPercent >= 100;
+  const status = isExhausted ? 'exhausted' : `${entry.usedPercent}% used`;
+  return [entry.provider, entry.label, status].filter(Boolean).join(' ');
+}
+
+/** Identify each selected machine's limits by configuration and reset time when known. */
+function quotaDetail(entry: MachineQuota, configs: Catalogue['agentConfigs']) {
+  const config = configs.find((item) => item.agentConfigId === entry.agentConfigId);
+  const reset = entry.resetsAt ? `resets ${entry.resetsAt}` : '';
+  return [quotaSummary(entry), config?.name ?? entry.agentConfigId, reset].filter(Boolean).join(' · ');
+}
+
 /** Disable manual agent settings while a role supplies them. */
 function AgentSettings({resources, role, machine, config, model, setMachine, setConfig, setModel}: AgentSettingsProps) {
+  const quotas = resources.machines.find((item) => item.machineId === machine)?.quota;
   return (
     <fieldset disabled={!!role}>
       <label>
@@ -78,11 +95,12 @@ function AgentSettings({resources, role, machine, config, model, setMachine, set
           <option value="">Default machine</option>
           {resources.machines.map((item) => (
             <option key={item.machineId} disabled={!item.canUse} value={item.machineId}>
-              {item.name} · {item.onlineStatus}
+              {item.name} · {item.onlineStatus} · {item.quota.map(quotaSummary).join(' · ') || 'quota unknown'}
             </option>
           ))}
         </select>
       </label>
+      {quotas?.length ? <p>{quotas.map((entry) => quotaDetail(entry, resources.agentConfigs)).join(' / ')}</p> : null}
       <label>
         Agent config
         <select value={config} onChange={(e) => setConfig(e.target.value)}>

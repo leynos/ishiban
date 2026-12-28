@@ -235,23 +235,28 @@ Lody. **Observatory** returns to the board.
    Observatory. Copy work to keep before closing or reloading the page.
 4. Use **Copy prompt** for the text alone. For a command, choose an agent role
    or configure the machine, agent and model directly. A role overrides those
-   settings. Only a local project can use a worktree. **Parent session** lists
-   only sessions whose Lody identity is known in this workspace, so another
-   provider's sessions never appear. Child sessions never appear, because Lody
-   rejects nested children. A chosen parent replaces the work context. The
-   command then passes `--parent` and omits `--repo`, `--local-project`,
-   `--worktree` and `--branch`, because the new session reuses the parent's
-   repository, project and branch. **Project**, **Local worktree** and
-   **Branch** are disabled while a parent is chosen, and their earlier choices
-   return when the parent is cleared. The generated prompt also drops its
-   `Branch:` line, and Studio warns when a manual draft still has one. Machine,
-   agent and model settings are still sent, so Lody rejects a machine that
-   differs from the parent's. If a chosen parent disappears, choose it again.
-   Review the branch, parent session and complete command before using **Copy
-   CLI command**.
+   settings. **Machine** shows online status and each reported quota window.
+   Select a machine to see configuration names and reset times where available.
+   An exhausted provider may share a machine with other providers. An unknown
+   quota means Lody supplied no usage data. Only a local project can use a
+   worktree. **Parent session** lists only sessions whose Lody identity is
+   known in this workspace, so another provider's sessions never appear. Child
+   sessions never appear, because Lody rejects nested children. A chosen parent
+   replaces the work context. The command then passes `--parent` and omits
+   `--repo`, `--local-project`, `--worktree` and `--branch`, because the new
+   session reuses the parent's repository, project and branch. **Project**,
+   **Local worktree** and **Branch** are disabled while a parent is chosen, and
+   their earlier choices return when the parent is cleared. The generated
+   prompt also drops its `Branch:` line, and Studio warns when a manual draft
+   still has one. Machine, agent and model settings are still sent, so Lody
+   rejects a machine that differs from the parent's. If a chosen parent
+   disappears, choose it again. Review the branch, parent session and complete
+   command before using **Copy CLI command**.
 
 Studio never starts a session or changes an issue. Running a copied command
-creates a Lody session. Review all issue and comment text first.
+creates a Lody session. The command reads the prompt from standard input
+(`--prompt-file -`) and requests a JSON result (`--json`). Review all issue and
+comment text first.
 
 **Refresh data** requests new reads. A provider retry delay still applies. When
 a read fails, Studio can display a stale result with a diagnostic category. The

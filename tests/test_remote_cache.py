@@ -2,11 +2,14 @@
 
 import datetime as dt
 import hashlib
+import json
 import logging
 import sqlite3
 import typing as typ
+from pathlib import Path
 
 import pytest
+import pytest_asyncio
 import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
 from sqlalchemy.exc import IntegrityError
@@ -22,13 +25,15 @@ from ishiban.storage.remote_cache_schema import SCHEMA_VERSION
 from ishiban.storage.store import Store
 
 if typ.TYPE_CHECKING:
-    import pathlib
+    import collections.abc as cabc
+
+    from sqlalchemy.ext.asyncio import AsyncConnection
 
 
 _GITHUB = "https://api.github.com"
 
 
-def _sha256(path: pathlib.Path) -> str:
+def _sha256(path: Path) -> str:
     """Return hex SHA-256 digest for ``path``.
 
     Returns
@@ -71,7 +76,7 @@ def _seed_installation_and_repo(
 
 @pytest.mark.asyncio
 async def test_deleting_cache_preserves_state_and_recreates_schema(
-    tmp_path: pathlib.Path,
+    tmp_path: Path,
 ) -> None:
     """VER-001: Deleting XDG_CACHE_HOME leaves observatory state byte-identical."""
     state_dir = tmp_path / "state"
@@ -110,7 +115,7 @@ async def test_deleting_cache_preserves_state_and_recreates_schema(
 
 @pytest.mark.asyncio
 async def test_corrupt_cache_resets_automatically_and_logs_redacted_warning(
-    tmp_path: pathlib.Path,
+    tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """VER-001 negative control: corrupt SQLite header resets with fixed warning."""
@@ -135,65 +140,145 @@ async def test_corrupt_cache_resets_automatically_and_logs_redacted_warning(
     )
 
 
-@pytest.mark.parametrize(
-    ("bad_sql", "params"),
-    [
-        pytest.param(
-            "INSERT INTO sync_watermarks "
-            "(resource_kind, scope_key, fetched_at, expires_at, last_status) "
-            "VALUES ('bogus_kind', 'k', '2026-12-11T00:00:00Z', "
-            "'2026-12-11T01:00:00Z', 'ok')",
-            {},
-            id="invalid-watermark-resource-kind",
-        ),
-        pytest.param(
-            "INSERT INTO github_repositories "
-            "(github_host, repository, installation_id, access_status, is_private, "
-            "has_issues, fetched_at, last_accessed_at) "
-            "VALUES ('github.com', 'leynos/bad', NULL, 'accessible', 0, 1, "
-            "'2026-12-11T00:00:00Z', '2026-12-11T00:00:00Z')",
-            {},
-            id="accessible-repo-requires-installation",
-        ),
-        pytest.param(
-            "INSERT INTO github_issues "
-            "(github_host, repository, issue_number, node_id, title, state, url, "
-            "body_markdown, body_sha256, coderabbit_prompt_markdown, "
-            "coderabbit_comment_id, created_at, "
-            "updated_at, fetched_at, last_accessed_at) "
-            "VALUES ('github.com', 'leynos/ishiban', "
-            "1, 'I_1', 'T', 'open', 'https://x', "
-            "'body', 'sha', 'prompt', NULL, '2026-12-11T00:00:00Z', "
-            "'2026-12-11T00:00:00Z', '2026-12-11T00:00:00Z', '2026-12-11T00:00:00Z')",
-            {},
-            id="coderabbit-prompt-requires-comment-id",
-        ),
-        pytest.param(
-            "INSERT INTO lody_projects "
-            "(workspace_id, project_id, name, kind, fetched_at) "
-            "VALUES ('ws-1', 'p1', 'proj', 'gitlab', '2026-12-11T00:00:00Z')",
-            {},
-            id="invalid-lody-project-kind",
-        ),
-    ],
+_FIXTURES = Path(__file__).parent / "fixtures"
+_ROWS: dict[str, dict[str, int | str | None]] = json.loads(
+    (_FIXTURES / "remote-cache-witnesses.json").read_text(encoding="utf-8")
 )
-@pytest.mark.asyncio
-async def test_strict_schema_constraints_reject_malformed_rows(
-    tmp_path: pathlib.Path,
-    bad_sql: str,
-    params: dict[str, object],
-) -> None:
-    """VER-002: Every STRICT/CHECK/FK constraint rejects invalid rows."""
+_TABLES = {
+    name: sa.table(name, *(sa.column(key) for key in row))
+    for name, row in _ROWS.items()
+}
+
+
+@pytest_asyncio.fixture
+async def populated_cache(
+    tmp_path: Path,
+) -> cabc.AsyncIterator[AsyncConnection]:
+    """Provide a valid witness for each constraint, with parents inserted first.
+
+    Yields
+    ------
+    AsyncConnection
+        One transaction isolated from other tests.
+    """
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     try:
         async with cache.engine.begin() as conn:
-            await conn.run_sync(_seed_installation_and_repo)
-        with pytest.raises((IntegrityError, sqlite3.IntegrityError)):
-            async with cache.engine.begin() as conn:
-                await conn.execute(sa.text(bad_sql), params)
+            for name, row in _ROWS.items():
+                await conn.execute(_TABLES[name].insert(), row)
+            yield conn
     finally:
         await cache.close()
+
+
+@pytest.mark.parametrize("name", _ROWS)
+@pytest.mark.asyncio
+async def test_strict_column_constraints(
+    populated_cache: AsyncConnection, name: str
+) -> None:
+    """BLOBs cannot be losslessly coerced to either TEXT or INTEGER."""
+    table = _TABLES[name]
+    for column, value in _ROWS[name].items():
+        kind = "INTEGER" if isinstance(value, int) else "TEXT"
+        with pytest.raises(IntegrityError, match=f"cannot store BLOB value in {kind}"):
+            await populated_cache.execute(table.update().values({column: b"x"}))
+
+
+# Other nullable columns already have NULL witnesses in the fixture.
+_OPTIONAL = {
+    "sync_watermarks": {"last_error_category"},
+    "github_app_installations": {"rest_remaining", "graphql_remaining"},
+    "github_repositories": {"installation_id", "github_repo_id"},
+    "github_issues": {"coderabbit_comment_id", "coderabbit_prompt_markdown"},
+}
+
+
+@pytest.mark.parametrize("name", _ROWS)
+@pytest.mark.asyncio
+async def test_not_null_constraints(
+    populated_cache: AsyncConnection, name: str
+) -> None:
+    """Every required column rejects NULL even when it has a default."""
+    for column, value in _ROWS[name].items():
+        if value is None or column in _OPTIONAL.get(name, set()):
+            continue
+        with pytest.raises(IntegrityError, match="NOT NULL constraint failed"):
+            await populated_cache.execute(_TABLES[name].update().values({column: None}))
+
+
+_CHECKS = json.loads(
+    (_FIXTURES / "remote-cache-checks.json").read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize(
+    ("constraint", "change"),
+    [
+        *(("CHECK", tuple(case)) for case in _CHECKS),
+        ("FOREIGN KEY", ("github_repositories", "installation_id", 2)),
+        ("FOREIGN KEY", ("workspace_repositories", "repository", "owner/missing")),
+        ("FOREIGN KEY", ("github_issues", "repository", "owner/missing")),
+        ("FOREIGN KEY", ("github_issue_comments", "issue_number", 2)),
+    ],
+)
+@pytest.mark.asyncio
+async def test_update_constraints(
+    populated_cache: AsyncConnection,
+    constraint: str,
+    change: tuple[str, str, int | str | None],
+) -> None:
+    """VER-002: a foreign-key error must not mask a missing CHECK or vice versa."""
+    name, column, invalid = change
+    with pytest.raises(IntegrityError, match=f"{constraint} constraint failed"):
+        await populated_cache.execute(_TABLES[name].update().values({column: invalid}))
+
+
+@pytest.mark.parametrize("name", _ROWS)
+@pytest.mark.asyncio
+async def test_primary_key_constraints(
+    populated_cache: AsyncConnection, name: str
+) -> None:
+    """Change each alternate key so that only the primary key collides."""
+    overrides = {
+        "github_app_installations": {"account_login": "other"},
+        "github_issues": {"node_id": "I_2"},
+    }
+    duplicate = _ROWS[name] | overrides.get(name, {})
+    with pytest.raises(IntegrityError, match="UNIQUE constraint failed"):
+        await populated_cache.execute(_TABLES[name].insert(), duplicate)
+
+
+@pytest.mark.parametrize(
+    ("name", "column"),
+    [
+        ("github_app_installations", "installation_id"),
+        ("github_issues", "issue_number"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_unique_constraints(
+    populated_cache: AsyncConnection, name: str, column: str
+) -> None:
+    """A different primary key cannot reuse an account or issue node."""
+    duplicate = _ROWS[name] | {column: 2}
+    with pytest.raises(IntegrityError, match="UNIQUE constraint failed"):
+        await populated_cache.execute(_TABLES[name].insert(), duplicate)
+
+
+@pytest.mark.asyncio
+async def test_delete_constraints(populated_cache: AsyncConnection) -> None:
+    """Restrict installation removal until repository removal cascades."""
+    installations = _TABLES["github_app_installations"]
+    with pytest.raises(IntegrityError, match="FOREIGN KEY constraint failed"):
+        await populated_cache.execute(installations.delete())
+    await populated_cache.execute(_TABLES["github_repositories"].delete())
+    for name in ("workspace_repositories", "github_issues", "github_issue_comments"):
+        count = await populated_cache.scalar(
+            sa.select(sa.func.count()).select_from(_TABLES[name])
+        )
+        assert count == 0, f"Repository deletion must cascade to {name}."
+    await populated_cache.execute(installations.delete())
 
 
 @pytest.mark.asyncio
@@ -203,7 +288,7 @@ async def test_strict_schema_constraints_reject_malformed_rows(
     ids=["app", "host"],
 )
 async def test_identity_change_purges_cached_private_repo_issues(
-    tmp_path: pathlib.Path,
+    tmp_path: Path,
     identity: tuple[int, str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -273,7 +358,7 @@ def test_truncate_utf8_bytes_preserves_valid_utf8_boundaries() -> None:
 
 @pytest.mark.asyncio
 async def test_busy_cache_is_never_discarded(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Transient contention must not unlink an existing SQLite file."""
     cache = RemoteCacheStore(tmp_path)

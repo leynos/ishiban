@@ -29,7 +29,7 @@ it.skipIf(!isBrowserEnabled)(
       expect(command).toStartWith("lody session create --workspace 'demo' --repo 'paper/observatory'");
       expect(command).toContain("--branch 'issue-41-add-a-repository-activity-filter'");
       expect(command).toContain("--title '#41 Add a repository activity filter'");
-      expect(command).toEndWith(`--prompt-file - <<'ISHIBAN_PROMPT'\n${draft}\nISHIBAN_PROMPT`);
+      expect(command).toEndWith(`--prompt-file - --json <<'ISHIBAN_PROMPT'\n${draft}\nISHIBAN_PROMPT`);
 
       await browser('click', 'nav a[href="/"]');
       expect(await browser('get', 'url')).toBe(server.url.href);

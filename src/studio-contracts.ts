@@ -20,10 +20,27 @@ export const Repositories = S.Struct({
     })
   )
 });
+const machineQuota = S.Struct({
+  provider: S.String,
+  agentConfigId: S.optional(nullable),
+  label: S.optional(nullable),
+  usedPercent: S.Finite.check(S.isGreaterThanOrEqualTo(0)),
+  exhausted: S.optional(S.Boolean),
+  resetsAt: S.optional(nullable)
+});
+const machineQuotas = S.Array(machineQuota);
 export const Catalogues = S.Struct({
   ...meta,
   workspaceId: S.String,
-  machines: S.Array(S.Struct({machineId: S.String, name: S.String, onlineStatus: S.String, canUse: S.Boolean})),
+  machines: S.Array(
+    S.Struct({
+      machineId: S.String,
+      name: S.String,
+      onlineStatus: S.String,
+      canUse: S.Boolean,
+      quota: machineQuotas
+    })
+  ),
   agentConfigs: S.Array(S.Struct({agentConfigId: S.String, name: S.String, machineId: nullable})),
   agentRoles: S.Array(S.Struct({roleId: S.String, name: S.String, machineId: nullable})),
   projects: S.Array(
