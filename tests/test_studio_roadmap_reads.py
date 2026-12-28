@@ -216,11 +216,13 @@ async def test_failed_blob_refresh_retires_the_recent_copy(
     reader = Roadmaps("w", store, support.ScriptedExporter())
     await support.read_roadmap(reader, _docs())
     moved = support.head_frame(support.SECOND_COMMIT)
-    replies = [moved, TimeoutError, moved, support.roadmap_frame("# Updated")]
+    replies = [moved, TimeoutError]
     github = mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=replies))
     failed = await support.read_roadmap(reader, github, refresh=True)
     assert failed.status == "unavailable", "Report the failed download."
-    retried = await support.read_roadmap(reader, github)
+    retried = await support.read_roadmap(
+        reader, _docs("# Updated", support.SECOND_COMMIT)
+    )
     assert retried.document["markdown"] == "# Updated", "Retry the new commit."
     assert retried.document["freshness"] == "refreshed", "Replace the old copy."
 
