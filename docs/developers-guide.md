@@ -2547,7 +2547,7 @@ Apply the [route rules](#enrichment-command-and-query-boundaries) when testing
 a cache miss. Keep provider calls separate from cache reads and response
 assembly.
 
-- `mount_studio` in `ishiban/studio_api.py` registers the four GET routes
+- `mount_studio` in `ishiban/studio_api.py` registers the Studio GET routes
   against one service. The caller closes the service at shutdown.
 - `read_cached_issue_detail` in `ishiban/studio_github_detail.py` reads the
   issue, comments and extracted prompt without contacting GitHub.

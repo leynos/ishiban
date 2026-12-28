@@ -125,6 +125,8 @@ class Roadmaps:
         async with self._lock:
             if not is_forced and (recent := self.recent(repository)) is not None:
                 return recent
+            # Even a failed download can follow a confirmed change of commit.
+            self._recent.pop(repository, None)
             try:
                 resolved = await self._ports(transport).refresh(repository)
             except _READ_ERRORS as error:
@@ -135,8 +137,6 @@ class Roadmaps:
                     failure_category(error),
                 )
                 return RoadmapRead("unavailable")
-            # A superseded copy must not return on the next unforced read.
-            self._recent.pop(repository, None)
             if resolved.source is None:
                 LOGGER.debug("Studio roadmap read outcome=absent")
                 return RoadmapRead("missing")

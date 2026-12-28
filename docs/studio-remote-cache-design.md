@@ -200,12 +200,12 @@ Device Flow disabled) authenticating strictly as an **app installation**
   purge also drops the issue watermarks and ETags, so issues are fetched again
   when access returns. Each check covers every cached repository, including
   those no longer linked to a workspace, so a later link cannot restore purged
-  access. A roadmap read that was in progress when access ended cannot store its
-  text afterwards. Until a private repository's access is proven, an issue sync
-  reports `not_installed` and stores neither issues nor an ETag. If the
+  access. A roadmap read that was in progress when access ended cannot store
+  its text afterwards. Until a private repository's access is proven, an issue
+  sync reports `not_installed` and stores neither issues nor an ETag. If the
   repository row is missing, the writer cannot establish public visibility or
-  private access. It refuses both detail writes and list replacements, even
-  for an empty list.
+  private access. It refuses both detail writes and list replacements, even for
+  an empty list.
 
   Issue detail, comments and their success watermark commit together. Only an
   explicit GitHub answer that an issue is missing permits a 404 for a linked
@@ -1513,9 +1513,10 @@ existing caches as section 4 describes.
 exporter through ports. `Roadmaps.recent` answers from the worker-local copy
 without effects, and `Roadmaps.refresh` performs the check. Both return a
 `RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. A refresh always
-drops the previous worker-local copy, so a superseded document cannot return
-after a transient export failure. A missing `mapsplice` is not an outage: the
-read succeeds with Markdown and no export.
+drops the previous worker-local copy before checking GitHub. If the download
+times out after a commit change, the next ordinary read retries the check. A
+transient export failure also leaves no worker-local copy. When `mapsplice` is
+missing, the read succeeds with Markdown and no export.
 
 The earlier schema listing, diagram and bounds table predate this addition. The
 strict `roadmap_exports` table in `ishiban/storage/remote_cache_schema.py` uses
@@ -1525,9 +1526,9 @@ either all present or all absent. Export JSON is optional. The one-mebibyte
 input and four-mebibyte output bounds apply per row.
 
 The read-through exception in ADR 0009 covers roadmap reads. A first visit can
-populate disposable state without a separate refresh. The import boundaries in
-[PR #176](https://github.com/leynos/ishiban/pull/176) address adapter wiring
-independently of this behaviour.
+populate disposable state without a separate refresh. Separate query and
+command types for roadmap reads, along with the adapter wiring, are deferred to
+[PR #176](https://github.com/leynos/ishiban/pull/176).
 
 Rows for private repositories follow the same access rules as cached issues. A
 change of App ID deletes every private row, and an installation sync that no
