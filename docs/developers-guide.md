@@ -782,7 +782,11 @@ Build `CollectorPolls` once for each collector and keep it across generations.
 A new pacer for each generation would let every reconnect start a read early. In
 `source_workers.build_worker`, pass the primary's pacer to every peer. Keep its
 `poll_lock` from admission through completion, even during a slow permit wait.
-This also shares the pause across providers.
+The pacer's `PollSelection` compares one scan from each active generation. Use
+it only for quiet polls. Submit the scan under the lock, then release the lock
+before awaiting the choice so peers can submit theirs. Leaving the
+participation scope on disconnect or storage failure withdraws that provider
+and releases any peers that were waiting for it.
 
 Every CLI process that a poll starts needs its own slot. A poll that confirms a
 contradiction starts a second process, so wrap that reader in

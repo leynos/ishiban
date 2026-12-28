@@ -1134,7 +1134,7 @@ snapshots; newer execution evidence still replaces it.
 ### Checks on quiet sessions
 
 The collector asks Lody about a session on its own only when the session has
-been quiet. Each provider has its own queue. All providers share the same pace.
+been quiet. All attached providers share the same order and pace.
 
 - A session joins after ten minutes without an update or a check. The session
   that has waited longest goes first, after any finished turn that is ready for
