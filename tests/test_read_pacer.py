@@ -215,3 +215,56 @@ async def test_withdrawal_releases_waiting_provider(
             raise failure
         assert pending.done(), "The missing provider no longer holds the slot."
         assert await pending == session, "Withdrawal completes the comparison."
+
+
+@pytest.mark.asyncio
+@given(
+    ages=st.lists(st.integers(900, 90_000), min_size=4, max_size=4, unique=True),
+    ends=st.lists(st.integers(0, 90), min_size=4, max_size=4, unique=True),
+    providers=st.permutations([0, 1, 2, 3]),
+)
+async def test_each_provider_gets_its_own_polls_in_global_order(
+    ages: list[int], ends: list[int], providers: list[int]
+) -> None:
+    """Vary submission order independently of quiet ages and turn deadlines."""
+    time = VirtualTime(now=150)
+    selection = time.pacer().selection
+    queues = [quiet_queue.QuietQueue() for _ in providers]
+    ordinary = _session(PollKind.ACTIVITY)
+    prompt = dc.replace(
+        _session(PollKind.BACKGROUND),
+        session_id="finished",
+        activity=dc.replace(ordinary.activity, turn="done"),
+        has_finished_turn=True,
+    )
+    expected = [(index, prompt) for index in sorted(providers, key=ends.__getitem__)]
+    expected.extend(
+        (index, ordinary)
+        for index in sorted(providers, key=ages.__getitem__, reverse=True)
+    )
+    with contextlib.ExitStack() as stack:
+        for index in providers:
+            queue = queues[index]
+            stack.enter_context(selection.participating(queue, lambda: time.now))
+            # Ages describe the first shared slot. Seed each queue earlier,
+            # when its finished turn was first seen.
+            age_at_scan = ages[index] - (time.now - ends[index])
+            queue.replace(
+                [ordinary, prompt],
+                now=ends[index],
+                quiet_for=lambda session, age=age_at_scan: (
+                    age if session == ordinary else 0
+                ),
+            )
+        for owner, session in expected:
+            choices = {
+                index: selection.submit(queues[index], time.now) for index in providers
+            }
+            winners = {
+                index: selected
+                for index, choice in choices.items()
+                if (selected := await choice) is not None
+            }
+            assert winners == {owner: session}, "Only the owning reader may poll."
+            queues[owner].finish(session.session_id, PollOutcome.SETTLED, now=time.now)
+            await time.sleep(READ_INTERVAL_SECONDS)
