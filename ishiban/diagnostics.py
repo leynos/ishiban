@@ -78,10 +78,9 @@ class LoggerSink(typ.Protocol):
         ...
 
 
-# The collector reconciliation and enrichment sweep summaries are cumulative
-# and identity-free, so they are useful at INFO; every other logger reports
-# warnings. Both preserve the levels the standard-library loggers used before
-# adoption.
+# INFO keeps collector summaries and recovery transitions visible. In
+# particular, event_log_api reports recovery once after a read failure.
+# Other governed loggers start at WARNING to keep routine reads quiet.
 #
 # Name every Ishiban logger here, whichever command reaches it. ``collect`` and
 # ``serve`` both apply this policy. An unnamed logger keeps Femtologging's own

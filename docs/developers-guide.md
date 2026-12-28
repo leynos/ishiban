@@ -3860,7 +3860,9 @@ Design constraints that must hold:
   `tests/diagnostic_drain.py` repeats a timed-out flush and fails the test
   after ten seconds, because an incomplete capture could satisfy an assertion
   that expects no record. A test that attaches its own handler must pass
-  `flush_handlers` to `drain` itself.
+  `flush_handlers` to `drain` itself. The fixture owns `capture_diagnostics`.
+  Only the isolation test opens it directly to exercise two consecutive capture
+  lifetimes on one worker.
 
 ### Lookup and recency diagnostic contract
 

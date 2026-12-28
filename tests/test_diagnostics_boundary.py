@@ -1,13 +1,18 @@
 """Prove the Femtologging boundary's ownership, levels and handler lifecycle."""
 
 import logging
-import time
+import threading
+import typing as typ
 from unittest import mock
 
+import conftest
 import pytest
 from diagnostic_drain import drain
 
 from ishiban import diagnostics
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 COLLECTOR = "ishiban.collector"
 
@@ -87,29 +92,68 @@ def test_at_level_bridge_restores_levels_after_the_block(
 @pytest.fixture
 def slow_capture(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> pytest.LogCaptureFixture:
-    """Delay delivery long enough to lose a record that is not drained.
+) -> cabc.Iterator[pytest.LogCaptureFixture]:
+    """Hold the dispatch worker until the bridge starts draining.
 
-    Returns
-    -------
+    Yields
+    ------
     pytest.LogCaptureFixture
-        Capture whose handler lags behind the caller.
+        Capture with a pending record released only by the drain.
     """
     handle = caplog.handler.handle
+    pending = threading.Event()
+    release = threading.Event()
 
     def slowly(record: logging.LogRecord) -> bool | logging.LogRecord:
-        """Wait before delegating to the capture handler.
+        """Hold the record until the test reaches a capture boundary.
 
         Returns
         -------
         bool or logging.LogRecord
-            The wrapped handler's result.
+            The handler result, or False if the drain never arrived.
         """
-        time.sleep(0.05)
+        pending.set()
+        if not release.wait(10):
+            return False  # A missing drain must fail the delivery assertion.
         return handle(record)
 
-    monkeypatch.setattr(caplog.handler, "handle", slowly)
-    return caplog
+    def release_and_drain(flush: cabc.Callable[[], bool]) -> None:
+        """Prove a raw read would miss the queued record before releasing it."""
+        assert pending.wait(5), "The worker must have received the probe."
+        if not release.is_set():
+            assert not caplog.handler.records, "An undrained read misses the probe."
+            release.set()
+        drain(flush)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(caplog.handler, "handle", slowly)
+        patch.setattr(conftest, "drain", release_and_drain)
+        try:
+            yield caplog
+        finally:
+            release.set()
+
+
+def test_capture_cases_are_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Drive two bridge lifetimes in order, even when xdist splits the suite."""
+    first, second = (
+        mock.Mock(spec=pytest.LogCaptureFixture),
+        mock.Mock(spec=pytest.LogCaptureFixture),
+    )
+    logger = diagnostics.get_logger(COLLECTOR)
+    for capture in (first, second):
+        capture.handler = logging.NullHandler()
+        capture.handler.handle = mock.Mock(return_value=True)
+        with (
+            monkeypatch.context() as patch,
+            conftest.capture_diagnostics(capture, patch),
+        ):
+            capture.set_level(logging.ERROR, logger=COLLECTOR)
+            assert logger.level == "ERROR", "Each case can change the level."
+            logger.error("probe")
+        assert logger.level == "INFO", "Teardown restores the collector policy."
+    first.handler.handle.assert_called_once()
+    second.handler.handle.assert_called_once()
 
 
 def test_level_block_delivers_records_before_returning(
