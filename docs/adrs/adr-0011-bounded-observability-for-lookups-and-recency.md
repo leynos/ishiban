@@ -30,7 +30,8 @@ below are unchanged.
 
 See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary),
 the [owner read amendment](#2026-12-20-owner-read-outcomes), and the
-[roadmap summary amendment](#2026-12-27-roadmap-summary-diagnostics).
+[roadmap summary amendment](#2026-12-27-roadmap-summary-diagnostics). See also
+the [event log amendment](#2026-12-28-event-log-schema-changes).
 
 ## Date
 
@@ -755,6 +756,13 @@ When the repository reader cannot decode a non-empty stored export,
 `Roadmap summary unavailable category=malformed_export`. The picker keeps the
 fallback label for that repository and omits its totals, ready tasks, and
 graph. The warning contains neither the repository name nor the export.
+
+### 2026-12-28: Event log schema changes
+
+Before replacing an incompatible index, `ishiban.collector_log` records
+`operation=event_log.index outcome=rebuilding` at INFO. The two integers
+`old_version` and `new_version` explain why a replay began. SQLite reports zero
+for a fresh database. Opening a matching index emits no rebuild record.
 
 ## References
 

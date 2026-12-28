@@ -23,6 +23,7 @@ import msgspec
 import sqlalchemy as sa
 from sqlalchemy.exc import SQLAlchemyError
 
+from ishiban import diagnostics
 from ishiban.event_log import Evidence, LatestTurn, LogIndexError, Observation
 from ishiban.log_wording import describe
 from ishiban.storage.database import (
@@ -53,6 +54,7 @@ _OCCURRENCES: dict[str, Occurrence] = {
 }
 # Raise the version when the tables change. An older index is built again.
 _VERSION = 1
+_LOGGER = diagnostics.get_logger("ishiban.collector_log")
 _SCHEMA = (
     "CREATE TABLE IF NOT EXISTS progress (workspace TEXT PRIMARY KEY, cursor INTEGER)",
     """CREATE TABLE IF NOT EXISTS states (
@@ -157,6 +159,10 @@ class LogWriter:
             return
         version = (await db.exec_driver_sql("PRAGMA user_version")).scalar()
         if version != _VERSION:
+            _LOGGER.info(
+                f"operation=event_log.index outcome=rebuilding old_version={version} "
+                f"new_version={_VERSION}"
+            )
             for table in ("progress", "states", "entries", "words"):
                 await db.exec_driver_sql(f"DROP TABLE IF EXISTS {table}")
             self._indexed = None
