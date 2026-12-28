@@ -6,6 +6,10 @@ never writes to GitHub, Lody or the observation journal. Its event cursor
 is private to this process, so a restart always rechecks the current head.
 ``cli.collect_workspace`` enters ``roadmap_worker`` once as a workspace
 companion, outside the observer's reconnect loop.
+
+Discovery and cache recovery share this loop because replacing the cache
+invalidates the checkpoints that drive the next discovery pass. The worker
+clears them before trusting another access decision.
 """
 
 import asyncio
