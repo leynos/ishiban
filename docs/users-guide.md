@@ -239,7 +239,9 @@ Lody. **Observatory** returns to the board.
    Select a machine to see configuration names and reset times where available.
    An exhausted provider may share a machine with other providers. An unknown
    quota means Lody supplied no usage data. Only a local project can use a
-   worktree. **Parent session** lists only sessions whose Lody identity is
+   worktree. Clearing **Branch** removes the branch from the generated prompt
+   and command. Studio keeps a manual draft intact and warns if it still names
+   a branch. **Parent session** lists only sessions whose Lody identity is
    known in this workspace, so another provider's sessions never appear. Child
    sessions never appear, because Lody rejects nested children. A chosen parent
    replaces the work context. The command then passes `--parent` and omits

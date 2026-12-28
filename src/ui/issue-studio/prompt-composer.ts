@@ -95,9 +95,7 @@ interface RecipeOptions {
 export function promptBranchMismatch(prompt: string, branch: string | null) {
   const match = /^Branch:[ \t]*(.*)$/m.exec(prompt);
   if (!match) return false;
-  if (branch === null) return Boolean(match[1]?.trim());
-  const expected = branch.trim();
-  if (!expected) return false;
+  const expected = branch?.trim() ?? '';
   return match[1]?.trim() !== expected;
 }
 /** Prefer server-side Markdown cleanup. Offline examples can supply a plan separately. */
@@ -115,10 +113,10 @@ function issueSections(issue: StudioIssueInput, options: RecipeOptions) {
     sections.push(`Roadmap: ${issue.roadmapAnchors.join(', ')}`);
   return sections;
 }
-/** Name the repository, and the branch unless a parent session supplies it. */
+/** Only an untouched branch field inherits the suggestion. */
 function workContext(repository: string, branch: string | null | undefined, suggestion: string) {
-  if (branch === null) return `Repository: ${repository}`;
-  return `Repository: ${repository}\nBranch: ${branch?.trim() || suggestion}`;
+  const selected = branch === undefined ? suggestion : branch?.trim();
+  return selected ? `Repository: ${repository}\nBranch: ${selected}` : `Repository: ${repository}`;
 }
 /**
  * Compile a single task or a same-repository bundle with one closing reference per issue.

@@ -52,6 +52,7 @@ function useParent(parents: readonly CommandParent[]) {
 function BranchWarning({draft, branch}: {draft: string | null; branch: string | null}) {
   if (draft === null || !promptBranchMismatch(draft, branch)) return null;
   if (branch === null) return <p role="status">Draft names a branch, but a child session uses its parent's branch.</p>;
+  if (!branch.trim()) return <p role="status">Draft names a branch, but the command specifies no branch.</p>;
   return <p role="status">Draft branch does not match command branch ({branch.trim()}).</p>;
 }
 /**

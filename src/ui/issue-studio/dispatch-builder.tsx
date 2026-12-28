@@ -200,7 +200,7 @@ export function DispatchBuilder({
     parent: parent.externalId,
     project,
     useWorktree: worktree,
-    branch,
+    branch: branch.trim(),
     title,
     mcpServers: servers
   });

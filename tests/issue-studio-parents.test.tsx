@@ -203,3 +203,25 @@ it('warns when a manual draft names a branch that a child session will not use',
   await user.selectOptions(parentSelect(), 'public');
   expect(screen.getByText(/uses its parent's branch/).getAttribute('role')).toBe('status');
 });
+
+it.each(['', '   '])('omits a cleared branch %j from both generated outputs', async (value) => {
+  const user = userEvent.setup();
+  render(composer([]));
+  await user.clear(branchField());
+  if (value) await user.type(branchField(), value);
+  const command = preview();
+  expect(command).not.toContain('--branch');
+  expect(command).not.toContain('Branch:');
+});
+
+it('keeps a manual branch instruction and warns when the command branch is cleared', async () => {
+  const user = userEvent.setup();
+  render(composer([]));
+  const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
+  await user.type(prompt, ' More.');
+  const draft = prompt.value;
+  await user.clear(branchField());
+  expect(prompt.value).toBe(draft);
+  expect(preview()).not.toContain('--branch');
+  expect(screen.getByText(/command specifies no branch/).getAttribute('role')).toBe('status');
+});
