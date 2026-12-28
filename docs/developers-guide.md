@@ -4125,6 +4125,10 @@ skips each document over 300,000 bytes, which includes this guide, and stops
 after 2,000,000 bytes in total. Do not rely on that rescue. If a method that
 the code reaches is reported, add an exact entry point with its caller.
 
+Falcon dispatches `SessionActivityResource.on_get` dynamically. Both routes call
+`ishiban.activity_api._activity_session_id` to validate the session ID, so
+Skylos needs that exact entry point.
+
 Collector enrichment reaches `EnrichmentSweepExecutor.run_sweep` and
 `create_readers` through `CollectorEnricher._executor`; the sweep gives its
 counted workers to `run_bounded_workers`, and `opened_reader_ports` receives
@@ -4405,8 +4409,19 @@ composer. Shell quoting stays in `cli-builder.ts`.
 
 ## Roadmap backend
 
-Two flows serve the Roadmap page. `architecture.toml` keeps the rules of each
-free of adapters.
+Hecate checks five groups in `architecture.toml`. Each group can import its own
+members. The following list gives the permitted external edges.
+
+- `roadmap_facts` covers `roadmap_context`, `roadmap_examples`,
+  `roadmap_profile` and `roadmap_resolution`. These can import `codec`.
+- `templates` contains Jinja2 and PyYAML and has no outgoing edges.
+- `prompt_rendering` covers `roadmap_documents` and `roadmap_render`. Both can
+  use `roadmap_facts`, `templates` and `codec`.
+- `prompt_bank` lets `roadmap_bank` use `prompt_rendering`, `roadmap_facts`
+  and `codec`. The editor works with portable documents, so the bank uses the
+  document functions to preserve the profile body across edits.
+- `prompt_files` lets `roadmap_files` use `roadmap_facts`. Only the file
+  adapter needs to know where the documents live.
 
 ### Reading a roadmap
 

@@ -105,7 +105,7 @@ def read_bank(store: BankStore, repository: str) -> dict[str, object]:
 def save_bank(
     store: BankStore, repository: str, update: SaveProfile | SaveTemplate
 ) -> dict[str, object]:
-    """Write one document if nothing changed since ``update.revision`` was read.
+    """Check the revision and write one document under the per-store lock.
 
     The check and the write share the caller's worker thread, so cancelling the
     request cannot separate them. The lock belongs to this store object, so an

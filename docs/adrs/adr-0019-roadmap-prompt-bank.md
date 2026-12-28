@@ -32,6 +32,15 @@ shares it between requests. A read or a conditional save holds that lock from
 the first read to the last write. Two instances over the same root would not
 exclude each other, so do not create a second one in the worker.
 
+The bank edits documents. Its revision includes the exact profile text, so even
+an edit to a comment or to the spacing must invalidate a stale editor. Passing
+only parsed settings through the port would lose that evidence. Both the
+in-memory store and the file adapter therefore exchange source text.
+`roadmap_bank` coordinates the edit and uses `roadmap_documents` to parse and
+format the header. `roadmap_profile` applies the selection rules to structured
+settings. The API decodes the tagged save request before entering the store
+lock. The tags distinguish a template edit from a profile edit.
+
 The browser owns the choice of task. It outlines the Markdown itself when no
 export is available, and sends the selected task as data with each preview. The
 worker checks the task's number and limits, but does not compare the task with

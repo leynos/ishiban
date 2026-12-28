@@ -65,9 +65,9 @@ function sectionFrom(match: RegExpExecArray): Section {
     intro: ''
   };
 }
-/** A block ends at the next text that is no deeper than its task. */
-function endsBlock({line}: SourceRow, indent: number) {
-  return line.trim() !== '' && textColumn(line) <= indent;
+/** A lazy continuation still belongs to its task, even at the left margin. */
+function endsBlock({line, place}: SourceRow, indent: number) {
+  return place !== 'wrapped' && line.trim() !== '' && textColumn(line) <= indent;
 }
 /** Include child bullets and blank lines until the next sibling. */
 function blockFrom(rows: SourceRow[], start: number, {line}: SourceRow) {

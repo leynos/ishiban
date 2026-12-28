@@ -74,3 +74,45 @@ it.each([
   const source = ['## 1. Foundation', ...example, '- [ ] 1.1.1 Ship'].join('\n');
   expect(outline(source)[0]?.section).toBe('1. Foundation');
 });
+
+it.each(['    ## Notes', '\t## Notes'])('ends a task paragraph at the item heading %j', (heading) => {
+  const lines = ['- [ ] 1.1.1 Ship', heading, '      Requires 9.9.9', '  - Requires 1.1.0'];
+  const [task] = outline(lines.join('\n'));
+  expect(task?.requires).toEqual(['1.1.0']);
+  expect(task?.lines).toEqual(lines);
+});
+
+it.each([
+  ['at the root', ['~~~', '    ~~~', '- [ ] 9.9.9 Example', '~~~'], ['1.1.1']],
+  [
+    'in an item',
+    ['- Notes', '  ~~~', '      ~~~', '  - [ ] 9.9.9 Example', '     ~~~', '  - [ ] 1.1.0 Prep'],
+    ['1.1.0', '1.1.1']
+  ]
+])('measures closing fence indentation %s', (_where, lines, expected) => {
+  const tasks = outline([...lines, '- [ ] 1.1.1 Ship'].join('\n'));
+  expect(tasks.map((task) => task.anchor)).toEqual(expected);
+});
+
+it.each([
+  ['an item', ['- Notes', '  ~~~', '  Example text', '']],
+  ['a nested item', ['- Notes', '  - More', '    ~~~', '', '    - [ ] 9.9.9 Example']]
+])('ends an unclosed fence at the next sibling after %s', (_where, example) => {
+  expect(outline([...example, '- [ ] 1.1.1 Ship'].join('\n')).map((task) => task.anchor)).toEqual(['1.1.1']);
+});
+
+it('keeps a wrapped checkbox in the paragraph that owns its prerequisite', () => {
+  expect(requirements('      - [ ] illustrative text', '        Requires 1.1.0')).toEqual(['1.1.0']);
+});
+
+it('retains lazy continuation until a heading or sibling interrupts the paragraph', () => {
+  const lines = ['- [ ] 1.1.1 Ship', 'Requires 1.1.0'];
+  const tasks = outline([...lines, '## Next', '- [ ] 1.1.2 Build', '- [ ] 1.1.3 Release'].join('\n'));
+  expect(tasks[0]?.lines).toEqual(lines);
+  expect(tasks[0]?.requires).toEqual(['1.1.0']);
+  expect(tasks.map((task) => task.anchor)).toEqual(['1.1.1', '1.1.2', '1.1.3']);
+});
+
+it('keeps a lazy continuation of a nested checkbox out of parent prerequisites', () => {
+  expect(requirements('  - [ ] nested', 'Requires 9.9.9', '  - Requires 1.1.0')).toEqual(['1.1.0']);
+});

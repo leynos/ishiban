@@ -17,17 +17,29 @@ interface Clause {
   text: string;
 }
 
-/** Read a line's fence marker, which cannot open a fence from code or wrapped text. */
-function fenceMarker({fence, place, line}: {fence: string; place: Place; line: string}): string | undefined {
-  if (!fence && startsNothing.has(place)) return undefined;
-  return /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+interface Fence {
+  marker: string;
+  column: number;
+  place: Place;
 }
 
-/** A shorter fence cannot close a longer example. */
-function nextFence({fence, marker, line}: {fence: string; marker: string | undefined; line: string}) {
-  if (!fence) return marker ?? '';
-  if (!marker?.startsWith(fence)) return fence;
-  return marker === line.trim() ? '' : fence;
+/** A marker inside indented code or wrapped prose cannot start a fence. */
+function openingFence({line, place, column}: {line: string; place: Place; column: number}): Fence | undefined {
+  if (startsNothing.has(place)) return undefined;
+  const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+  return marker ? {marker, column, place} : undefined;
+}
+
+/** An empty line stays in a fenced item even when the source has no padding. */
+function insideContainer(line: string, fence: Fence): boolean {
+  return !line.trim() || textColumn(line) >= fence.column;
+}
+
+/** A closing run must match its opener and sit within three columns of the container. */
+function closesFence(line: string, fence: Fence): boolean {
+  if (textColumn(line) - fence.column > 3) return false;
+  const run = line.trim();
+  return run.startsWith(fence.marker) && /^(?:~+|`+)$/.test(run);
 }
 
 /**
@@ -39,25 +51,31 @@ function nextFence({fence, marker, line}: {fence: string; marker: string | undef
  */
 export function* sourceLines({markdown}: {markdown: string}): Generator<SourceRow> {
   const placeOf = trackIndentation();
-  let fence = '';
-  let place: Place = 'root';
+  let fence: Fence | undefined;
   for (const line of markdown.split(/\r?\n/)) {
-    if (!fence) place = placeOf(line);
-    const marker = fenceMarker({fence, place, line});
-    yield {line, literal: Boolean(fence || marker) || place === 'code', place};
-    fence = nextFence({fence, marker, line});
+    // Blank lines stay inside the fence. A dedent ends the containing item
+    // and the same line can immediately start a sibling task or another fence.
+    if (fence && insideContainer(line, fence)) {
+      yield {line, literal: true, place: fence.place};
+      if (closesFence(line, fence)) fence = undefined;
+      continue;
+    }
+    const {place, column} = placeOf(line);
+    fence = openingFence({line, place, column});
+    yield {line, literal: Boolean(fence) || place === 'code', place};
   }
 }
 
 /** Resume parent content only when a nonblank line returns to its indentation. */
 function returnsToParent({row, nestedIndent}: {row: SourceRow; nestedIndent: number | null}): boolean {
-  if (nestedIndent === null || !row.line.trim()) return false;
+  if (nestedIndent === null || row.place === 'wrapped') return false;
+  if (!row.line.trim()) return false;
   return textColumn(row.line) <= nestedIndent;
 }
 
 /** A root checkbox begins the task; subsequent checkboxes own their content. */
 function startsNested({row, index}: {row: SourceRow; index: number}): boolean {
-  if (index === 0) return false;
+  if (index === 0 || row.place === 'wrapped') return false;
   return nestedCheckbox.test(row.line);
 }
 

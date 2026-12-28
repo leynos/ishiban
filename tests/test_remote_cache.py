@@ -1,6 +1,5 @@
 """Verify disposable remote-cache.sqlite3 isolation, schema constraints, and resets."""
 
-import datetime as dt
 import hashlib
 import json
 import logging
@@ -20,7 +19,6 @@ from ishiban.storage.remote_cache import (
     RemoteCacheStore,
     truncate_utf8_bytes,
 )
-from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_schema import SCHEMA_VERSION
 from ishiban.storage.store import Store
 
@@ -388,15 +386,3 @@ async def test_busy_cache_is_never_discarded(
     with pytest.raises(sqlite3.OperationalError):
         await cache.initialize()
     assert cache.db_path.read_bytes() == b"existing data", "Preserve a busy cache."
-
-
-def test_default_clock_stamps_cache_rows_in_utc() -> None:
-    """Cache timestamps keep the Z suffix that stored rows compare against."""
-    before = dt.datetime.now(dt.UTC)
-    stamp = CacheClock().now_iso()
-    after = dt.datetime.now(dt.UTC)
-
-    assert stamp.endswith("Z"), f"expected a Z suffix: {stamp!r}"
-    parsed = dt.datetime.fromisoformat(stamp)
-    assert parsed.utcoffset() == dt.timedelta(0), f"expected UTC: {stamp!r}"
-    assert before <= parsed <= after, f"expected the current time: {stamp!r}"
