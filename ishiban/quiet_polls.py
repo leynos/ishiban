@@ -128,19 +128,24 @@ class QuietPoller:
         task, whose owner reports it.
         """
         while True:
-            await self.pacer.wait_ready()
-            has_polled = False
             try:
-                await self.unsaved.save(ports.record)
-                report = await self._poll_next(ports)
-                if report is not None:
-                    ports.report(report)
-                    await self.unsaved.save(ports.record)
-                    has_polled = True
+                with self.pacer.selection.participating(self.queue, self.pacer.clock):
+                    await self._participate(ports)
             except StorageUnavailableError:
                 ports.storage_retry()
-            if not has_polled:
                 await self.pacer.sleep(READ_INTERVAL_SECONDS)
+
+    async def _participate(self, ports: PollPorts) -> None:
+        """Offer each successful scan until a storage failure or disconnect."""
+        while True:
+            await self.pacer.wait_ready()
+            await self.unsaved.save(ports.record)
+            report = await self._poll_next(ports)
+            if report is None:
+                await self.pacer.sleep(READ_INTERVAL_SECONDS)
+            else:
+                ports.report(report)
+                await self.unsaved.save(ports.record)
 
     async def _poll_next(self, ports: PollPorts) -> PollReport | None:
         """Scan, then read the first due session if the slot is still free.
@@ -150,20 +155,20 @@ class QuietPoller:
         PollReport or None
             None when no session is due or admission was lost.
         """
-        found = await ports.scan()
         clock = self.pacer.clock
-        self.queue.replace(
-            found.sessions,
-            now=clock(),
-            quiet_for=lambda session: quiet_seconds(session, found.now_ms),
-        )
-        session = self.queue.next_due(clock())
+        async with self.pacer.poll_lock:
+            await self.pacer.wait_ready()
+            found = await ports.scan()
+            self.queue.replace(
+                found.sessions,
+                now=clock(),
+                quiet_for=lambda session: quiet_seconds(session, found.now_ms),
+            )
+            choice = self.pacer.selection.submit(self.queue, clock())
+        session = await choice
         if session is None:
             return None
         async with self.pacer.poll_lock:
-            # Keep the next waiting provider ahead of a busy loop that would
-            # otherwise claim every slot when its own read finishes.
-            await self.pacer.wait_ready()
             if not self.pacer.try_start():
                 return None
             started_at = clock()

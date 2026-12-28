@@ -435,11 +435,16 @@ members, its rotation and its two workers.
 
 ### 2026-12-28. Share the pace across attached providers
 
-Each provider keeps its own queue and observer generation. The primary and peer
-workers share one `ReadPacer` and one pause. The worker with the next slot
-holds the poll lock until its read finishes, including the wait for a process
-permit and any separately paced idle confirmation. This prevents overlapping
-reads even when a provider takes longer than ten seconds. A slow provider can
+Primary and peer workers share one order, one `ReadPacer` and one pause. Keep
+each provider's timers in its own `QuietQueue` so identical session IDs cannot
+overwrite each other. When a read slot opens, compare the earliest due turn
+across active providers, then the oldest ordinary wait. This requires a scan
+from each participating generation and can delay a read behind a slow scan. A
+disconnect or storage failure withdraws the provider from that comparison. Only
+the winning generation uses its readers. The worker with the next slot holds
+the poll lock until its read finishes, including the wait for a process permit
+and any separately paced idle confirmation. This prevents overlapping reads
+even when a provider takes longer than ten seconds. A slow provider can
 therefore delay other providers' polls. Live events are not delayed.
 
 Select peer capabilities by provider instance and upstream workspace. Reject

@@ -259,15 +259,8 @@ class QuietQueue:
 
     >>> idle = SessionActivity(state="idle", turn=None, last_message_at=None)
     >>> queue = QuietQueue()
-    >>> queue.replace(
-    ...     [
-    ...         QuietSession(
-    ...             session_id="s1", activity=idle, kind=PollKind.BACKGROUND
-    ...         )
-    ...     ],
-    ...     now=0.0,
-    ...     quiet_for=lambda _: 0.0,
-    ... )
+    >>> session = QuietSession(session_id="s1", activity=idle, kind=PollKind.BACKGROUND)
+    >>> queue.replace([session], now=0.0, quiet_for=lambda _: 0.0)
     >>> queue.next_due(599.0) is None
     True
     >>> queue.next_due(600.0).session_id
@@ -342,18 +335,28 @@ class QuietQueue:
             The earliest finished turn, else the session that has waited
             longest, else None.
         """
-        prompt = [
-            (entry.prompt_at, key)
+        rank = self.priority(now)
+        return self._entries[rank[2]].session if rank else None
+
+    def priority(self, now: float) -> tuple[int, float, str] | None:
+        """Rank a provider's best candidate against all other providers.
+
+        Returns
+        -------
+        tuple or None
+            Prompt checks sort before ordinary waits, then by time and ID.
+        """
+        prompts = (
+            (0, entry.prompt_at, key)
             for key, entry in self._entries.items()
             if entry.prompt_at is not None and entry.is_prompt_due(now)
-        ]
-        quiet = [
-            (entry.waiting_since, key)
+        )
+        ordinary = (
+            (1, entry.waiting_since, key)
             for key, entry in self._entries.items()
             if entry.is_quiet_due(now)
-        ]
-        chosen = prompt or quiet
-        return self._entries[min(chosen)[1]].session if chosen else None
+        )
+        return min(prompts, default=None) or min(ordinary, default=None)
 
     def wait_seconds(self, session_id: str) -> float:
         """Report the quiet time that a session needs before its next poll.

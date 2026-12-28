@@ -1,6 +1,7 @@
 """Verify the promised timings, and what a collector restart forgets."""
 
 import asyncio
+import contextlib
 import dataclasses as dc
 import typing as typ
 from unittest import mock
@@ -15,6 +16,7 @@ from test_source_read_admission import _source
 
 from ishiban import background_policy, quiet_polls, quiet_queue, read_pacer
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.domain import StorageUnavailableError
 from ishiban.quiet_polls import (
     RATE_LIMIT_PAUSE_SECONDS,
     PollPorts,
@@ -124,3 +126,92 @@ async def test_primary_and_peer_share_one_pace_and_pause(tmp_path: Path) -> None
         assert starts == [10.0, 35.0], "Count from the previous read's completion."
         second.note_rate_limit()
         assert first.pacer.is_paused, "Pause the whole collector."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finished", [True, False], ids=["turn", "oldest"])
+async def test_selection_compares_providers_at_the_slot(*, finished: bool) -> None:
+    """A peer can outrank the first waiter, even with the same session ID."""
+    time = VirtualTime()
+    pacer = time.pacer()
+    first, peer = QuietPoller(pacer), QuietPoller(pacer)
+    ordinary = dc.replace(_session(PollKind.ACTIVITY), changed_at=100_000)
+    candidate = dc.replace(ordinary, changed_at=0)
+    if finished:
+        candidate = dc.replace(
+            ordinary,
+            kind=PollKind.BACKGROUND,
+            activity=dc.replace(ordinary.activity, turn="done"),
+            has_finished_turn=True,
+            changed_at=980_000,
+        )
+    peer.queue.replace(
+        [candidate], now=0, quiet_for=lambda _: 1000 if not finished else 0
+    )
+    winner: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+
+    def ports(session: QuietSession, name: str) -> PollPorts:
+        """Build a provider that stops at its first read.
+
+        Returns
+        -------
+        PollPorts
+            A scan and a read owned by this provider.
+        """
+
+        async def read(_selected: QuietSession) -> PollOutcome:
+            """Record the winner and hold its permit until cancellation.
+
+            Returns
+            -------
+            PollOutcome
+                A settled answer if released.
+            """
+            winner.set_result(name)
+            await asyncio.Event().wait()
+            return PollOutcome.SETTLED
+
+        return PollPorts(
+            mock.AsyncMock(return_value=QuietScan([session], 1_000_000)),
+            read,
+            mock.AsyncMock(),
+            mock.AsyncMock(),
+        )
+
+    time.now = 55
+    async with asyncio.TaskGroup() as group:
+        async with pacer.poll_lock:
+            tasks = [
+                group.create_task(first.run(ports(ordinary, "primary"))),
+                group.create_task(peer.run(ports(candidate, "peer"))),
+            ]
+            await time.sleep(0)
+            time.now = 61
+        async with asyncio.timeout(3):
+            selected = await winner
+        for task in tasks:
+            task.cancel()
+    assert selected == "peer", "Compare every provider when the slot opens."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [asyncio.CancelledError, StorageUnavailableError])
+async def test_withdrawal_releases_waiting_provider(
+    failure: type[BaseException],
+) -> None:
+    """A missing scan cannot block a live peer after its provider leaves."""
+    time = VirtualTime()
+    selection = time.pacer().selection
+    active, leaving = quiet_queue.QuietQueue(), quiet_queue.QuietQueue()
+    session = _session(PollKind.ACTIVITY)
+    active.replace([session], now=0, quiet_for=lambda _: 900)
+    with selection.participating(active, lambda: time.now):
+        with (
+            contextlib.suppress(failure),
+            selection.participating(leaving, lambda: time.now),
+        ):
+            pending = selection.submit(active, time.now)
+            assert not pending.done(), "The peer has not submitted a scan."
+            raise failure
+        assert pending.done(), "The missing provider no longer holds the slot."
+        assert await pending == session, "Withdrawal completes the comparison."

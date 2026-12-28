@@ -14,6 +14,7 @@ own CLI process.
 """
 
 import asyncio
+import contextlib
 import dataclasses as dc
 import time
 import typing as typ
@@ -21,7 +22,73 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.quiet_queue import QuietQueue, QuietSession
+
 READ_INTERVAL_SECONDS = 10.0
+
+
+class PollSelection:
+    """Compare one scan from each active generation at the shared read slot.
+
+    Only the chosen worker receives a session, so readers, cancellation and
+    persistence remain with their original generation.
+    """
+
+    def __init__(self) -> None:
+        """Start without any providers or outstanding scans."""
+        self._active: set[QuietQueue] = set()
+        self._offers: dict[QuietQueue, asyncio.Future[QuietSession | None]] = {}
+
+    @contextlib.contextmanager
+    def participating(
+        self, queue: QuietQueue, clock: cabc.Callable[[], float]
+    ) -> cabc.Iterator[None]:
+        """Withdraw a disconnected or unavailable provider before choosing.
+
+        Yields
+        ------
+        None
+            The generation participates until cancellation or storage failure.
+        """
+        self._active.add(queue)
+        try:
+            yield
+        finally:
+            self._active.remove(queue)
+            self._offers.pop(queue, None)
+            self._choose(clock())
+
+    def submit(
+        self, queue: QuietQueue, now: float
+    ) -> asyncio.Future[QuietSession | None]:
+        """Publish one scan without holding the poll lock while peers scan.
+
+        Returns
+        -------
+        asyncio.Future
+            The selected session for its owner, or None for other providers.
+        """
+        answer: asyncio.Future[QuietSession | None] = (
+            asyncio.get_running_loop().create_future()
+        )
+        self._offers[queue] = answer
+        self._choose(now)
+        return answer
+
+    def _choose(self, now: float) -> None:
+        """Resolve the round once every remaining provider has contributed."""
+        if not self._offers or self._active.difference(self._offers):
+            return
+        ranks = {
+            queue: rank
+            for queue, answer in self._offers.items()
+            if not answer.cancelled() and (rank := queue.priority(now)) is not None
+        }
+        winner = min(ranks, key=ranks.__getitem__, default=None)
+        for queue, answer in self._offers.items():
+            if not answer.cancelled():
+                answer.set_result(queue.next_due(now) if queue is winner else None)
+        self._offers.clear()
 
 
 @dc.dataclass(slots=True)
@@ -42,6 +109,7 @@ class ReadPacer:
     # Hold this from admission through completion, including follow-on reads.
     # A slow permit wait can otherwise outlast the next provider's interval.
     poll_lock: asyncio.Lock = dc.field(default_factory=asyncio.Lock, init=False)
+    selection: PollSelection = dc.field(default_factory=PollSelection, init=False)
     _ready_at: float = dc.field(init=False)
     _paused_until: float = dc.field(init=False)
 
