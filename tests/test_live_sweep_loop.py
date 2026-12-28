@@ -87,9 +87,8 @@ def _assert_owner_routing(factory: mock.Mock, collector: observation.Collector) 
         tracker=collector.background_tasks,
         routing=sweeper.routing,
     )
-    assert sweeper.owner_reads is not None, "Bind owner reads at construction."
     assert sweeper.routing is not None, "Bind the ownership policy."
-    assert sweeper.routing.owner_reads is sweeper.owner_reads, "Share the reader."
+    assert sweeper.routing.owner_reads is not None, "Bind the provider readers."
 
 
 @pytest.mark.asyncio
@@ -143,7 +142,8 @@ async def test_ready_collector_owns_and_reaps_native_poll_task(
             """
             assert session_id == "s1", "Poll the quiet session."
             assert owner_reads is not None, "The generation must supply its readers."
-            assert owner_reads is not sweeper.owner_reads, (
+            assert sweeper.routing is not None, "Bind native routing."
+            assert owner_reads is not sweeper.routing.owner_reads, (
                 "Give the native probe this generation's private binding."
             )
             polled.set()

@@ -58,9 +58,10 @@ async def test_a_peers_final_unknown_answer_ends_its_polls(
         scope = await provider_sweep(reads, public)
         assert scope is not None, "Admit the live peer."
         route = ProviderEnrichment(scope, mock.Mock())
-        outcome = await route.activity(UnknownActivityCandidate(public, 0))
+        result = await route.activity(UnknownActivityCandidate(public, 0))
     reader.assert_awaited_once()
-    assert outcome == expected, "Only a synced answer is final."
+    assert result.outcome == expected, "Only a synced answer is final."
+    assert result.commits == 0, "Unknown activity cannot supply a new state."
 
 
 def test_an_idle_confirmation_waits_for_its_own_slot() -> None:

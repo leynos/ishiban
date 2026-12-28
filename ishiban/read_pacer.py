@@ -39,6 +39,9 @@ class ReadPacer:
 
     clock: cabc.Callable[[], float] = time.monotonic
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    # Hold this from admission through completion, including follow-on reads.
+    # A slow permit wait can otherwise outlast the next provider's interval.
+    poll_lock: asyncio.Lock = dc.field(default_factory=asyncio.Lock, init=False)
     _ready_at: float = dc.field(init=False)
     _paused_until: float = dc.field(init=False)
 

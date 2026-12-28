@@ -15,6 +15,9 @@ if typ.TYPE_CHECKING:
 
     from ishiban import domain, session_registry
 
+COLLECTOR_LODY_CONCURRENCY = 4
+
+
 type PublishNative = cabc.Callable[
     [session_registry.ExternalSessionRef, domain.NativeUpdate, int],
     cabc.Awaitable[domain.NativeCommit | None],

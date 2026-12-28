@@ -3,18 +3,20 @@
 A poll is chosen first and only then waits for a shared process permit. During
 that wait the observer can report a rate limit, or the session can change. Each
 ``QuietPoller`` therefore owns one ``PollGate``. The collector guards every
-permit that its poll readers use with that gate, and the poller sets the check
-for the poll in progress. A guarded permit runs the check after it is gained
-and before the caller starts a process.
+permit that its poll readers use with that gate, and the poller binds a separate
+check to each read and its child tasks. Each check runs after the permit is
+gained and before the caller starts a process.
 
 Family recency and other reads use the same permits without the guard.
 """
 
 import contextlib
+import contextvars
 import dataclasses as dc
 import typing as typ
 
-from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
+from ishiban.session_read_ports import COLLECTOR_LODY_CONCURRENCY
+from ishiban.session_read_results import PollDeclinedError as PollDeclinedError
 from ishiban.shared_admission import SharedAdmission
 
 if typ.TYPE_CHECKING:
@@ -24,50 +26,56 @@ if typ.TYPE_CHECKING:
     from ishiban.shared_admission import AdmissionCheck
 
 
-class PollDeclinedError(Exception):
-    """A poll lost its reason to read while it waited for a permit."""
-
-
 @dc.dataclass(slots=True)
 class PollAttempt:
-    """Say whether a poll got as far as a permit to start a process."""
+    """Keep the admission decision local to the read and its child tasks."""
 
+    check: AdmissionCheck
     has_started: bool = False
+    was_declined: bool = False
+
+    async def admit(self) -> None:
+        """Record a refusal even when a provider returns it as a typed result.
+
+        Raises
+        ------
+        PollDeclinedError
+            For example, when the session was archived while waiting.
+        """
+        try:
+            await self.check()
+        except PollDeclinedError:
+            self.was_declined = True
+            raise
+        self.has_started = True
 
 
 class PollGate:
-    """Hold the check of the one poll that is in progress."""
+    """Share generation-owned permits without sharing a poll's decision."""
 
     def __init__(self) -> None:
-        """Start without a poll, so a guarded read needs only its permit."""
-        self._check: AdmissionCheck | None = None
-        self._attempt = PollAttempt()
+        """Keep an independent context for each reader group."""
+        self._current: contextvars.ContextVar[PollAttempt | None] = (
+            contextvars.ContextVar("poll_attempt", default=None)
+        )
 
     @contextlib.contextmanager
     def checking(self, check: AdmissionCheck) -> cabc.Iterator[PollAttempt]:
-        """Apply ``check`` to every guarded permit gained in this block.
-
-        ``check`` raises ``PollDeclinedError`` to stop the read.
+        """Bind a check for this poll, including any shielded provider loads.
 
         Yields
         ------
         PollAttempt
-            Its ``has_started`` stays false when the block returns without a
-            read, for example because the provider is disconnected. A poll's
-            second CLI read is checked again.
+            For example, a disconnected peer leaves both flags false.
         """
-        self._check = check
-        self._attempt = PollAttempt()
-        try:
-            yield self._attempt
-        finally:
-            self._check = None
+        attempt = PollAttempt(check)
+        with self._current.set(attempt):
+            yield attempt
 
-    async def admit(self) -> None:
-        """Run the current poll's check, which raises to decline."""
-        if self._check is not None:
-            await self._check()
-        self._attempt.has_started = True
+    async def _before_start(self) -> None:
+        """Keep the originating check on a loader even after a reconnect."""
+        if (attempt := self._current.get()) is not None:
+            await attempt.admit()
 
     def guard(self, permits: asyncio.Semaphore) -> SharedAdmission:
         """Give a poll reader the shared permits behind this gate.
@@ -78,4 +86,4 @@ class PollGate:
             Its own capacity never binds, because it equals the most permits
             that a collector's readers share.
         """
-        return SharedAdmission(COLLECTOR_LODY_CONCURRENCY, permits, self.admit)
+        return SharedAdmission(COLLECTOR_LODY_CONCURRENCY, permits, self._before_start)

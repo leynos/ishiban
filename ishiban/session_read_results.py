@@ -42,9 +42,14 @@ type ReadReason = (
 )
 
 
+class PollDeclinedError(Exception):
+    """A poll lost its reason to read while it waited for a permit."""
+
+
 class ReadStatus(enum.StrEnum):
     """Keep verified absence separate from failures and partial evidence."""
 
+    DECLINED = "declined"
     AVAILABLE = "available"
     EMPTY = "empty"
     MISSING = "missing"

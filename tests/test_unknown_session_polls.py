@@ -10,13 +10,12 @@ import storage_support
 from lody_process_support import create_fake_lody
 from quiet_collector_support import scan_and_poll
 from test_quiet_poll_end_to_end import HOUR_SECONDS, UNKNOWN_RESPONSE, _entry
+from test_quiet_polls import _messages
 
-from ishiban import lazy_activity
+from ishiban import lazy_activity, runtime_evidence
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import Turn
-from ishiban.quiet_polls import PollReport
-from ishiban.quiet_queue import MAX_WAIT_SECONDS, RETRY_WAIT_SECONDS
-from ishiban.storage import session_activity
+from ishiban.quiet_queue import RETRY_WAIT_SECONDS
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -104,18 +103,16 @@ async def test_a_completed_last_turn_shows_an_unknown_session_as_idle(
 @pytest.mark.asyncio
 async def test_a_failed_activity_read_is_due_again_after_two_minutes(
     tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A real child that fails must not cost the session a long wait."""
     async with _unknown_session(tmp_path, "raise SystemExit(1)") as asked:
-        with mock.patch.object(PollReport, "log", autospec=True) as log:
-            await asked.poll(ONE_READ_SECONDS)
+        await asked.poll(ONE_READ_SECONDS)
         state = await _state(asked.store)
-    ((report,), _options) = log.call_args_list[0]
+    report = _messages(caplog)[0]
     assert asked.calls.exists(), "The read must start."
-    assert report.outcome == "failed", "Do not report a failure as an answer."
-    assert report.wait_seconds == RETRY_WAIT_SECONDS < MAX_WAIT_SECONDS, (
-        "Ask again soon."
-    )
+    assert "outcome=failed" in report, "Do not report a failure as an answer."
+    assert report.endswith(f"wait_seconds={int(RETRY_WAIT_SECONDS)}"), "Ask again soon."
     assert state == "unknown", "A failure is not evidence."
 
 
@@ -129,7 +126,7 @@ async def test_an_answer_settled_under_the_old_rule_is_asked_again(
             asked.store, "w1", options=CollectorOptions(github=False)
         ).polls
         with monkeypatch.context() as earlier:
-            earlier.setattr(session_activity, "_SETTLED_RULE", 1)
+            earlier.setattr(runtime_evidence, "SETTLED_RULE", 1)
             await asked.poll(HOUR_SECONDS)
             (kept,) = (await polls.scan(1)).sessions
         (current,) = (await polls.scan(1)).sessions

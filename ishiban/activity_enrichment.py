@@ -32,6 +32,7 @@ from ishiban.enrichment_selection import catalogue_facts, recency_page
 from ishiban.enrichment_sweep import EnrichmentSweepExecutor, SweepInputs
 from ishiban.live_background_probe import epoch_ms
 from ishiban.quiet_queue import PollOutcome
+from ishiban.session_read_ports import COLLECTOR_LODY_CONCURRENCY
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
@@ -47,7 +48,6 @@ if typ.TYPE_CHECKING:
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
 
-COLLECTOR_LODY_CONCURRENCY = 4
 ENRICHMENT_SWEEP_INTERVAL_SECONDS = 60.0
 
 

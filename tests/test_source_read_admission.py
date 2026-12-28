@@ -16,11 +16,11 @@ from test_session_reads import _remote
 from test_source_replay import _snapshot
 from test_source_supervision import _Source
 
-from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_health import SourceHealth
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.quiet_queue import PollKind
+from ishiban.session_read_ports import COLLECTOR_LODY_CONCURRENCY
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_supervision import AdditionalSource, SourceSupervision
@@ -73,7 +73,7 @@ def _reads(worker: Collector) -> SessionReads:
     SessionReads
         A lookup that must reach its reader before a barrier is released.
     """
-    reads = worker.live_background.owner_reads
+    reads = worker.activity_enrichment.owner_reads
     assert reads is not None, "Every collector must route its configured readers."
     return dc.replace(reads, timeout=0.5)
 

@@ -13,12 +13,14 @@ from lody_process_support import create_fake_lody
 from quiet_collector_support import poll_generation
 from quiet_poll_support import VirtualTime
 from test_quiet_poll_end_to_end import _entry
+from test_session_reads import _owner_row
 
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_polls import guarded_reads
 from ishiban.poll_admission import PollDeclinedError, PollGate
-from ishiban.session_reads import SessionReads
+from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.source_supervision import SourceSupervision
+from ishiban.storage.session_queries import session_queries
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -198,3 +200,50 @@ async def test_each_sources_own_limit_is_checked_too() -> None:
     with gate.checking(refuse), pytest.raises(PollDeclinedError):
         await reads.source_budgets["peer"].acquire()
     assert not budget.locked(), "A declined poll gives the permit back."
+
+
+@pytest.mark.asyncio
+async def test_guarded_owner_lookup_reports_a_decline(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A refused permit must give a typed reply without entering the provider."""
+    async with storage_support.opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        background = mock.AsyncMock(return_value=True)
+        capabilities = ReadCapabilities(background=background)
+        gate = PollGate()
+        reads = guarded_reads(
+            SessionReads(session_queries(store), {("local", "remote"): capabilities}),
+            gate,
+        )
+        with gate.checking(mock.AsyncMock(side_effect=PollDeclinedError)):
+            result = await reads.lookup(public, row, lambda p: p.background, show=False)
+        assert result.status is ReadStatus.DECLINED, "Distinguish a refused permit."
+        background.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_overlapping_checks_keep_their_own_attempt() -> None:
+    """Another task cannot change the decision of an already queued read."""
+    gate = PollGate()
+    permit = gate.guard(asyncio.Semaphore(1))
+    first, second = mock.AsyncMock(), mock.AsyncMock()
+    started = asyncio.Event()
+    entered = asyncio.Event()
+
+    async def wait_for_other() -> None:
+        """Resume the original task once a second check is installed."""
+        with gate.checking(first) as attempt:
+            started.set()
+            await entered.wait()
+            async with permit:
+                assert attempt.has_started, "Mark only the current attempt."
+
+    async with asyncio.timeout(3), asyncio.TaskGroup() as tasks:
+        pending = tasks.create_task(wait_for_other())
+        await started.wait()
+        with gate.checking(second):
+            entered.set()
+            await pending
+    first.assert_awaited_once()
+    second.assert_not_awaited()

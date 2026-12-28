@@ -115,9 +115,22 @@ class LiveBackgroundSweeper:
     routing: typ.Final[SweepRouting | None] = None
 
     @property
-    def owner_reads(self) -> SessionReads | None:
-        """Expose only owner queries to catalogue discovery and task selection."""
+    def _owner_reads(self) -> SessionReads | None:
+        """Keep permit-bearing readers inside the native probe."""
         return self.routing.owner_reads if self.routing is not None else None
+
+    async def sweep_entries(self) -> list[CatalogueEntry]:
+        """Load only the peer entries needed for catalogue publication.
+
+        Returns
+        -------
+        list[CatalogueEntry]
+            For example, a standalone probe has no peer entries.
+        """
+        reads = self._owner_reads
+        if reads is None or not reads.providers:
+            return []
+        return await reads.queries.sweep_entries(frozenset(reads.providers))
 
     def __post_init__(self) -> None:
         """Use a private budget for standalone probes without a durable basis."""
@@ -126,8 +139,8 @@ class LiveBackgroundSweeper:
         self._catalogue_revision = 0
         self._has_catalogue = asyncio.Event()
         self.semaphore = (
-            self.owner_reads.semaphore
-            if self.owner_reads
+            self._owner_reads.semaphore
+            if self._owner_reads
             else asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
         )
 
@@ -272,7 +285,7 @@ class LiveBackgroundSweeper:
             persist_entry,
             read_status,
             self._catalogue_revision,
-            owner_reads=owner_reads or self.owner_reads,
+            owner_reads=owner_reads or self._owner_reads,
         ).run(session_id)
 
     async def _apply_status(

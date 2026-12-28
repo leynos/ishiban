@@ -1,13 +1,21 @@
 """Verify the poll's routing and its outcome store without a collector."""
 
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
 import pytest
+from quiet_poll_support import HorizonError, VirtualTime
 
 from ishiban.collector_polls import GenerationPolls, PollGeneration
 from ishiban.domain import StorageUnavailableError
-from ishiban.quiet_polls import UnsavedOutcome
+from ishiban.quiet_polls import (
+    PollPorts,
+    PollReport,
+    QuietPoller,
+    QuietScan,
+    UnsavedOutcome,
+)
 from ishiban.quiet_queue import PollKind, PollOutcome, QuietSession, SessionActivity
 
 if typ.TYPE_CHECKING:
@@ -84,3 +92,24 @@ async def test_an_outcome_is_offered_until_storage_accepts_it() -> None:
         await unsaved.save(record)
     expected = [mock.call(session, PollOutcome.SETTLED)] * 2
     assert record.await_args_list == expected, "Retry once, and then stop."
+
+
+@pytest.mark.asyncio
+async def test_poll_ports_can_collect_a_report_without_logging() -> None:
+    """A consumer can inspect the outcome without a diagnostic logger."""
+    time = VirtualTime()
+    poller = QuietPoller(time.pacer_until(20))
+    session = dc.replace(_session(PollKind.ACTIVITY), changed_at=0)
+    reports: list[PollReport] = []
+    ports = PollPorts(
+        scan=mock.AsyncMock(return_value=QuietScan([session], 86_400_000)),
+        read=mock.AsyncMock(return_value=PollOutcome.SETTLED),
+        observe=mock.AsyncMock(),
+        record=mock.AsyncMock(),
+        report=reports.append,
+    )
+    with pytest.raises(HorizonError):
+        await poller.run(ports)
+    assert [report.outcome for report in reports] == [PollOutcome.SETTLED], (
+        "Deliver the one completed read to the injected reporter."
+    )

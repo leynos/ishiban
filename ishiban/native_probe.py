@@ -64,7 +64,12 @@ def _peer_outcome(result: ReadResult[bool]) -> NativeStatusOutcome:
     NativeStatusOutcome
         For example, a stale read leaves membership alone and logs no failure.
     """
-    if result.status in {ReadStatus.UNSUPPORTED, ReadStatus.MISSING, ReadStatus.STALE}:
+    if result.status in {
+        ReadStatus.DECLINED,
+        ReadStatus.UNSUPPORTED,
+        ReadStatus.MISSING,
+        ReadStatus.STALE,
+    }:
         return NativeStatusOutcome()
     if result.status == ReadStatus.UNAVAILABLE:
         return NativeStatusOutcome(

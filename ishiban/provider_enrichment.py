@@ -22,6 +22,46 @@ _RETRYABLE = frozenset({ReadStatus.UNAVAILABLE, ReadStatus.STALE, ReadStatus.PAR
 
 
 @dc.dataclass(frozen=True, slots=True)
+class ActivityResult:
+    """Carry the scheduling outcome and the ownership decision independently."""
+
+    outcome: PollOutcome
+    was_refused: bool = False
+
+    @property
+    def commits(self) -> int:
+        """Count only a confirmed change, never a skipped or failed read."""
+        return int(self.outcome is PollOutcome.CHANGED)
+
+    @classmethod
+    def skipped(cls, status: ReadStatus) -> ActivityResult:
+        """Map a non-available provider result to its scheduling consequence.
+
+        Returns
+        -------
+        ActivityResult
+            For example, a stale answer needs a retry, a decline has no answer.
+        """
+        if status is ReadStatus.DECLINED:
+            return cls(PollOutcome.SKIPPED)
+        return cls(
+            PollOutcome.FAILED if status in _RETRYABLE else PollOutcome.UNCHANGED
+        )
+
+    @classmethod
+    def from_commit(cls, count: int | None) -> ActivityResult:
+        """Translate a single guarded write at the dispatcher boundary.
+
+        Returns
+        -------
+        ActivityResult
+            For example, a foreign owner refuses the write without a change.
+        """
+        outcome = PollOutcome.CHANGED if count else PollOutcome.UNCHANGED
+        return cls(outcome, was_refused=count is None)
+
+
+@dc.dataclass(frozen=True, slots=True)
 class ProviderEnrichment:
     """Commit only eligible reads of one secondary owner."""
 
@@ -37,16 +77,13 @@ class ProviderEnrichment:
 
     async def activity(
         self, candidate: enrichment_candidates.UnknownActivityCandidate
-    ) -> int | PollOutcome | None:
+    ) -> ActivityResult:
         """Check provider status before considering a quiet activity commit.
 
         Returns
         -------
-        int, PollOutcome or None
-            One for a commit, zero for ineligible evidence, ``SETTLED`` for a
-            synced ``unknown``, ``FAILED`` for a read worth repeating soon, and
-            None for an ownership refusal. For example, stale data cannot
-            authorize a write.
+        ActivityResult
+            For example, stale evidence is retryable and commits nothing.
         """
         scope = self.scope
         reads: session_reads.SessionReads = scope.reads
@@ -55,17 +92,20 @@ class ProviderEnrichment:
             scope.reads.events.activity_skipped(
                 scope.owner.provider_instance, candidate.session_id, result.status
             )
-            return PollOutcome.FAILED if result.status in _RETRYABLE else 0
+            return ActivityResult.skipped(result.status)
         observed = result.value
         if observed is None:
-            return 0
+            return ActivityResult(PollOutcome.UNCHANGED)
         if observed.source != "persisted" or observed.freshness != "synced":
-            return PollOutcome.FAILED
+            return ActivityResult(PollOutcome.FAILED)
         if resolved_state(observed) == "unknown":
-            return PollOutcome.SETTLED
+            return ActivityResult(PollOutcome.SETTLED)
         if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
-            return 0
-        return await self.commits.commit_activity(candidate, observed, scope.generation)
+            return ActivityResult(PollOutcome.UNCHANGED)
+        committed = await self.commits.commit_activity(
+            candidate, observed, scope.generation
+        )
+        return ActivityResult.from_commit(committed)
 
     async def enrich_recency(
         self, candidate: enrichment_candidates.RecencyCandidate
