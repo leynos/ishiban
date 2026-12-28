@@ -350,7 +350,7 @@ async def test_adapter_sends_a_fixed_argument_vector() -> None:
     ))
 
 
-def test_default_runner_is_bounded() -> None:
+def test_default_runner_limit_configuration() -> None:
     """Production reads get fixed output, time and framing limits."""
     runner = inspect.signature(LodyHistoryReader).parameters["runner"].default
     limits = lody.ReadLimits(4 * 1024 * 1024, 30.0, allow_transport_logs=True)

@@ -1638,16 +1638,23 @@ IDs. The response also lists IDs shared by multiple retained turns. The browser
 suppresses turn facts for those IDs before checking current `latestTurn`,
 `activeTurns`, or retained evidence. For unambiguous IDs, it checks the exact
 user or assistant turn ID and gives current facts precedence. An unmatched
-message remains literal text without an inferred outcome. The worker checks the
-revision again after the retained-turn read. This join does not write to the
-journal or persist transcript text.
+message remains literal text without an inferred outcome.
+
+The server's `history_facts.attribute_turns` decides which retained rows can
+supply evidence. Storage bounds the query and decodes rows. The browser's
+preference for current facts affects display only. After the join the worker
+checks the revision both before and after resolving the owner and connection,
+because the journal can advance during either lookup. This join leaves the
+journal unchanged and keeps transcript text out of persistent storage.
 
 The 2026-12-13 unattended implementation took an exception to the viewer plan's
 1,400-added-line tolerance. The assessed layer had 1,583 added lines, including
 the retained-turn linkage and its regression coverage. The long-ID and
 ambiguous-ID repairs belong to that same correctness boundary, so splitting
 them from the viewer would leave an intermediate version able to attribute an
-outcome to the wrong message. The 25-file limit and all read, concurrency, and
-size bounds still apply. The plan's
-[revision note](execplans/lody-session-viewer.md#revision-note) records this
-exception and the later progress.
+outcome to the wrong message. The plan's
+[outcomes](execplans/lody-session-viewer.md#outcomes--retrospective) record the
+later scope against both original tolerances. All read, concurrency and size
+bounds still apply. The
+[revision note](execplans/lody-session-viewer.md#revision-note) records the
+exception, the cache and presentation changes, and the final revision check.

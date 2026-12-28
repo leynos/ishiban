@@ -2868,7 +2868,9 @@ collector and storage modules, where the logger line matches too.
 constants with `tests/test_studio_selection.py`. The modules own separate
 contracts and share no executable logic, so a common import module would only
 couple them. `studio_config.py` and `tests/studio_roadmap_support.py` join
-existing `TYPE_CHECKING` families. `pyproject.toml` holds the exact members.
+existing `TYPE_CHECKING` families. The history slot tests import the owner
+identity for the generation callback under the same guard. `pyproject.toml`
+holds the exact members.
 
 The separate [PR #91](https://github.com/leynos/ishiban/pull/91) allowance
 pairs the two storage modules with
@@ -4432,32 +4434,38 @@ for a key populate the cache.
 
 The worker queries retained turn rows for at most 250 explicit visible
 `author.turnId` values, scoped to the selected workspace, session and board
-revision. It checks the revision after the query. A two-mebibyte UTF-8 budget
-bounds the combined requested IDs. The lookup returns typed turn facts and
-sorted IDs that cannot be resolved uniquely; an exceeded ID, byte or row limit
-suppresses all requested IDs. The route publishes these IDs as
-`undecoratedTurnIds`, and the browser rejects them before considering even
-current public turn facts, then matches remaining rows by exact user or
-assistant turn ID. It never infers outcomes from message text. This query
-serves only the selected session viewer and does not mutate the journal.
-`turn_fields.encode_turn_fields` is the only encoder of the public turn shape.
-It omits a duration that JavaScript cannot represent, bounds failed errors and,
-on request, preserves an empty stored error. The projection writer stores its
-output, which snapshots, replay and session detail serve unchanged, and the
-history route calls it to render retained turns. It performs no database
-access; do not write a second turn encoder.
-`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
-exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
-`store.enrichment`, so the history reader has its own boundary without adding a
-public method to `Store`. The module function `read_turn_evidence` holds the
-query and its limits, and takes an open connection. The handle's `read` method
-checks initialization, opens one read transaction per lookup and raises
-`StorageUnavailableError` when the journal cannot be read; reuse it only for
-the session history reader. It returns `history_facts.TurnEvidence`: typed
-`domain.Turn` facts by turn ID, the IDs to leave undecorated and the limit met,
-if any. It logs nothing itself. `session_conversations.TurnEvidenceReader` is
-the port that the service depends on, so a test can supply another source of
-retained turns.
+revision. After the query it checks the revision again on either side of the
+owner and generation lookups. A two-mebibyte UTF-8 budget bounds the combined
+requested IDs. The lookup returns typed turn facts and sorted IDs that cannot
+be resolved uniquely. An exceeded ID, byte or row limit suppresses all
+requested IDs. The route publishes these IDs as `undecoratedTurnIds`, and the
+browser rejects them before considering even current public turn facts, then
+matches remaining rows by exact user or assistant turn ID. It never infers
+outcomes from message text. This query serves only the selected session viewer
+and does not mutate the journal. `turn_fields.encode_turn_fields` is the only
+encoder of the public turn shape. It omits a duration that JavaScript cannot
+represent, bounds failed errors and, on request, preserves an empty stored
+error. The projection writer stores its output, which snapshots, replay and
+session detail serve unchanged, and the history route calls it to render
+retained turns. It performs no database access; do not write a second turn
+encoder. `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for
+these exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding
+a public method to `Store`. The module function `read_turn_evidence` takes an
+open connection and decodes scoped rows. For these lookups, `history_facts.py`
+owns the ID and byte limits in `check_turn_scope`, the query's row allowance in
+`turn_row_budget` and the ambiguity and completeness rules in
+`attribute_turns`. Pass the count with the lazy candidates so an incomplete
+lookup can discard the rows before decoding them. In `ishiban/domain.py`,
+`Turn` declares `frozen=True`. Build a new `Turn` when the facts change.
+
+The handle's `read` method checks initialization, opens one read transaction
+per lookup and raises `StorageUnavailableError` when the journal cannot be
+read. Reuse it only for the session history reader. Its
+`history_facts.TurnEvidence` result carries typed `domain.Turn` facts by turn
+ID, the IDs to leave undecorated and the limit met, if any. It logs nothing
+itself. `session_conversations.TurnEvidenceReader` is the port that the service
+depends on, so a test can supply another source of retained turns.
 
 The browser side lives in `src/ui/session-viewer/`. `application.tsx` mounts
 `SessionViewer` from `viewer.tsx` at `/studio/sessions`. The page reads one

@@ -31,7 +31,8 @@ function retainedTurn(retained: TurnSources['retained'], turnId: string): TurnEv
   return matchesTurnId(turn, turnId) ? turn : undefined;
 }
 /**
- * Match only the provider's explicit turn ID to an observed turn identity.
+ * Choose a display source for an explicit author ID. The server's
+ * history_facts.attribute_turns decides which IDs must stay undecorated.
  * @param sources Session, retained turns and the IDs that stay undecorated.
  * @param turnId Turn ID of the message's author, if the provider sent one.
  * @returns The exact turn, or nothing rather than a guess.

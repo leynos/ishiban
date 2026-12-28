@@ -134,3 +134,18 @@ async def test_refresh_withdraws_the_expiry_timer(cached: CachedChild) -> None:
     assert not cached.time_source.pending(), "No timer may outlive its entry."
     await cached.reader.read("child", cached.revision)
     assert len(cached.time_source.pending()) == 1, "Schedule the new entry's expiry."
+
+
+@pytest.mark.asyncio
+async def test_real_timer_releases_idle_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The event loop releases the reply even without a subsequent cache read."""
+    monkeypatch.setattr("ishiban.history_cache._RETENTION_SECONDS", 0.05)
+    load = mock.AsyncMock(return_value=visible_history("child", "Reply"))
+    async with opened_store(tmp_path) as store:
+        reader, revision = await child_reader(store, load)
+        await reader.read("child", revision)
+        assert reader._cache.keys(), "The completed read must populate the cache."
+        await asyncio.sleep(0.1)
+        assert not reader._cache.keys(), "The real scheduler must drop idle text."
