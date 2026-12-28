@@ -1568,22 +1568,22 @@ longer proves access deletes that repository's rows. Both paths call
 It ignores the `@main` or `@release` suffix, so every revision goes together.
 Add any new text table there.
 
-The same purge retires the API worker's recent and pending roadmap copies. Each
-refresh registers before waiting for the roadmap lock. The store tracks copies
-by weak reference so the registry cannot prolong the lifetime of private text.
-A repository purge clears its payloads and refuses new reads until the writer
-exits. A change of App or host covers every repository. The SQLite writer
-checks the pending copy before saving, and the worker checks it again before
-serving. Restoring access cannot revive an old read, even if the installation
-changes twice during a single download. A failed transaction may leave the
-worker cold, which only costs another commit check.
+The same purge retires pending reads registered with that store. Each refresh
+registers before waiting for the roadmap lock. The store tracks copies by weak
+reference so the registry cannot prolong the lifetime of private text. A
+repository purge refuses new reads through that store until the writer exits. A
+change of App or host covers every repository. The SQLite writer checks the
+pending copy before saving, and the worker checks it again before serving.
+Restoring access cannot revive an old read, even if the installation changes
+twice during a single download. A failed transaction may leave the worker cold,
+which only costs another commit check.
 
 A damaged cache closes admission to roadmap reads before the service cancels
 outstanding syncs. Direct disposal closes admission too. The worker retires
-pending reads immediately and refuses new ones during disposal,
-file removal and schema creation. Only successful schema initialization reopens
-admission. An old lookup that finishes later remains revoked, so a retry on the
-new engine cannot pick up a result from its predecessor.
+pending reads immediately and refuses new ones during disposal, file removal
+and schema creation. Only successful schema initialization reopens admission.
+An old lookup that finishes later remains revoked, so a retry on the new engine
+cannot pick up a result from its predecessor.
 
 Mapsplice runs under a process-local roadmap lock. Overlapping writes compare
 check start times to protect a newer publication. The exporter uses the

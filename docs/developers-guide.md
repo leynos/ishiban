@@ -4716,13 +4716,13 @@ The reader has these parts:
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. For a private repository, the
-  installation purge also retires the worker's cached and pending copies.
-  `RoadmapAccess` in `remote_cache_privacy.py` tracks these copies by weak
-  reference. Register each refresh before waiting for the roadmap lock. Check
-  the copy after obtaining the SQLite writer and before serving the result. A
-  revoked read returns `unavailable`, even if access has since returned.
-  A later check can also supersede a write. Only lost access logs a warning,
-  because the collector and API can check the same repository concurrently.
+  installation purge retires pending reads in the same worker. `RoadmapAccess`
+  in `remote_cache_privacy.py` tracks these copies by weak reference. Register
+  each refresh before waiting for the roadmap lock. Check the copy after
+  obtaining the SQLite writer and before serving the result. A revoked read
+  returns `unavailable`, even if access has since returned. A later check can
+  also supersede a write. Only lost access logs a warning, because the
+  collector and API can check the same repository concurrently.
 - `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
   Each run has 10 seconds by default and may write up to 4 MiB; exceeding
   either limit fails the export, and the page shows the Markdown outline. An
@@ -4976,7 +4976,13 @@ to one observer generation stays with that generation. Start its task with
 `StudioService.discover_repositories` returns `LinkedRepositories`. Use it, not
 `get_repositories`, for background work: the latter formats a response for the
 browser and cannot distinguish an outage from an empty workspace.
-`repository_access.py` holds that decision as a pure policy.
+`repository_access.py` holds that decision as a pure policy. The GitHub reader
+converts each stored value to `RepositoryStatus` before classification.
+`RoadmapDiscovery` limits a collection pass to discovery and cache lifetime
+operations. `RoadmapAccess.compose` binds discovery to a `RoadmapCollection`
+before the task starts. Timing tests supply a scripted pair there. Only
+`roadmap_events.py` decodes repository events for the collector. In the API,
+`_PlanResource` serves the validated plan selector on the same roadmap URL.
 
 `Roadmaps.collect` publishes one repository for the worker. It refreshes the
 default branch only and raises a failure, so the worker can log its category.

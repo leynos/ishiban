@@ -10,6 +10,7 @@ from ishiban.issue_prompt import (
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
+from ishiban.repository_access import RepositoryStatus
 from ishiban.roadmap_picker import decode_publication, picker_fields
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_queries import CachedCommentWrite, CachedIssueWrite
@@ -302,16 +303,18 @@ async def read_cached_repositories(
 
 async def repository_statuses(
     store: RemoteCacheStore, workspace_id: str
-) -> dict[str, str]:
+) -> dict[str, RepositoryStatus]:
     """Read the access status of each linked repository.
 
     Returns
     -------
-    dict[str, str]
-        For example, ``{"leynos/ishiban": "accessible"}``.
+    dict[str, RepositoryStatus]
+        For example, ``{"leynos/ishiban": RepositoryStatus.ACCESSIBLE}``.
     """
     rows = await read_cached_repositories(store, workspace_id, summaries=False)
-    return {str(row["repository"]): str(row["accessStatus"]) for row in rows}
+    return {
+        str(row["repository"]): RepositoryStatus(row["accessStatus"]) for row in rows
+    }
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -39,6 +39,7 @@ if typ.TYPE_CHECKING:
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_exporter import RoadmapExporter
     from ishiban.storage.remote_cache import RemoteCacheStore
+    from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
 
@@ -105,6 +106,7 @@ class Roadmaps:
         """
         if not revision.is_answered_by_commit:
             return None
+        pending = self._store.roadmap_access.begin_roadmap_read(repository)
         try:
             exporter = await self._exporter.identity()
             digest = None if exporter is None else exporter.sha256
@@ -115,6 +117,8 @@ class Roadmaps:
             if is_cache_damage(error):
                 raise
             return _unavailable(error, revision)
+        if pending.is_revoked:
+            return RoadmapRead("unavailable")
         if cached is None:
             return None
         resolved = Resolution(cached.source, "cached", ref=cached.ref)
@@ -142,16 +146,23 @@ class Roadmaps:
             The document, a confirmed absence, or an unavailable source. A
             damaged cache raises instead, so that the caller can rebuild it.
         """
+        pending = self._store.roadmap_access.begin_roadmap_read(repository)
         async with self._lock:
+            if pending.is_revoked:
+                return RoadmapRead("unavailable")
             recent = None if is_forced else await self.recent(repository, revision)
             if recent is not None:
                 return recent
             try:
-                resolved = await self._ports(transport, revision).refresh(repository)
+                resolved = await self._ports(transport, revision, pending).refresh(
+                    repository
+                )
             except _READ_ERRORS as error:
                 if is_cache_damage(error):
                     raise
                 return _unavailable(error, revision)
+        if pending.is_revoked:
+            return RoadmapRead("unavailable")
         return self._read(repository, revision, resolved)
 
     async def collect(self, transport: GitHubAppTransport, repository: str) -> bool:
@@ -164,13 +175,18 @@ class Roadmaps:
         bool
             False for an export that a retry could improve.
         """
+        pending = self._store.roadmap_access.begin_roadmap_read(repository)
         async with self._lock:
-            resolved = await self._ports(transport, RoadmapRevision.HEAD).refresh(
-                repository
-            )
-        return resolved.is_final
+            if pending.is_revoked:
+                return False
+            resolved = await self._ports(
+                transport, RoadmapRevision.HEAD, pending
+            ).refresh(repository)
+        return resolved.is_final and not pending.is_revoked
 
-    def _publications(self, revision: RoadmapRevision) -> SharedPublications:
+    def _publications(
+        self, revision: RoadmapRevision, pending: RoadmapCopy | None = None
+    ) -> SharedPublications:
         """Bind the shared rows of one revision to a check starting now.
 
         Returns
@@ -178,7 +194,7 @@ class Roadmaps:
         SharedPublications
             Storage that cannot overwrite the result of a later check.
         """
-        return SharedPublications(self._store, self._clock(), revision)
+        return SharedPublications(self._store, self._clock(), revision, pending)
 
     def _read(
         self, repository: str, revision: RoadmapRevision, resolved: Resolution
@@ -209,7 +225,10 @@ class Roadmaps:
         return RoadmapRead("found", document)
 
     def _ports(
-        self, transport: GitHubAppTransport, revision: RoadmapRevision
+        self,
+        transport: GitHubAppTransport,
+        revision: RoadmapRevision,
+        pending: RoadmapCopy,
     ) -> ResolutionPorts:
         """Bind the resolution policy to this worker's adapters.
 
@@ -226,7 +245,7 @@ class Roadmaps:
             render=functools.partial(
                 self._exporter.export, directory=self._store.cache_directory / "tmp"
             ),
-            publications=self._publications(revision),
+            publications=self._publications(revision, pending),
         )
 
 

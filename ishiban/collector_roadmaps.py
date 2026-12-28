@@ -12,7 +12,6 @@ import asyncio
 import contextlib
 import dataclasses as dc
 import functools
-import http
 import time
 import typing as typ
 
@@ -21,12 +20,11 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ishiban import diagnostics
 from ishiban.github_app_config import GitHubAppError
-from ishiban.protocol import ProtocolError
 from ishiban.repository_access import Discovery
-from ishiban.roadmap_collection import Changes, RoadmapCollection
+from ishiban.roadmap_collection import RoadmapCollection
+from ishiban.roadmap_events import RepositoryEvents
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_github import parse_repo_slug
 from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_roadmap_results import failure_category
 from ishiban.studio_service import StudioService
@@ -36,8 +34,12 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.repository_access import LinkedRepositories
     from ishiban.storage import Store
+    from ishiban.storage.remote_cache import RemoteCacheStore
 
 LOGGER = diagnostics.get_logger("ishiban.collector_roadmaps")
 _FAILURES = (GitHubAppError, ValueError, OSError, SQLAlchemyError, msgspec.DecodeError)
@@ -55,73 +57,33 @@ class RoadmapSchedule:
 _SCHEDULE = RoadmapSchedule()
 
 
-class _Repository(msgspec.Struct):
-    """Repository identity returned by the GitHub events endpoint."""
+class RoadmapDiscovery(typ.Protocol):
+    """Expose only discovery, cache lifetime and recovery to a collection pass."""
 
-    name: str
+    @property
+    def cache(self) -> RemoteCacheStore:
+        """The cache whose engine identifies the current file."""
+        ...
 
+    async def initialize(self) -> None:
+        """Open the disposable cache before discovery."""
+        ...
 
-class _Event(msgspec.Struct):
-    """Ignore event payloads, which are neither evidence nor trusted refs."""
+    def discover_repositories(self) -> cabc.Awaitable[LinkedRepositories]:
+        """Check workspace membership and installation access."""
+        ...
 
-    id: str
-    type: str
-    repo: _Repository
+    async def rebuild_cache(self, damaged: AsyncEngine) -> None:
+        """Replace the cache if it still uses the damaged engine."""
+        ...
 
-
-def _push_ids(body: bytes, repository: str) -> tuple[str, ...]:
-    """Decode one page of events and keep the pushes, newest first.
-
-    Returns
-    -------
-    tuple of str
-        Event identifiers, for example ``("9", "4")``.
-
-    Raises
-    ------
-    ProtocolError
-        If any event names another repository or has no identifier.
-    """
-    events = msgspec.json.decode(body, type=list[_Event])
-    if any(event.repo.name.lower() != repository or not event.id for event in events):
-        message = "Invalid repository event identity."
-        raise ProtocolError(message)
-    return tuple(event.id for event in events if event.type == "PushEvent")
-
-
-@dc.dataclass(frozen=True, slots=True)
-class RepositoryEvents:
-    """Read the newest repository events with the configured installation."""
-
-    transport: GitHubAppTransport
-
-    async def changes(self, repository: str, validator: str | None) -> Changes | None:
-        """Read one bounded page, rejecting events from other repositories.
-
-        Returns
-        -------
-        Changes or None
-            Push identifiers and a validator, or None for an unchanged page.
-
-        Raises
-        ------
-        ProtocolError
-            If the status contradicts the request.
-        """
-        owner, name = parse_repo_slug(repository)
-        response = await self.transport.get_rest(
-            owner, f"/repos/{owner}/{name}/events", etag=validator
-        )
-        if response.status_code == http.HTTPStatus.NOT_MODIFIED:
-            return None
-        if response.status_code != http.HTTPStatus.OK:
-            message = "Unexpected repository event response."
-            raise ProtocolError(message)
-        return Changes(response.etag, _push_ids(response.body, repository))
+    async def close(self) -> None:
+        """Release the cache and any owned clients."""
+        ...
 
 
 async def collect_pass(
-    studio: StudioService,
+    studio: RoadmapDiscovery,
     collection: RoadmapCollection,
     clock: cabc.Callable[[], float],
 ) -> None:
@@ -153,7 +115,7 @@ def _retire(
 
 
 async def _check_linked(
-    studio: StudioService,
+    studio: RoadmapDiscovery,
     collection: RoadmapCollection,
     clock: cabc.Callable[[], float],
 ) -> bool:
@@ -195,12 +157,34 @@ def _log_unavailable(step: str, error: Exception) -> None:
     )
 
 
+def _compose(
+    config: StudioServiceConfig, transport: GitHubAppTransport
+) -> tuple[RoadmapDiscovery, RoadmapCollection]:
+    """Bind the same installation and cache to discovery and publication.
+
+    Returns
+    -------
+    tuple
+        One unopened worker and its collection policy for this workspace.
+    """
+    studio = StudioService(config)
+    documents = Roadmaps(config.workspace_id, studio.cache, config.exporter)
+    collection = RoadmapCollection(
+        RepositoryEvents(transport), functools.partial(documents.collect, transport)
+    )
+    return studio, collection
+
+
 @dc.dataclass(frozen=True, slots=True)
 class RoadmapAccess:
     """Lend the collector's installation client and the API's directories."""
 
     transport: GitHubAppTransport
     cache_directory: pathlib.Path
+    compose: cabc.Callable[
+        [StudioServiceConfig, GitHubAppTransport],
+        tuple[RoadmapDiscovery, RoadmapCollection],
+    ] = _compose
 
     def studio_config(self, workspace_id: str, selector: str) -> StudioServiceConfig:
         """Bind discovery to one workspace without creating a second client.
@@ -219,17 +203,10 @@ class RoadmapAccess:
 
 
 async def _run(
-    config: StudioServiceConfig,
-    transport: GitHubAppTransport,
-    schedule: RoadmapSchedule,
+    studio: RoadmapDiscovery, collection: RoadmapCollection, schedule: RoadmapSchedule
 ) -> None:
     """Run immediately and keep the same cursor across observer reconnects."""
-    studio = StudioService(config)
     try:
-        documents = Roadmaps(config.workspace_id, studio.cache, config.exporter)
-        collection = RoadmapCollection(
-            RepositoryEvents(transport), functools.partial(documents.collect, transport)
-        )
         while True:
             try:
                 await collect_pass(studio, collection, schedule.clock)
@@ -255,7 +232,8 @@ async def roadmap_worker(
         The lifetime of the supervisor run, across every source reconnect.
     """
     config = access.studio_config(store.workspace_id, selector)
-    task = observed_task(_run(config, access.transport, schedule), "roadmaps")
+    studio, collection = access.compose(config, access.transport)
+    task = observed_task(_run(studio, collection, schedule), "roadmaps")
     try:
         yield
     finally:

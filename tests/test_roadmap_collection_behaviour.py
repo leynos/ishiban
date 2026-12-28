@@ -18,9 +18,9 @@ from studio_roadmap_support import (
     link_repository,
 )
 
-from ishiban.collector_roadmaps import RepositoryEvents
 from ishiban.github_app_auth import InstallationTokenManager
 from ishiban.roadmap_collection import RoadmapCollection
+from ishiban.roadmap_events import RepositoryEvents
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_roadmap import Roadmaps
 

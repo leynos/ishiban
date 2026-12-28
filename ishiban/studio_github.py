@@ -351,9 +351,7 @@ class StudioGitHubSync:
             )
             if is_absent_issue(body):
                 await forget_issue(self._store, f"{owner}/{name}", issue_number)
-                return SyncOutcome(
-                    freshness="refreshed", synced_at=now, is_confirmed_absent=True
-                )
+                return SyncOutcome("refreshed", synced_at=now, is_confirmed_absent=True)
             node = repository_field(body, "issue")
             if not is_identified_issue(node) or node["number"] != issue_number:
                 message = "Unexpected issue identity."

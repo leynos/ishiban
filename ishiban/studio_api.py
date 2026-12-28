@@ -173,6 +173,15 @@ def _roadmap_selectors(req: asgi.Request) -> tuple[str | None, RoadmapRevision]:
         raise falcon.HTTPBadRequest(description=str(error)) from error
 
 
+class _PlanResource(_StudioResource):
+    """Handle a validated plan selector on the existing roadmap URL."""
+
+    async def serve(self, repo: str, plan: str, resp: asgi.Response) -> None:
+        """Render one task's plan, for example the document for task 1.2.3."""
+        result = await self._service.get_execplan(repo, plan)
+        _apply_response(resp, result)
+
+
 class StudioRoadmapResource(_StudioResource):
     """Serve the default branch roadmap for one linked repository."""
 
@@ -188,16 +197,16 @@ class StudioRoadmapResource(_StudioResource):
         """
         plan, revision = _roadmap_selectors(req)
         repo = req.get_param("repo") or ""
+        resp.set_header("Cache-Control", "no-store")
         try:
-            if plan is None:
-                result = await self._roadmap(
-                    repo, revision, should_refresh=_wants_refresh(req)
-                )
-            else:
-                result = await self._service.get_execplan(repo, plan)
+            if plan is not None:
+                await _PlanResource(self._service).serve(repo, plan, resp)
+                return
+            result = await self._roadmap(
+                repo, revision, should_refresh=_wants_refresh(req)
+            )
         except ProtocolError as error:
             raise falcon.HTTPBadRequest(description=str(error)) from error
-        resp.set_header("Cache-Control", "no-store")
         _apply_response(resp, result)
 
     async def _roadmap(
