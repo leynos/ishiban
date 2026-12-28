@@ -3,7 +3,8 @@
 ``ishiban.storage.quiet_rows`` uses them to build polling facts, and
 ``ishiban.storage.settled_sessions`` to key a final answer. Both must read a
 projection in the same way, or an answer could outlive the facts it was given
-for. ``activity_key`` owns the stored encoding.
+for. ``activity_key`` owns the stored encoding. The queue decides which
+transitions are finished turns, and runtime evidence versions final answers.
 
 ``session_events`` calls ``mark_finished_turn_in_place`` for each commit,
 so that a turn's end is known even before the queue's first scan.
@@ -12,9 +13,9 @@ so that a turn's end is known even before the queue's first scan.
 import json
 import typing as typ
 
+from ishiban import runtime_evidence
 from ishiban.background_policy import finite_timestamp
-from ishiban.quiet_queue import SessionActivity, is_turn_end
-from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.quiet_queue import SessionActivity, observed_turn_end
 from ishiban.storage.projection_evidence import (
     private_execution_fence,
     projection_evidence,
@@ -26,9 +27,6 @@ if typ.TYPE_CHECKING:
 
 # Private: ``ishiban.public_projection`` removes it.
 FINISHED_TURN_KEY = "_finishedTurn"
-# Raise this when the meaning of a final answer changes, so that sessions which
-# were settled under the old rule are asked about once more.
-_SETTLED_RULE = 2
 
 
 def _turn_identity(turn: object) -> str | None:
@@ -45,7 +43,7 @@ def _turn_identity(turn: object) -> str | None:
     if not isinstance(turn, dict):
         return None
     keys = ("userTurnId", "assistantTurnId", "state")
-    return "\x1f".join(str(turn.get(key)) for key in keys)
+    return json.dumps([turn.get(key) for key in keys], separators=(",", ":"))
 
 
 def _message_time(value: object) -> float | None:
@@ -71,9 +69,12 @@ def session_activity(row: cabc.Mapping[str, object]) -> SessionActivity:
         execution fence separates a session from its rediscovered self, and
         the message revision separates equal times with a change between them.
     """
+    latest = row.get("latestTurn")
+    state = latest.get("state") if isinstance(latest, dict) else None
     return SessionActivity(
+        turn_state=state if isinstance(state, str) else None,
         state=projection_evidence(row).state,
-        turn=_turn_identity(row.get("latestTurn")),
+        turn=_turn_identity(latest),
         last_message_at=_message_time(row.get("lastMessageAt")),
         fence=private_execution_fence(row),
         message_revision=projection_message_revision(row),
@@ -93,7 +94,7 @@ def activity_key(activity: SessionActivity) -> str:
         Text that changes with every update, and with the rule for an answer.
     """
     facts = [
-        _SETTLED_RULE,
+        runtime_evidence.SETTLED_RULE,
         activity.state,
         activity.turn,
         activity.last_message_at,
@@ -101,32 +102,6 @@ def activity_key(activity: SessionActivity) -> str:
         activity.message_revision,
     ]
     return json.dumps(facts, separators=(",", ":"))
-
-
-def _is_same_generation(
-    previous: cabc.Mapping[str, object], projection: cabc.Mapping[str, object]
-) -> bool:
-    """Check that one observer generation supplied both states.
-
-    Returns
-    -------
-    bool
-        False when either state has no known generation.
-    """
-    before = projection_evidence(previous).evidence_generation
-    after = projection_evidence(projection).evidence_generation
-    return after is not None and before == after
-
-
-def _has_ended(turn: object) -> bool:
-    """Check that a stored turn is no longer in progress.
-
-    Returns
-    -------
-    bool
-        False without a stored turn.
-    """
-    return isinstance(turn, dict) and turn.get("state") not in STALE_ACTIVE_STATES
 
 
 def mark_finished_turn_in_place(
@@ -137,9 +112,13 @@ def mark_finished_turn_in_place(
     A change between generations is left out. It can be of any age, because a
     new generation replays what happened while nobody was watching.
     """
-    if previous is None or not _is_same_generation(previous, projection):
+    if previous is None:
         return
     after = session_activity(projection)
-    is_end = is_turn_end(session_activity(previous), after)
-    if is_end and _has_ended(projection.get("latestTurn")):
+    if observed_turn_end(
+        session_activity(previous),
+        after,
+        projection_evidence(previous).evidence_generation,
+        projection_evidence(projection).evidence_generation,
+    ):
         projection[FINISHED_TURN_KEY] = after.turn

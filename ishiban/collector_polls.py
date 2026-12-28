@@ -42,19 +42,13 @@ def poll_routes(providers: ProviderReaders, *, has_lody: bool) -> PollRoutes:
     PollRoutes
         For example, an injected primary without provider readers polls nothing.
     """
-    legacy = {LEGACY_PROVIDER} if has_lody else set()
-    # One provider can have a reader for each of several workspaces.
-    peers = [
-        (instance, ports)
-        for (instance, _), ports in providers.items()
-        if instance != LEGACY_PROVIDER
-    ]
+    peers = {
+        key: ports for key, ports in providers.items() if key[0] != LEGACY_PROVIDER
+    }
     return PollRoutes(
-        activity=frozenset(legacy | {name for name, ports in peers if ports.activity}),
-        background=frozenset(
-            legacy | {name for name, ports in peers if ports.background}
-        ),
-        repairs_legacy=has_lody,
+        activity=frozenset(key for key, ports in peers.items() if ports.activity),
+        background=frozenset(key for key, ports in peers.items() if ports.background),
+        has_lody=has_lody,
     )
 
 
@@ -174,7 +168,8 @@ class CollectorPolls:
             idle_ids=self.stale_active.idle_ids,
             published_ids=self.live_background.published_ids,
         )
-        return QuietScan([quiet_session(row, scope) for row in rows], now_ms)
+        sessions = (quiet_session(row, scope) for row in rows)
+        return QuietScan([item for item in sessions if item is not None], now_ms)
 
     async def record(self, session: QuietSession, outcome: PollOutcome) -> None:
         """Save final answers and turn checks before starting another poll."""

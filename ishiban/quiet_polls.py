@@ -17,7 +17,7 @@ declined poll starts no process, records no outcome and leaves the session due.
 import dataclasses as dc
 import typing as typ
 
-from ishiban import diagnostics
+from ishiban import diagnostics, enrichment_sweep_logging
 from ishiban.domain import StorageUnavailableError
 from ishiban.poll_admission import PollDeclinedError, PollGate
 from ishiban.quiet_queue import PollOutcome, QuietQueue, QuietSession
@@ -60,6 +60,8 @@ class PollPorts:
     read: ReadSession
     observe: ObserveActivity
     record: Record
+    report: cabc.Callable[[PollReport], None] = enrichment_sweep_logging.report_poll
+    storage_retry: cabc.Callable[[], None] = enrichment_sweep_logging.report_retry
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -71,16 +73,6 @@ class PollReport:
     sessions: int
     elapsed_seconds: float
     wait_seconds: float
-
-    def log(self) -> None:
-        """Write one line, in which a poll without an outcome was declined."""
-        LOGGER.info(
-            f"operation=quiet_poll kind={self.kind} "
-            f"outcome={self.outcome or 'declined'} "
-            f"sessions={self.sessions} "
-            f"elapsed_ms={max(0, int(self.elapsed_seconds * 1000))} "
-            f"wait_seconds={int(self.wait_seconds)}"
-        )
 
 
 class UnsavedOutcome:
@@ -142,11 +134,11 @@ class QuietPoller:
                 await self.unsaved.save(ports.record)
                 report = await self._poll_next(ports)
                 if report is not None:
-                    report.log()
+                    ports.report(report)
                     await self.unsaved.save(ports.record)
                     has_polled = True
             except StorageUnavailableError:
-                LOGGER.warning("Quiet session poll storage unavailable; retrying.")
+                ports.storage_retry()
             if not has_polled:
                 await self.pacer.sleep(READ_INTERVAL_SECONDS)
 
@@ -156,7 +148,7 @@ class QuietPoller:
         Returns
         -------
         PollReport or None
-            None when nothing is due, or a pause began during the scan.
+            None when no session is due or admission was lost.
         """
         found = await ports.scan()
         clock = self.pacer.clock
@@ -166,10 +158,16 @@ class QuietPoller:
             quiet_for=lambda session: quiet_seconds(session, found.now_ms),
         )
         session = self.queue.next_due(clock())
-        if session is None or not self.pacer.try_start():
+        if session is None:
             return None
-        started_at = clock()
-        outcome = await self._read(session, ports)
+        async with self.pacer.poll_lock:
+            # Keep the next waiting provider ahead of a busy loop that would
+            # otherwise claim every slot when its own read finishes.
+            await self.pacer.wait_ready()
+            if not self.pacer.try_start():
+                return None
+            started_at = clock()
+            outcome = await self._read(session, ports)
         if outcome is not None:
             # The queue learns first, so a storage outage cannot repeat a read.
             self.queue.finish(session.session_id, outcome, now=clock())
@@ -200,6 +198,8 @@ class QuietPoller:
             return None
         finally:
             self.pacer.finish()
+        if attempt.was_declined:
+            return None
         is_empty = outcome in {PollOutcome.UNCHANGED, PollOutcome.FAILED}
         if is_empty and not attempt.has_started:
             return PollOutcome.SKIPPED

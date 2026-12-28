@@ -1,19 +1,12 @@
 """Decide which quiet session the collector may read next, without any I/O.
 
-The observer reports most changes, so a read is useful only for a session that
-has gone quiet. ``QuietQueue`` holds one entry for each live session and
-applies these rules to an injected monotonic time:
+Apply these rules to each live session using an injected monotonic clock:
 
 - A session is due after ``BASE_WAIT_SECONDS`` with no update and no poll. The
   session that has waited longest goes first. An update resets its timer.
-- The wait doubles after a poll that finds nothing new, up to
-  ``MAX_WAIT_SECONDS``. A session that shows background work keeps the base
-  wait, so its label cannot long outlive the work.
-- A read that failed says nothing about the session. It is tried again after
-  ``RETRY_WAIT_SECONDS``, and that wait doubles separately, to the same limit.
-- A finished turn earns one prompt check, ahead of the quiet sessions and also
-  across restarts.
-- A settled answer is final until the session changes, also across restarts.
+- Unchanged answers double the wait unless native background work is visible.
+- Failed reads back off separately, starting at ``RETRY_WAIT_SECONDS``.
+- Prompt checks after finished turns and settled answers survive a restart.
 
 ``ishiban.quiet_selection`` builds the ``QuietSession`` values from stored rows.
 ``ishiban.quiet_polls`` owns the clock, the pace and the reads. Reuse this
@@ -74,6 +67,12 @@ class SessionActivity:
     last_message_at: float | None
     fence: int = 0
     message_revision: int = 0
+    turn_state: str | None = None
+
+    @property
+    def has_terminal_turn(self) -> bool:
+        """Whether the latest turn explicitly ended, for example by failing."""
+        return self.turn_state in {"completed", "failed", "canceled"}
 
     @property
     def is_active(self) -> bool:
@@ -91,10 +90,8 @@ class SessionActivity:
 class QuietSession:
     """One live session with the read that applies to it now, if any.
 
-    ``is_recent`` is false for a session outside the activity window. Such a
-    session is read only for the prompt check after a turn, because a finished
-    turn is activity that the stored message time may not show yet. ``is_settled`` says
-    that storage already holds a final answer for this activity.
+    An older session gets only the prompt turn check, since its message time
+    can lag the latest turn. ``is_settled`` marks a stored final answer.
     ``has_fresh_message`` is true unless the last message is known to be older
     than the base wait. ``has_finished_turn`` says that the observer saw the
     latest turn end, and ``is_turn_checked`` that storage already holds its
@@ -115,14 +112,15 @@ class QuietSession:
     changed_at: float | None = None
 
     @property
-    def has_unchecked_turn(self) -> bool:
-        """Whether storage lacks the check of the latest turn.
+    def cancels_prompt(self) -> bool:
+        """A resumed or unresolved turn invalidates an earlier prompt check."""
+        if self.activity.state == "unknown" and not self.activity.has_terminal_turn:
+            return True
+        return self.activity.is_active and self.kind is None
 
-        Returns
-        -------
-        bool
-            False for a session that has no known turn.
-        """
+    @property
+    def has_unchecked_turn(self) -> bool:
+        """Whether a known turn still needs its first check."""
         return self.activity.turn is not None and not self.is_turn_checked
 
     def should_record_turn(self, outcome: PollOutcome) -> bool:
@@ -151,10 +149,32 @@ def is_turn_end(before: SessionActivity, after: SessionActivity) -> bool:
     bool
         For example, running to idle is a turn end; unknown to idle is not.
     """
-    if after.is_active:
+    has_ended = after.state == "idle" or after.has_terminal_turn
+    if after.is_active or not has_ended:
         return False
     return before.is_active or (
         before.state == after.state == "idle" and before.turn != after.turn
+    )
+
+
+def observed_turn_end(
+    before: SessionActivity,
+    after: SessionActivity,
+    earlier_generation: int | None,
+    current_generation: int | None,
+) -> bool:
+    """Date terminal turns only within a single observer generation.
+
+    Returns
+    -------
+    bool
+        False across a reconnect, when the turn could be of any age.
+    """
+    return (
+        current_generation is not None
+        and earlier_generation == current_generation
+        and after.has_terminal_turn
+        and is_turn_end(before, after)
     )
 
 
@@ -201,7 +221,7 @@ class _Entry:
         )
         if is_new_end or is_new_repair:
             self.prompt_at = now + PROMPT_WAIT_SECONDS
-        elif session.activity.is_active and session.kind is None:
+        elif session.cancels_prompt:
             self.prompt_at = None
 
     def is_prompt_due(self, now: float) -> bool:

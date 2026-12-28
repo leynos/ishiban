@@ -25,7 +25,7 @@ from ishiban.enrichment_readers import (
     resolve_sweep_readers,
 )
 from ishiban.enrichment_sweep_logging import SweepSummary
-from ishiban.provider_enrichment import ProviderEnrichment
+from ishiban.provider_enrichment import ActivityResult, ProviderEnrichment
 from ishiban.provider_sweep import provider_sweep
 from ishiban.quiet_queue import PollOutcome
 from ishiban.runtime_evidence import resolved_state
@@ -163,32 +163,35 @@ class EnrichmentSweepExecutor:
 
     async def _read_activity(
         self, candidate: UnknownActivityCandidate
-    ) -> int | PollOutcome | None:
+    ) -> ActivityResult:
         """Observe, reconcile and commit one unknown session's quiet evidence.
 
         Returns
         -------
-        int, PollOutcome or None
-            ``None`` for foreign owners, ``SETTLED`` when Lody itself does not
-            know the state, ``FAILED`` without a usable answer, otherwise the
-            number of commits.
+        ActivityResult
+            A foreign owner refuses the write. An unavailable read is retried.
         """
         route = await self._route(candidate.session_id)
         if route != "legacy":
-            return None if route is None else await route.activity(candidate)
+            return (
+                ActivityResult.from_commit(None)
+                if route is None
+                else await route.activity(candidate)
+            )
         observed = await _read_activity_observation(candidate, self._readers.activity)
         if observed is None:
-            return PollOutcome.FAILED
+            return ActivityResult(PollOutcome.FAILED)
         if resolved_state(observed) == "unknown":
-            return PollOutcome.SETTLED
+            return ActivityResult(PollOutcome.SETTLED)
         reconciled = await IdleContradictionPolicy(self._readers.idle_status).resolve(
             candidate, observed
         )
         if reconciled is None:
-            return PollOutcome.FAILED
-        return await self._commits.commit_activity(
+            return ActivityResult(PollOutcome.FAILED)
+        committed = await self._commits.commit_activity(
             candidate, reconciled, self._generation
         )
+        return ActivityResult.from_commit(committed)
 
     async def enrich_activity(self, candidate: UnknownActivityCandidate) -> PollOutcome:
         """Read one unknown session and log its identity-free result.
@@ -200,21 +203,19 @@ class EnrichmentSweepExecutor:
             and ``FAILED`` when a read gave no usable answer.
         """
         started_ms = self.clock_ms()
-        result: int | PollOutcome | None = 0
+        result = ActivityResult(PollOutcome.UNCHANGED)
         try:
             result = await self._read_activity(candidate)
         finally:
             SweepSummary(
                 unknown_candidates=1,
                 recency_candidates=0,
-                activity_committed=int(result == 1),
+                activity_committed=result.commits,
                 recency_committed=0,
-                refused=int(result is None),
+                refused=int(result.was_refused),
                 elapsed_ms=max(0, self.clock_ms() - started_ms),
             ).log()
-        if isinstance(result, PollOutcome):
-            return result
-        return PollOutcome.CHANGED if result else PollOutcome.UNCHANGED
+        return result.outcome
 
     async def _enrich_recency_one(self, candidate: RecencyCandidate) -> int | None:
         """Probe one multi-session family member and persist its recency.

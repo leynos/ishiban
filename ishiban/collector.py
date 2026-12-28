@@ -162,7 +162,7 @@ class Collector:
         load = functools.partial(
             publication.sweep_publication,
             self._publication(catalogue, background_tasks),
-            self.live_background.owner_reads if self.scope.is_primary else None,
+            self.live_background.sweep_entries if self.scope.is_primary else None,
         )
         await self.live_background.publish_catalogue(
             load,

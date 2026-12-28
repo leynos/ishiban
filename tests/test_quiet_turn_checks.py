@@ -16,6 +16,7 @@ from ishiban.public_projection import public_session
 from ishiban.quiet_queue import PROMPT_WAIT_SECONDS, PollKind, QuietQueue
 from ishiban.storage.poll_facts import PollFacts
 from ishiban.storage.quiet_rows import quiet_row
+from ishiban.storage.session_activity import session_activity
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -172,3 +173,35 @@ async def test_a_late_check_does_not_cover_a_newer_turn(tmp_path: pathlib.Path) 
         await facts.record_checked_turn(pending)
         (checked,) = (await polls.scan(generation)).sessions
     assert checked.is_turn_checked, "The check for t3 must survive a fresh scan."
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        (("a\x1fb", "c"), ("a", "b\x1fc")),
+        (("a", None), ("a", "None")),
+    ],
+)
+def test_distinct_turn_fields_cannot_share_a_check(
+    first: tuple[str, str | None], second: tuple[str, str | None]
+) -> None:
+    """Neither a delimiter nor a missing ID can collide with a real ID."""
+
+    def identity(pair: tuple[str, str | None]) -> str | None:
+        """Encode a completed turn.
+
+        Returns
+        -------
+        str or None
+            The identity used by the prompt check.
+        """
+        user, assistant = pair
+        return session_activity({
+            "latestTurn": {
+                "userTurnId": user,
+                "assistantTurnId": assistant,
+                "state": "completed",
+            }
+        }).turn
+
+    assert identity(first) != identity(second), "Each turn needs its own check."

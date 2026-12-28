@@ -7,7 +7,7 @@ cannot hold every permit while another waits.
 
 import typing as typ
 
-from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
+from ishiban.session_read_ports import COLLECTOR_LODY_CONCURRENCY
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.shared_admission import SharedAdmission
 

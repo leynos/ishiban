@@ -23,7 +23,7 @@ from ishiban.session_registry import LEGACY_PROVIDER
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class QuietRow:
-    """Decoded facts of one session that is neither archived nor removed.
+    """Decoded facts of one session, including its admission flags.
 
     ``has_background_work`` covers native work only. Schedules and automations
     come from the catalogue, so no poll can confirm or clear them.
@@ -33,6 +33,8 @@ class QuietRow:
     session_id: str
     activity: SessionActivity
     evidence: ProjectionEvidence
+    upstream_workspace: str | None = None
+    is_archived: bool = False
     stage: str | None = None
     has_background_work: bool = False
     is_settled: bool = False
@@ -48,9 +50,24 @@ class PollRoutes:
     For example, an injected source without a Lody reader repairs nothing.
     """
 
-    activity: frozenset[str] = frozenset()
-    background: frozenset[str] = frozenset()
-    repairs_legacy: bool = False
+    activity: frozenset[tuple[str, str]] = frozenset()
+    background: frozenset[tuple[str, str]] = frozenset()
+    has_lody: bool = False
+
+    def supports(self, row: QuietRow, readers: frozenset[tuple[str, str]]) -> bool:
+        """Require the exact upstream workspace for a peer.
+
+        Returns
+        -------
+        bool
+            For example, a peer without an ownership binding cannot be read.
+        """
+        if row.provider == LEGACY_PROVIDER:
+            return self.has_lody
+        return (
+            row.upstream_workspace is not None
+            and (row.provider, row.upstream_workspace) in readers
+        )
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -91,7 +108,7 @@ def _accepts_background(row: QuietRow, scope: QuietScope) -> bool:
         False for a merged or closed session.
     """
     return (
-        row.provider in scope.routes.background
+        scope.routes.supports(row, scope.routes.background)
         and row.session_id in scope.published_ids
         and row.stage not in TERMINAL_STAGES
     )
@@ -105,11 +122,11 @@ def _poll_kind(row: QuietRow, scope: QuietScope) -> PollKind | None:
     PollKind or None
         None for a running session, a finished stage or a missing reader.
     """
-    can_repair = scope.routes.repairs_legacy and row.provider == LEGACY_PROVIDER
+    can_repair = scope.routes.has_lody and row.provider == LEGACY_PROVIDER
     if can_repair and _contradicts_catalogue(row, scope):
         return PollKind.REPAIR
     match row.activity.state:
-        case "unknown" if row.provider in scope.routes.activity:
+        case "unknown" if scope.routes.supports(row, scope.routes.activity):
             return PollKind.ACTIVITY
         case "idle" if _accepts_background(row, scope):
             return PollKind.BACKGROUND
@@ -117,7 +134,7 @@ def _poll_kind(row: QuietRow, scope: QuietScope) -> PollKind | None:
             return None
 
 
-def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
+def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession | None:
     """Describe one stored session for the queue.
 
     The activity window applies only to background checks. An idle session
@@ -126,10 +143,12 @@ def quiet_session(row: QuietRow, scope: QuietScope) -> QuietSession:
 
     Returns
     -------
-    QuietSession
-        The session, even when no read applies, so that the queue sees its
-        next turn end.
+    QuietSession or None
+        None for archived or removed sessions. A live session stays visible
+        even without a reader, so the queue can recognize its next turn end.
     """
+    if row.is_archived or row.evidence.removed:
+        return None
     kind = _poll_kind(row, scope)
     last = row.activity.last_message_at
     is_in_window = (

@@ -11,7 +11,6 @@ import typing as typ
 from ishiban.collector_health import ReconciliationOutcome, SourceHealth
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorBinding, CollectorOptions, bind_observer
-from ishiban.read_pacer import ReadPacer
 from ishiban.source_supervision import SourceSupervision, peer_scope
 
 if typ.TYPE_CHECKING:
@@ -57,10 +56,10 @@ def build_worker(
                 source.instance, primary.lody_semaphore
             )
         ),
-        # A peer has its own upstream, so it keeps its own pace.
-        poll_pacer=ReadPacer(
-            primary.polls.poller.pacer.clock, primary.polls.poller.pacer.sleep
-        ),
+        # Observer generations are independent, but the ceiling and pause
+        # apply to the whole collector, including all attached providers.
+        poll_pacer=primary.polls.poller.pacer,
+        poll_clock_ms=primary.polls.clock_ms,
         github=settings.github,
         github_transport=primary.github_transport,
         sleep=settings.sleep,

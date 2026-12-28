@@ -257,11 +257,23 @@ def test_a_replayed_turn_does_not_earn_a_second_check() -> None:
     assert queue.next_due(10.0 + PROMPT_WAIT_SECONDS) is None, "It had its check."
 
 
-def test_a_new_turn_cancels_the_check_of_the_last_one() -> None:
-    """A session that is running again has no background answer to give."""
+def _pending_check(*, ended_at: float) -> QuietQueue:
+    """Observe one turn ending before the next catalogue update.
+
+    Returns
+    -------
+    QuietQueue
+        A queue with one outstanding turn check.
+    """
     queue = QuietQueue()
     _scan(queue, _session(activity=RUNNING, kind=None), now=0.0)
-    _scan(queue, _session(activity=dc.replace(RUNNING, state="idle")), now=10.0)
+    _scan(queue, _session(activity=dc.replace(RUNNING, state="idle")), now=ended_at)
+    return queue
+
+
+def test_a_new_turn_cancels_the_check_of_the_last_one() -> None:
+    """A session that is running again has no background answer to give."""
+    queue = _pending_check(ended_at=10.0)
     _scan(
         queue,
         _session(activity=dc.replace(RUNNING, turn="t3"), kind=None),
@@ -321,6 +333,9 @@ def test_a_session_that_leaves_the_scan_leaves_the_queue() -> None:
         (dc.replace(IDLE, state="waiting"), IDLE, True),
         (IDLE, dc.replace(IDLE, turn="t2"), True),
         (IDLE, RUNNING, False),
+        (RUNNING, dc.replace(RUNNING, state="unknown", turn_state="running"), False),
+        (RUNNING, dc.replace(RUNNING, state="unknown", turn_state="unknown"), False),
+        (RUNNING, dc.replace(RUNNING, state="unknown", turn_state="failed"), True),
         (dc.replace(IDLE, state="unknown", turn=None), IDLE, False),
         (IDLE, dc.replace(IDLE, last_message_at=9.0), False),
     ],
@@ -370,3 +385,15 @@ def test_a_stored_final_answer_survives_a_restart() -> None:
     changed = dc.replace(unknown, last_message_at=2.0)
     _scan(queue, dc.replace(settled, activity=changed, is_settled=False), now=100.0)
     assert queue.next_due(700.0) is not None, "A change makes it due again."
+
+
+def test_inconclusive_update_cancels_an_earlier_prompt() -> None:
+    """A still-running turn cannot borrow an earlier turn's pending check."""
+    queue = _pending_check(ended_at=1.0)
+    unresolved = _session(
+        kind=PollKind.ACTIVITY,
+        activity=dc.replace(RUNNING, state="unknown", turn="t3", turn_state="running"),
+    )
+    _scan(queue, unresolved, now=2.0)
+    assert queue.next_due(2.0 + BASE_WAIT_SECONDS - 1) is None, "No early check."
+    assert queue.next_due(2.0 + BASE_WAIT_SECONDS) == unresolved, "Poll normally."

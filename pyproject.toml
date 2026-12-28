@@ -477,6 +477,16 @@ reason = "QuietPoller.note_rate_limit calls this on its injected pacer field; Sk
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.poll_admission.PollAttempt.admit"]
+reason = "PollGate._before_start awaits this on the current ContextVar value. Skylos cannot follow that task-local binding."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.quiet_selection.PollRoutes.supports"]
+reason = "Quiet selection checks both activity and background routes through QuietScope.routes. Skylos cannot resolve that field."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.repository_access.LinkedRepositories.has_lost"]
 reason = "collector_roadmaps.collect_pass passes this bound method to RoadmapCollection.retire, which calls it per checkpoint; Skylos does not follow the callback edge."
 
@@ -1435,10 +1445,14 @@ reason = "Only protocol method declarations and ellipses match. The collector di
 members = [
   "ishiban/collector_publication.py",
   "ishiban/collector_roadmaps.py",
+  "ishiban/storage/source_journal.py",
   "ishiban/studio_config.py",
   "tests/test_stale_active_reconciler_reconnect.py",
+  "ishiban/activity_enrichment.py",
   "ishiban/api_routes.py",
+  "ishiban/enrichment_sweep.py",
   "ishiban/storage/source_fence.py",
+  "tests/enrichment_boundary_support.py",
   "tests/studio_roadmap_support.py",
   "tests/test_collector_storage_recovery.py",
   "tests/test_enrichment_boundary.py",
@@ -1446,20 +1460,18 @@ members = [
   "ishiban/pull_request_details.py",
   "ishiban/storage/remote_cache_queries.py",
   "ishiban/studio_payloads.py",
+  "tests/quiet_collector_support.py",
+  "tests/quiet_poll_support.py",
   "tests/test_collector_diagnostic_phase.py",
   "tests/test_session_history_slots.py",
-  "ishiban/activity_enrichment.py",
   "ishiban/api_readers.py",
   "ishiban/board_api.py",
   "ishiban/collector_enrichment.py",
-  "ishiban/collector_retry.py",
   "ishiban/inspector_api.py",
-  "ishiban/native_sweep_batch.py",
   "ishiban/session_history_api.py",
   "ishiban/source_supervision.py",
   "ishiban/studio_roadmap.py",
   "tests/test_background_tasks.py",
-  "ishiban/enrichment_sweep.py",
   "ishiban/session_reads.py",
   "tests/test_storage_snapshot_dedup.py",
 ]
@@ -1472,3 +1484,11 @@ reason = "The reader adapters and their review tests import the same show-reader
 [[tool.duplication_gate.allow]]
 members = ["tests/test_collector.py", "tests/test_collector_stale_child_disconnect.py"]
 reason = "Only fixture and collector imports match; both suites start real fake-CLI children through tests/lody_process_support.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_quiet_polls.py", "tests/test_read_pacer.py"]
+reason = "Only imports of the poll queue and poller match. Keep test dependencies explicit and share the clock through quiet_poll_support. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/background_schedule.py", "ishiban/storage/session_activity.py"]
+reason = "Only two early returns match. A missing reset reason and a missing previous projection have independent meanings. See docs/developers-guide.md#duplication-review."

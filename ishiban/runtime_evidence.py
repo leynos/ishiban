@@ -21,6 +21,8 @@ import msgspec
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 
+# Bump this version when a previously final unknown answer needs a new read.
+SETTLED_RULE = 2
 STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
 
 

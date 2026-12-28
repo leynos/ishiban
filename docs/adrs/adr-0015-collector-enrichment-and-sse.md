@@ -361,8 +361,8 @@ sweep asked again. One queue in `ishiban collect` now replaces all three. See
   the queue survives observer generations, so neither a restart nor a reconnect
   causes a burst. Slow reads and a longer queue lengthen the waits.
 - **Back-off.** The wait doubles after each poll that finds nothing new, up to
-  one hour. A session that shows background work stays at ten minutes, so that
-  its label can clear.
+  one hour. A session that shows native background work stays at ten minutes,
+  so that its label can clear.
 - **Failed activity reads.** An activity read that reaches its time limit, or
   gives no usable answer, says nothing about the session. It is tried again
   after two minutes. That wait doubles separately, up to one hour, so a failure
@@ -431,9 +431,25 @@ above about activity pages, activity rotation, native probe workers and the
 
 The queue does not limit the observer stream, the five-minute catalogue read,
 family recency or the on-demand API reads. Family recency keeps its page of 64
-members, its rotation and its two workers. Each attached provider has its own
-queue, because each has its own upstream limit.
+members, its rotation and its two workers.
 
-The cost is freshness. After a missed update, a label can stay wrong for ten
-minutes or more, and for up to an hour in a session that has been quiet for a
-long time. Live events are not delayed.
+### 2026-12-28. Share the pace across attached providers
+
+Each provider keeps its own queue and observer generation. The primary and peer
+workers share one `ReadPacer` and one pause. The worker with the next slot
+holds the poll lock until its read finishes, including the wait for a process
+permit and any separately paced idle confirmation. This prevents overlapping
+reads even when a provider takes longer than ten seconds. A slow provider can
+therefore delay other providers' polls. Live events are not delayed.
+
+Select peer capabilities by provider instance and upstream workspace. Reject
+archived or removed sessions in the selection rule as well as in the query. A
+change from active to unknown needs an explicitly terminal turn to earn an
+early check. Record the user ID, assistant ID and state as a JSON array so a
+missing field and an ID containing a separator remain distinct. Old identities
+with delimiters no longer match, so an upgraded collector can check an affected
+turn again.
+
+The one-hour cap applies to the ordinary wait. After a missed update, time
+behind other sessions in the queue can leave a label wrong for longer than one
+hour.

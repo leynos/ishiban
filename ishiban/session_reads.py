@@ -20,6 +20,7 @@ from ishiban.provider_read import (
 )
 from ishiban.session_read_fence import ReadFence, capture_fence
 from ishiban.session_read_results import (
+    PollDeclinedError,
     PolledActivity,
     ReadEvents,
     ReadSummary,
@@ -223,6 +224,8 @@ class SessionReads:
             return ReadResult(ReadStatus.MISSING, basis)
         try:
             result = await self._dispatch(owner, projection, select, show=show)
+        except PollDeclinedError:
+            return ReadResult(ReadStatus.DECLINED, basis)
         except StorageUnavailableError as error:
             self.events.storage_failure(owner, error)
             return ReadResult(ReadStatus.UNAVAILABLE, basis)

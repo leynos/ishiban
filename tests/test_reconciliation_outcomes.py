@@ -90,10 +90,8 @@ async def test_bind_observer_matches_reader_ownership_to_the_ports(
         imported = Collector.primary(
             store, "remote", CollectorOptions(source_ports=ports)
         )
-        assert not imported.polls.routes.repairs_legacy, "Stale repair requires Lody."
+        assert not imported.polls.routes.has_lody, "Stale repair requires Lody."
         lody = Collector.primary(
             store, "remote", CollectorOptions(auxiliary_tasks=False)
         )
-        assert lody.polls.routes.repairs_legacy, (
-            "The Lody adapter supports stale repair."
-        )
+        assert lody.polls.routes.has_lody, "The Lody adapter supports stale repair."

@@ -728,7 +728,7 @@ and `False` for a rejected revision or generation.
 
 #### Quiet-session polls
 
-`ishiban collect` checks quiet sessions through one paced queue. See
+`ishiban collect` shares one pace across provider queues. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md#2026-12-26-paced-queue-for-quiet-sessions)
 for the rules. Each module owns one part:
 
@@ -737,19 +737,22 @@ for the rules. Each module owns one part:
   session, and `finish` takes the `PollOutcome`. It uses monotonic seconds that
   the caller supplies.
 - `ishiban/quiet_selection.py` is pure. `quiet_session` picks the one `PollKind`
-  that can help a stored `QuietRow`, or none. `PollRoutes` lists the providers
-  that can answer each kind.
-- `ishiban/storage/quiet_rows.py` loads the rows. Its query excludes archived
-  and removed sessions, so no later rule has to.
+  that can help a stored `QuietRow`. It excludes archived and removed rows.
+  `PollRoutes` keys each peer capability by provider and upstream workspace.
+- `ishiban/storage/quiet_rows.py` filters out archived and removed rows to
+  reduce decoding work. `PollMetadata` carries the joined columns, including
+  the upstream workspace from the session binding.
 - `ishiban/storage/session_activity.py` decodes the facts whose change counts
   as an update. They include the private execution fence and message revision,
   so a value that changes and returns still counts. `activity_key` encodes them
-  for storage.
+  for storage. Turn identities use a JSON array of the two IDs and the state.
 - `ishiban/read_pacer.py` holds the pace. `ReadPacer` takes a clock and a sleep
   function.
-- `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the queue and the
-  pacer, and `note_rate_limit` pauses them. `UnsavedOutcome` holds the last
-  outcome until storage accepts it, and `PollReport` writes the log line.
+- `ishiban/quiet_polls.py` runs the loop. `QuietPoller` owns the provider's
+  queue. `note_rate_limit` pauses the shared pacer. `UnsavedOutcome` holds the
+  last outcome until storage accepts it. The `PollPorts.report` and
+  `storage_retry` callbacks default to the identity-free diagnostics in
+  `enrichment_sweep_logging.py`. Tests can collect a `PollReport` directly.
 - `ishiban/poll_admission.py` repeats a poll's checks once it holds a process
   permit. Each `QuietPoller` owns one `PollGate`, and `PollGate.guard` wraps a
   shared semaphore in a `SharedAdmission` for the poll readers.
@@ -757,13 +760,13 @@ for the rules. Each module owns one part:
   overtook them, and the last finished turn that had its check. `quiet_rows`
   reads both back.
 - `mark_finished_turn_in_place` in `session_activity.py` runs with each session
-  commit. It marks a turn that the current observer generation saw end, so the
-  first scan can find it behind an old message time. `public_projection.py`
-  removes the mark.
+  commit. The pure `quiet_queue.observed_turn_end` requires a terminal turn
+  within one observer generation. The mark lets the first scan find it behind
+  an old message time. `public_projection.py` removes the mark.
 - `resolved_state` in `ishiban/runtime_evidence.py` turns a synced `unknown`
   with a completed last turn into `idle`. Use it wherever a rule needs the
   state of an `ObservedSession`, because the journal keeps the raw answer. When
-  you change the rule, raise `_SETTLED_RULE` in `session_activity.py`, so that
+  changing the rule, raise `SETTLED_RULE` in `runtime_evidence.py`, so that
   sessions settled under the old rule are asked about once more.
 - `SessionReads.polled_activity` lets a peer's `unknown` answer reach the poll,
   which settles it. On-demand reads use `activity_result`, which rejects it.
@@ -776,9 +779,10 @@ for the rules. Each module owns one part:
   sends each session to one service.
 
 Build `CollectorPolls` once for each collector and keep it across generations.
-A new pacer for each generation would let every reconnect start a read early.
-Peers build their own in `source_workers.build_worker`, because each has its
-own upstream limit.
+A new pacer for each generation would let every reconnect start a read early. In
+`source_workers.build_worker`, pass the primary's pacer to every peer. Keep its
+`poll_lock` from admission through completion, even during a slow permit wait.
+This also shares the pause across providers.
 
 Every CLI process that a poll starts needs its own slot. A poll that confirms a
 contradiction starts a second process, so wrap that reader in
@@ -790,8 +794,17 @@ shared permit first and then runs the last check for a rate limit or an update.
 A poll that starts a process under an unguarded limit would skip that check. Do
 not await anything else between the permit and the process, because the facts
 could change again. Family recency and on-demand reads use the shared semaphore
-directly, so the check never applies to them. `PollDeclinedError` must reach
-`QuietPoller`, so do not turn it into an unavailable read.
+directly, so the check never applies to them. The common limit lives in
+`session_read_ports.COLLECTOR_LODY_CONCURRENCY`.
+
+Each read binds its own `PollAttempt` with a context variable. Shielded loaders
+inherit their originating attempt even when a new generation starts.
+`SessionReads.lookup` translates `PollDeclinedError` to `ReadStatus.DECLINED`.
+The poller checks the attempt before recording an outcome, so a refusal leaves
+the session due on both the direct and provider paths.
+`provider_enrichment.ActivityResult` carries the scheduling outcome, commit
+count and ownership refusal for both primary and peer activity. Catalogue
+publication receives only the `LiveBackgroundSweeper.sweep_entries` query.
 
 `ObserverGeneration` calls `on_rate_limit` when a `SourceDiagnostic` has
 `is_rate_limited` set. `LodySource` sets it from the sanitized headline. A
@@ -809,7 +822,8 @@ epoch. The helpers `probe_all`, `reconcile_all` and `enrich_unknown` call one
 service for every session it admits, without the queue.
 `tests/test_quiet_queue.py` and `tests/test_quiet_polls.py` hold the properties
 for order, waits and pace. `tests/test_quiet_poll_end_to_end.py` runs real
-child processes.
+child processes. Use `_pending_check` in the queue tests to start with a
+finished turn whose prompt check is still outstanding.
 
 #### Collector publication
 
@@ -4480,6 +4494,10 @@ the code reaches is reported, add an exact entry point with its caller.
 Falcon dispatches `SessionActivityResource.on_get` dynamically. Both routes call
 `ishiban.activity_api._activity_session_id` to validate the session ID, so
 Skylos needs that exact entry point.
+
+Skylos cannot follow `PollGate._before_start` through its context variable to
+`PollAttempt.admit` or the two capability checks through `QuietScope.routes` to
+`PollRoutes.supports`. Only those two methods are registered for these paths.
 
 Collector enrichment reaches `EnrichmentSweepExecutor.run_recency` through
 `CollectorEnricher._executor`; the sweep gives its counted workers to

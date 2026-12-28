@@ -2,9 +2,8 @@
 
 A workspace keeps every archived session, so decoding a full snapshot for each
 scan would cost far more than the few hundred live rows. This adapter filters
-in SQLite and returns typed facts for ``ishiban.quiet_selection``. It holds the
-rule that archived and removed sessions are never polled, and performs no
-writes. ``ishiban.quiet_selection`` holds every other rule of eligibility.
+in SQLite and returns typed facts for ``ishiban.quiet_selection``. The domain also
+rejects archived or removed sessions in ``ishiban.quiet_selection``.
 """
 
 import datetime as dt
@@ -16,6 +15,7 @@ from ishiban.quiet_selection import QuietRow
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.models import (
     checked_turns,
+    session_bindings,
     sessions,
     settled_sessions,
     source_events,
@@ -48,11 +48,20 @@ def _received_ms(value: str | None) -> float | None:
         return None
 
 
+class PollMetadata(typ.NamedTuple):
+    """Keep the extra columns of the polling query in selection order."""
+
+    settled_key: str | None = None
+    checked_turn: str | None = None
+    changed_at: str | None = None
+    upstream_workspace: str | None = None
+
+
+_NO_METADATA = PollMetadata()
+
+
 def quiet_row(
-    row: dict[str, object],
-    settled_key: str | None = None,
-    checked_turn: str | None = None,
-    changed_at: str | None = None,
+    row: dict[str, object], metadata: PollMetadata = _NO_METADATA
 ) -> QuietRow | None:
     """Decode one stored projection into polling facts.
 
@@ -74,16 +83,19 @@ def quiet_row(
     return QuietRow(
         provider=optional_string_field(row, "providerInstance") or LEGACY_PROVIDER,
         session_id=session_id,
+        is_archived=row.get("archived") is True,
+        upstream_workspace=metadata.upstream_workspace,
         activity=activity,
         evidence=evidence,
         stage=optional_string_field(row, "stage"),
         has_background_work=isinstance(sources, list)
         and "native_background" in sources,
-        is_settled=settled_key == activity_key(activity),
+        is_settled=metadata.settled_key == activity_key(activity),
         has_finished_turn=activity.turn is not None
         and row.get(FINISHED_TURN_KEY) == activity.turn,
-        is_turn_checked=activity.turn is not None and checked_turn == activity.turn,
-        changed_at=_received_ms(changed_at),
+        is_turn_checked=activity.turn is not None
+        and metadata.checked_turn == activity.turn,
+        changed_at=_received_ms(metadata.changed_at),
     )
 
 
@@ -136,6 +148,14 @@ async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietR
             settled_sessions.c.activity_key,
             checked_turns.c.turn,
             source_events.c.received_at,
+            session_bindings.c.upstream_workspace,
+        )
+        .outerjoin(
+            session_bindings,
+            sa.and_(
+                session_bindings.c.workspace_id == sessions.c.workspace_id,
+                session_bindings.c.session_id == sessions.c.session_id,
+            ),
         )
         .outerjoin(
             settled_sessions,
@@ -163,5 +183,8 @@ async def load_quiet_rows(engine: AsyncEngine, workspace_id: str) -> list[QuietR
     )
     async with engine.connect() as connection:
         stored = (await connection.execute(query)).all()
-    rows = (quiet_row(decode_object(value), *facts) for value, *facts in stored)
+    rows = (
+        quiet_row(decode_object(value), PollMetadata(*facts))
+        for value, *facts in stored
+    )
     return [row for row in rows if row is not None]

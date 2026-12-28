@@ -201,8 +201,8 @@ See [Search the event log](users-guide.md#search-the-event-log).
 ## Checks on quiet sessions
 
 `ishiban collect` no longer sweeps many sessions at once to repair unknown or
-out-of-date states. Each attached provider now has one queue, which checks one
-quiet session at a time. There is nothing to configure.
+out-of-date states. All attached providers share a limit of one read every ten
+seconds and pause together after a rate limit. No configuration is needed.
 
 - After a missed update, a label such as **Awaiting background** can stay on
   the board for ten minutes or more. Live updates are not delayed.
@@ -212,10 +212,17 @@ quiet session at a time. There is nothing to configure.
   active, that state is no longer repaired.
 - An idle session is no longer checked a day after its last message, unless it
   still shows native background work or has just finished a turn.
-- The log records `Native background probe unavailable` for each failed check,
-  in place of a warning that counted a whole sweep. A rate limit records
-  `operation=quiet_poll_pause category=rate_limited`. Change any log alert that
-  matched the former text.
+- Expect some sessions previously shown as **Unknown** to appear idle. When a
+  synced, persisted observation reports `unknown` with a completed last turn
+  and no active turns, the board shows idle. The journal keeps Lody's answer.
+- Wait for a change before expecting another check of a settled `unknown`
+  session. Restarting the collector keeps that answer.
+- Allow two minutes for the first retry when an activity read fails or exceeds
+  its 45-second limit. Time in the queue can extend the wait.
+- Review alerts that matched the former sweep wording. Each poll now writes
+  an `operation=quiet_poll` record at INFO level. Each failed native check logs
+  `Native background probe unavailable`. A rate limit records
+  `operation=quiet_poll_pause category=rate_limited`.
 
 See [Checks on quiet sessions](users-guide.md#checks-on-quiet-sessions).
 

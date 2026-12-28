@@ -14,7 +14,7 @@ from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import ObservedSession, SessionProjection, SessionShowMetadata
 from ishiban.enrichment_candidates import RecencyCandidate, UnknownActivityCandidate
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.provider_enrichment import ProviderEnrichment
+from ishiban.provider_enrichment import ActivityResult, ProviderEnrichment
 from ishiban.quiet_queue import PollOutcome
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadEvents, ReadResult, ReadStatus
@@ -127,5 +127,25 @@ async def test_rejected_peer_evidence_is_quiet(
             RecencyCandidate("public", 0, root_archived=False, last_message_at=1.0)
         )
     commits.assert_not_called()
-    assert (activity, recency) == (PollOutcome.FAILED, 0), "Reject both stale payloads."
+    assert activity.outcome is PollOutcome.FAILED, "Retry stale activity."
+    assert (activity.commits, recency) == (0, 0), "Reject both stale payloads."
+    assert not activity.was_refused, "A stale payload is not an ownership refusal."
     assert not caplog.records, "Only the injected reporter can log rejected reads."
+
+
+@pytest.mark.parametrize(
+    ("count", "expected", "was_refused"),
+    [
+        (None, PollOutcome.UNCHANGED, True),
+        (0, PollOutcome.UNCHANGED, False),
+        (1, PollOutcome.CHANGED, False),
+    ],
+)
+def test_activity_result_keeps_refusal_separate(
+    count: int | None, expected: PollOutcome, *, was_refused: bool
+) -> None:
+    """Only a change counts as a commit. Only the owner can refuse it."""
+    result = ActivityResult.from_commit(count)
+    assert result.outcome is expected, "Keep the scheduling decision."
+    assert result.commits == (count or 0), "Count only committed activity."
+    assert result.was_refused is was_refused, "Keep foreign-owner refusals visible."

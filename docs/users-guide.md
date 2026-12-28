@@ -1134,16 +1134,16 @@ snapshots; newer execution evidence still replaces it.
 ### Checks on quiet sessions
 
 The collector asks Lody about a session on its own only when the session has
-been quiet. For this it keeps one queue for each attached provider:
+been quiet. Each provider has its own queue. All providers share the same pace.
 
 - A session joins after ten minutes without an update or a check. The session
   that has waited longest goes first, after any finished turn that is ready for
   its check.
-- At most one check starts in any ten seconds, including after a restart or a
-  reconnect.
+- Across all attached providers, at most one read starts in any ten seconds,
+  including after a restart or a reconnect.
 - After each check that finds nothing new, the next wait doubles, up to one
-  hour. The wait stays at ten minutes while Lody's own background work keeps
-  the **Awaiting background** label.
+  hour. The wait stays at ten minutes while native background work keeps the
+  **Awaiting background** label.
 - If a check of an unknown session fails or takes longer than 45 seconds, the
   collector tries again after two minutes. That wait also doubles after each
   failure, up to one hour.
@@ -1162,14 +1162,15 @@ been quiet. For this it keeps one queue for each attached provider:
   session list and need no check. If an older session is used again, it still
   gets the one check after its turn finishes.
 - Archived sessions are never checked.
-- If Lody reports a rate limit, checks pause for five minutes. The log records
-  `operation=quiet_poll_pause category=rate_limited`. Restarting the collector
-  ends the pause, but the next report starts another one.
+- If Lody reports a rate limit, all providers pause checks for five minutes.
+  The log records `operation=quiet_poll_pause category=rate_limited`.
+  Restarting the collector ends the pause, but the next report starts another
+  one.
 
 Live updates are not affected. They appear as soon as Lody sends them. If an
 update is missed, a label such as **Awaiting background** can stay on the board
-for ten minutes or more, and for up to an hour on a session that has been quiet
-for a long time. The wait is also longer when many sessions are quiet.
+for ten minutes or more. The ordinary wait stops growing at one hour. Time
+behind other sessions in the queue can extend the delay beyond an hour.
 
 For family recency, each observer checks at most 64 members per sweep with two
 workers, and rotates through the rest in later sweeps. All observers share four
