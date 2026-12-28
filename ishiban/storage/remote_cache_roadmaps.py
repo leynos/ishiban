@@ -27,6 +27,7 @@ from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST
 
 if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache import RemoteCacheStore
+    from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
 
@@ -88,6 +89,7 @@ class SharedPublications:
     store: RemoteCacheStore
     checked_at: str
     revision: RoadmapRevision = RoadmapRevision.HEAD
+    pending: RoadmapCopy | None = None
 
     async def recent(
         self, repository: str, exporter_sha256: str | None, age: int
@@ -145,6 +147,8 @@ class SharedPublications:
             Whether the row was written.
         """
         async with self.store.write() as conn:
+            if self.pending is not None and self.pending.is_revoked:
+                return False
             saved = await conn.execute(_SAVE_IF_READABLE, self._row(key, source))
             is_saved = saved.rowcount > 0
             if is_saved:
@@ -167,6 +171,8 @@ class SharedPublications:
             "exporter": _RETIRED,
         }
         async with self.store.write() as conn:
+            if self.pending is not None and self.pending.is_revoked:
+                return
             # The save skips a refused repository, whose text must still go.
             await conn.execute(_FORGET, parameters)
             await conn.execute(_SAVE_IF_READABLE, parameters)

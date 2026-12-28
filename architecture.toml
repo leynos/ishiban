@@ -473,7 +473,7 @@ allowed = ["roadmap_github", "studio", "roadmap_facts", "codec", "github", "stor
 # The collector's roadmap task reads through Studio and never writes the journal.
 [[tool.hecate.groups]]
 name = "roadmap_worker"
-prefixes = ["ishiban.collector_roadmaps"]
+prefixes = ["ishiban.collector_roadmaps", "ishiban.roadmap_events"]
 allowed = [
   "roadmap_worker",
   "roadmap_facts",

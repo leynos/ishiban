@@ -11,7 +11,12 @@ import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
 from studio_support import studio_transport
 
-from ishiban.roadmap_resolution import CachedRoadmap, RoadmapKey, RoadmapRevision, RoadmapSource
+from ishiban.roadmap_resolution import (
+    CachedRoadmap,
+    RoadmapKey,
+    RoadmapRevision,
+    RoadmapSource,
+)
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
@@ -192,11 +197,11 @@ async def test_restored_access_requires_a_fresh_roadmap(
     for revision in revisions:
         await reader.refresh(github, name, is_forced=False, revision=revision)
     for revision in revisions:
-        assert reader.recent(name, revision) is not None, "Warm both private copies."
+        assert await reader.recent(name, revision) is not None, "Warm both private copies."
     await _sync_access(seeded, installed=False)
     await _sync_access(seeded, installed=True)
     for revision in revisions:
-        assert reader.recent(name, revision) is None, "Retire the previous grant."
+        assert await reader.recent(name, revision) is None, "Retire the previous grant."
     assert name not in await _cached(seeded), "Purge every persisted revision."
     current = await reader.refresh(
         github, name, is_forced=False, revision=RoadmapRevision.HEAD
@@ -240,7 +245,7 @@ async def test_read_cannot_outlive_its_access(
     with mock.patch.object(SharedPublications, "lookup", interrupted):
         result = await reader.refresh(github, name, is_forced=False, revision=revision)
     assert name not in await _cached(seeded), "Do not republish across a purge."
-    assert reader.recent(name, revision) is None, (
+    assert await reader.recent(name, revision) is None, (
         "Retire every copy from the old grant."
     )
     assert result.status == "unavailable", "Do not deliver the old response."
@@ -263,17 +268,15 @@ async def test_purge_excludes_reads_during_the_transaction(
 
 
 def test_retire_only_clears_the_target_repository() -> None:
-    """A private revocation leaves unrelated worker copies in service."""
+    """A private revocation leaves unrelated reads in service."""
     access = RoadmapAccess()
     private = access.begin_roadmap_read("df12/secret")
     public = access.begin_roadmap_read("df12/public")
-    private.payload = {"markdown": "# Secret"}
-    public.payload = {"markdown": "# Public"}
     access.retire("df12/secret")
-    assert private.payload is None, "Release private text immediately."
-    assert public.payload == {"markdown": "# Public"}, "Keep unrelated text."
+    assert private.is_revoked, "Revoke the private read immediately."
+    assert not public.is_revoked, "Keep unrelated reads."
     access.retire()
-    assert public.payload is None, "An App change clears every repository."
+    assert public.is_revoked, "An App change clears every repository."
 
 
 @pytest.mark.asyncio
@@ -296,7 +299,7 @@ async def test_read_during_disposal_cannot_restore_the_old_snapshot(
         await seeded.discard()
     await seeded.initialize()
     assert replies[0].status == "unavailable", "Do not expose the old snapshot."
-    assert reader.recent(name) is None, "Recovery must not reuse the old text."
+    assert await reader.recent(name) is None, "Recovery must not reuse the old text."
     await support.link_repository(seeded, name)
     fresh = support.scripted_github(
         support.head_frame(support.SECOND_COMMIT, name=name),
@@ -332,7 +335,7 @@ async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> Non
     with mock.patch.object(SharedPublications, "lookup", reset_after_lookup):
         result = await reader.refresh(github, name, is_forced=False)
     assert result.status == "unavailable", "An older engine cannot supply a reply."
-    assert reader.recent(name, RoadmapRevision.HEAD) is None, (
+    assert await reader.recent(name, RoadmapRevision.HEAD) is None, (
         "Do not retain the discarded snapshot."
     )
 

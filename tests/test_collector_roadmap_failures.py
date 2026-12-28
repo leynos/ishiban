@@ -16,7 +16,7 @@ from studio_support import linked_reader, stub_lody_catalogues, studio_transport
 from ishiban import collector_roadmaps, studio_service
 from ishiban.collector_roadmaps import RoadmapSchedule, collect_pass
 from ishiban.github_app_config import GitHubRateLimitError
-from ishiban.repository_access import LinkedRepositories
+from ishiban.repository_access import LinkedRepositories, RepositoryStatus
 from ishiban.roadmap_collection import RoadmapCollection
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_github_readers import repository_statuses
@@ -44,7 +44,7 @@ async def test_damage_during_publication_rebuilds_the_cache(
 ) -> None:
     """Retry on a new cache that knows the repository again, but not for a lock."""
     stub_lody_catalogues(cmd_mox)
-    seen: list[dict[str, str]] = []
+    seen: list[dict[str, RepositoryStatus]] = []
     outcome = mock.AsyncMock(side_effect=[storage_error(code), True])
 
     async def publish(repository: str) -> bool:
@@ -179,7 +179,6 @@ async def test_a_failed_rebuild_still_forgets_the_lost_exports() -> None:
 )
 @pytest.mark.parametrize("step", ["check", "discovery"])
 async def test_each_failure_names_its_step_and_category(
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     failure: tuple[Exception, str],
     step: str,
@@ -193,14 +192,11 @@ async def test_each_failure_names_its_step_and_category(
     if step == "discovery":
         linked, collect = collect, linked
     studio = scripted_studio(linked)
-    monkeypatch.setattr(collector_roadmaps, "StudioService", lambda _: studio)
-    monkeypatch.setattr(
-        collector_roadmaps, "Roadmaps", lambda *_: mock.Mock(collect=collect)
-    )
+    collection = RoadmapCollection(mock.AsyncMock(), collect)
     # The first wait between passes ends the worker.
     schedule = RoadmapSchedule(sleep=mock.AsyncMock(side_effect=InterruptedError))
     with pytest.raises(InterruptedError):
-        await collector_roadmaps._run(mock.Mock(), mock.AsyncMock(), schedule)
+        await collector_roadmaps._run(studio, collection, schedule)
     message = f"Roadmap {step} unavailable category={category}; retrying next pass."
     diagnostic_assertions.assert_warning_contract(
         caplog, [(_LOGGER, message)], secrets=["a/b", "private detail"]

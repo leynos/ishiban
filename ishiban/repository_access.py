@@ -14,6 +14,15 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+class RepositoryStatus(enum.StrEnum):
+    """Represent one access status from the repository inventory."""
+
+    ACCESSIBLE = "accessible"
+    NOT_INSTALLED = "not_installed"
+    SUSPENDED = "suspended"
+    UNKNOWN = "unknown"
+
+
 class Discovery(enum.StrEnum):
     """Describe how much of one discovery pass can be relied upon."""
 
@@ -68,7 +77,7 @@ class LinkedRepositories:
 
 
 def classify_repositories(
-    statuses: cabc.Mapping[str, str], evidence: AccessEvidence
+    statuses: cabc.Mapping[str, RepositoryStatus], evidence: AccessEvidence
 ) -> LinkedRepositories:
     """Interpret cached access statuses in the light of the latest reads.
 
@@ -79,9 +88,13 @@ def classify_repositories(
         inventory is current.
     """
     covered = {name for name in statuses if evidence.covers(name)}
-    accessible = frozenset(n for n in covered if statuses[n] == "accessible")
+    accessible = frozenset(
+        n for n in covered if statuses[n] is RepositoryStatus.ACCESSIBLE
+    )
     unresolved = frozenset(statuses) - covered
-    unresolved |= {name for name in covered if statuses[name] == "unknown"}
+    unresolved |= {
+        name for name in covered if statuses[name] is RepositoryStatus.UNKNOWN
+    }
     is_complete = (
         evidence.is_membership_current
         and evidence.is_access_current

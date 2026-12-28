@@ -1354,3 +1354,21 @@ reason = "Owner-routed history and secondary activity tests import the same read
 [[tool.duplication_gate.allow]]
 members = ["ishiban/native_sweep_batch.py", "ishiban/enrichment_sweep.py"]
 reason = "Both sweeps import the shared bounded-worker helper and independent annotation types; the worker logic itself already has one owner. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "ishiban/collector_roadmaps.py",
+  "tests/test_collector_storage_recovery.py",
+  "tests/test_enrichment_boundary.py",
+  "ishiban/activity_enrichment.py",
+  "ishiban/enrichment_sweep.py",
+]
+reason = "Only TYPE_CHECKING blocks match. Importing the collector's database types through a shared module would couple enrichment to test fixtures. Review this family when annotations change. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/collector_roadmaps.py", "ishiban/stale_active_reconciler.py"]
+reason = "The independent worker modules share standard library imports only. A shared import facade would link otherwise separate lifecycles. Recheck if the match grows beyond imports. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/collector_roadmaps.py::RoadmapDiscovery", "ishiban/roadmap_bank.py::BankStore"]
+reason = "Only protocol method declarations and ellipses match. The collector discovers repositories asynchronously while the prompt bank owns synchronous document operations. Keep the ports separate and recheck if either gains an implementation. See docs/developers-guide.md#duplication-review."

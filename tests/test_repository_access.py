@@ -7,13 +7,12 @@ from ishiban.repository_access import (
     AccessEvidence,
     Discovery,
     LinkedRepositories,
+    RepositoryStatus,
     classify_repositories,
 )
 
 _NAMES = st.sampled_from(["a/one", "a/two", "b/one", "b/two"])
-_STATUSES = st.dictionaries(
-    _NAMES, st.sampled_from(["accessible", "not_installed", "suspended", "unknown"])
-)
+_STATUSES = st.dictionaries(_NAMES, st.sampled_from(RepositoryStatus))
 _EVIDENCE = st.builds(
     AccessEvidence,
     is_membership_current=st.booleans(),
@@ -24,7 +23,7 @@ _EVIDENCE = st.builds(
 
 @given(_STATUSES, _EVIDENCE, _NAMES)
 def test_only_current_evidence_admits_or_retires(
-    statuses: dict[str, str], evidence: AccessEvidence, name: str
+    statuses: dict[str, RepositoryStatus], evidence: AccessEvidence, name: str
 ) -> None:
     """Every linked name has one meaning, and doubt never discards a checkpoint."""
     linked = classify_repositories(statuses, evidence)
@@ -63,3 +62,24 @@ def test_an_authoritative_empty_workspace_is_not_an_outage() -> None:
     outage = classify_repositories({}, _evidence(is_current=False))
     assert outage.discovery is Discovery.UNAVAILABLE, "Nothing was confirmed."
     assert not outage.has_lost("a/one"), "Keep the checkpoint until discovery works."
+
+
+def test_partial_inventory_keeps_only_verified_decisions() -> None:
+    """An outage for owner b must not hide a confirmed refusal for owner a."""
+    evidence = AccessEvidence(
+        is_membership_current=True,
+        is_access_current=True,
+        unverified_owners=frozenset({"b"}),
+    )
+    result = classify_repositories(
+        {
+            "a/one": RepositoryStatus.ACCESSIBLE,
+            "a/two": RepositoryStatus.SUSPENDED,
+            "b/one": RepositoryStatus.NOT_INSTALLED,
+        },
+        evidence,
+    )
+    assert result.discovery is Discovery.DEGRADED, "Report partial coverage."
+    assert result.accessible == {"a/one"}, "Admit verified access."
+    assert result.denied == {"a/two"}, "Only a confirmed refusal retires a row."
+    assert result.unresolved == {"b/one"}, "Keep the unknown owner's checkpoint."

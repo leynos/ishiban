@@ -14,7 +14,6 @@ from studio_support import stub_lody_catalogues, studio_transport
 
 from ishiban import collector_roadmaps
 from ishiban.collector_roadmaps import (
-    RepositoryEvents,
     RoadmapAccess,
     RoadmapSchedule,
     collect_pass,
@@ -26,6 +25,7 @@ from ishiban.github_app_http import GitHubRateLimitSnapshot, GitHubRESTResponse
 from ishiban.protocol import ProtocolError
 from ishiban.repository_access import Discovery, LinkedRepositories
 from ishiban.roadmap_collection import Changes, RoadmapCollection
+from ishiban.roadmap_events import RepositoryEvents
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_github import StudioGitHubSync
@@ -291,7 +291,7 @@ async def test_worker_owns_discovery_through_shutdown(
 
 @pytest.mark.asyncio
 async def test_the_caller_supplies_the_time_of_every_pass(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path,
 ) -> None:
     """A test can run three passes at chosen times without waiting."""
     done = asyncio.Event()
@@ -307,14 +307,17 @@ async def test_the_caller_supplies_the_time_of_every_pass(
     studio = scripted_studio(mock.AsyncMock(return_value=_linked("a/b")))
     collect = mock.AsyncMock(return_value=True)
     events = mock.Mock(changes=mock.AsyncMock(return_value=None))
-    monkeypatch.setattr(collector_roadmaps, "StudioService", lambda _: studio)
-    monkeypatch.setattr(collector_roadmaps, "RepositoryEvents", lambda _: events)
-    monkeypatch.setattr(
-        collector_roadmaps, "Roadmaps", lambda *_: mock.Mock(collect=collect)
+    collection = RoadmapCollection(events, collect)
+    access = RoadmapAccess(
+        mock.AsyncMock(), tmp_path, compose=lambda *_: (studio, collection)
     )
-    access = RoadmapAccess(mock.AsyncMock(), tmp_path)
     schedule = RoadmapSchedule(clock, sleep, pause_seconds=7)
-    async with roadmap_worker(access, mock.Mock(workspace_id="ws"), "slug", schedule):
+    async with roadmap_worker(
+        access,
+        mock.Mock(workspace_id="ws"),
+        "slug",
+        schedule,
+    ):
         async with asyncio.timeout(3):
             await done.wait()
     assert pauses == [7, 7, 7], "Pause between passes for the given time."
