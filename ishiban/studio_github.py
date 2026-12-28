@@ -348,7 +348,9 @@ class StudioGitHubSync:
             )
             if is_absent_issue(body):
                 await forget_issue(self._store, f"{owner}/{name}", issue_number)
-                return SyncOutcome(freshness="refreshed", synced_at=now)
+                return SyncOutcome(
+                    freshness="refreshed", synced_at=now, is_confirmed_absent=True
+                )
             node = repository_field(body, "issue")
             if not is_identified_issue(node) or node["number"] != issue_number:
                 message = "Unexpected issue identity."
@@ -358,15 +360,6 @@ class StudioGitHubSync:
             return await self._failure(kind, key, error)
         if not is_stored:
             return await self._failure(kind, key, _unproven_access())
-        await self._store.write_watermark(
-            SyncWatermark(
-                resource_kind=kind,
-                scope_key=key,
-                fetched_at=now,
-                expires_at=self._store.clock.after_iso(ISSUES_TTL_SECONDS),
-                last_status="ok",
-            )
-        )
         return SyncOutcome(freshness="refreshed")
 
     async def _save_detail(self, repo: str, node: dict[str, object], now: str) -> bool:
@@ -384,7 +377,14 @@ class StudioGitHubSync:
             coderabbit_prompt_markdown=prompt,
             coderabbit_comment_id=comment_id,
         )
-        return await save_issue_detail(self._store, issue, comments)
+        mark = SyncWatermark(
+            resource_kind="github_issue_comments",
+            scope_key=f"{repo}#{issue.issue_number}",
+            fetched_at=now,
+            expires_at=self._store.clock.after_iso(ISSUES_TTL_SECONDS),
+            last_status="ok",
+        )
+        return await save_issue_detail(self._store, issue, comments, watermark=mark)
 
 
 def _unproven_access() -> GitHubNotInstalledError:

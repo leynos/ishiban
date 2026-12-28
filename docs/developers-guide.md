@@ -2607,7 +2607,8 @@ App transport to refresh three kinds of cached evidence.
   REST request and fetches changed data through GraphQL.
 - `sync_issue_detail` fetches one issue and its comments together. A missing
   issue clears the cached detail. A repository access error proves no such
-  absence.
+  absence. A confirmed missing issue sets `SyncOutcome.is_confirmed_absent`. If
+  a successful detail write disappears before readback, the route returns 503.
 
 In `ishiban/studio_github_selection.py`, `fetch_selected_repositories` pages
 through each active installation with selected access. Its `SelectionInventory`

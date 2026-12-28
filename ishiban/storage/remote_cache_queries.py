@@ -28,11 +28,14 @@ from ishiban.storage.remote_cache_issue_queries import (
 from ishiban.storage.remote_cache_issue_queries import (
     write_proven_issue,
 )
+from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from ishiban.storage.remote_cache import SyncWatermark
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -167,8 +170,10 @@ async def save_issue_detail(
     store: RemoteCacheStore,
     issue: CachedIssueWrite,
     comments: cabc.Sequence[CachedCommentWrite],
+    *,
+    watermark: SyncWatermark | None = None,
 ) -> bool:
-    """Store an issue and its comments together, or neither of them.
+    """Commit the issue, comments and any success watermark together.
 
     Returns
     -------
@@ -180,6 +185,8 @@ async def save_issue_detail(
         if not await write_proven_issue(conn, issue):
             return False
         await _replace_comments(conn, issue, comments)
+        if watermark is not None:
+            await put_watermark(conn, watermark)
     await store.prune_lru_issues()
     return True
 

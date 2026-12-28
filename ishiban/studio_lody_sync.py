@@ -18,6 +18,7 @@ class SyncOutcome:
     freshness: typ.Literal["cached", "refreshed", "stale", "revalidated"]
     error_category: str | None = None
     synced_at: str | None = None
+    is_confirmed_absent: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)

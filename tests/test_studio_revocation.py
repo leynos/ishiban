@@ -21,6 +21,7 @@ from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_github_readers import read_cached_repositories
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_lody_sync import record_sync_failure
+from ishiban.studio_responses import missing_issue_response
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -141,8 +142,11 @@ async def test_a_late_304_refetches_once_access_returns(access: _Access) -> None
 
 
 @pytest.mark.asyncio
-async def test_a_purge_after_the_write_takes_its_watermark(access: _Access) -> None:
-    """Issues and their ETag are stored together, so neither outlives the other."""
+@pytest.mark.parametrize("is_detail", [False, True])
+async def test_a_purge_after_the_write_takes_its_watermark(
+    access: _Access, *, is_detail: bool
+) -> None:
+    """A purge after either write must remove its success marker too."""
     await access.revoked.sync_installations(_WS)
     await access.granted.sync_installations(_WS)
     upkeep = access.cache.prune_lru_issues
@@ -159,11 +163,17 @@ async def test_a_purge_after_the_write_takes_its_watermark(access: _Access) -> N
         return await upkeep()
 
     with mock.patch.object(access.cache, "prune_lru_issues", _purge):
-        await access.granted.sync_repository_issues(_REPO)
+        outcome = (
+            await access.granted.sync_issue_detail(_REPO, 104)
+            if is_detail
+            else await access.granted.sync_repository_issues(_REPO)
+        )
     assert not await list_cached_issues(access.cache), "Access has ended."
-    assert await access.cache.read_watermark(*_LIST) is None, (
-        "An ETag without its issues would make each later read an empty 304."
-    )
+    key = ("github_issue_comments", f"{_REPO}#104") if is_detail else _LIST
+    assert await access.cache.read_watermark(*key) is None, "Purge the marker."
+    if is_detail:
+        reply = missing_issue_response(outcome)
+        assert reply.result == "unavailable", "A purge cannot prove absence."
 
 
 @pytest.mark.asyncio

@@ -88,11 +88,15 @@ def missing_issue_response(
     StudioResponse
         Empty issue payload marked unavailable or absent.
     """
+    # Revocation or eviction can remove a successful write before readback.
+    is_absent = outcome is not None and outcome.is_confirmed_absent
+    has_error = outcome is not None and outcome.error_category is not None
+    if not is_absent and not has_error:
+        outcome = SyncOutcome(freshness="stale", error_category="storage")
     freshness, category = pick_freshness((outcome, *link_failures))
-    is_unread = outcome is not None and outcome.error_category is not None
     return StudioResponse(
         {"freshness": freshness, "errorCategory": category, "issue": None},
-        result="unavailable" if is_unread else "absent",
+        result="absent" if is_absent else "unavailable",
     )
 
 

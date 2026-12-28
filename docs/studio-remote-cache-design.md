@@ -205,6 +205,11 @@ Device Flow disabled) authenticating strictly as an **app installation**
   is missing, the writer cannot establish public visibility or private access.
   It refuses both detail writes and list replacements, even for an empty list.
 
+  Issue detail, comments and their success watermark commit together. Only an
+  explicit GitHub answer that an issue is missing permits a 404 for a linked
+  repository. If a purge removes a successful write before the service reads it
+  back, the service reports 503 with the storage category.
+
   An issue list and its ETag commit in one transaction. After a
   `304 Not Modified`, the sync extends the watermark only if the ETag that it
   sent is still stored. If a purge removed it in the meantime, the sync reads

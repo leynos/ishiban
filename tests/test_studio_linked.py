@@ -94,7 +94,9 @@ async def test_absent_issue_still_reports_unreadable_links(
 ) -> None:
     """GitHub settles that the issue is absent, but not why Lody failed."""
     stub_lody_catalogues(cmd_mox)
-    answered = mock.AsyncMock(return_value=SyncOutcome("refreshed"))
+    answered = mock.AsyncMock(
+        return_value=SyncOutcome("refreshed", is_confirmed_absent=True)
+    )
     with mock.patch.object(StudioGitHubSync, "sync_issue_detail", answered):
         path = "issue?repo=leynos/ishiban&number=999"
         reply = await _read(tmp_path, path, StudioLodyReader(), is_warm=True)
