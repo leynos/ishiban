@@ -6,10 +6,11 @@ import typing as typ
 
 import test_github_pr_support as fixtures
 from simulacat.orchestration import start_sim_script, stop_sim_process
-from studio_support import studio_issue
+from studio_support import linked_reader, studio_issue
 
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,4 +53,25 @@ def simulated_transport(endpoint: str) -> GitHubAppTransport:
     """
     return GitHubAppTransport(
         GitHubAppConfig(app_id=6169224, api_base_url=endpoint), fixtures.TEST_RSA_KEY
+    )
+
+
+def simulated_studio_service(
+    cache: pathlib.Path, workspace: str, endpoint: str
+) -> StudioService:
+    """Bind the issue scenario to the same simulated App for warm and cold reads.
+
+    Returns
+    -------
+    StudioService
+        Worker that the scenario or the ASGI application closes.
+    """
+    return StudioService(
+        StudioServiceConfig(
+            workspace_id=workspace,
+            workspace_slug="leynos",
+            cache_directory=cache,
+            transport_factory=lambda: simulated_transport(endpoint),
+            lody_reader=linked_reader("leynos/ishiban"),
+        )
     )
