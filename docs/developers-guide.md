@@ -1484,8 +1484,11 @@ skipping cancelled tasks, so `cancel_and_reap` cannot swallow the reason.
 `ishiban/stale_active_read.py` beside the outcomes that a reader returns. The
 reconciler depends on the protocol; tests inject a factory. Pass
 `StaleActiveScheduler(sleep)` for deterministic retry tests;
-`tests/test_stale_active_wake.py` covers the default pause. Each direct sweep
-creates and closes one reader; `run_forever` shares one reader only within its
+`tests/test_stale_active_wake.py` covers the default pause.
+`tests/test_stale_active_scheduler_properties.py` generates bursts during
+sweeps and pauses, quiet expiries and storage failures. Each pause admits one
+further sweep. A burst shortens only the next wait. Each direct sweep creates
+and closes one reader; `run_forever` shares one reader only within its
 generation. A `SessionReader` returns typed evidence; unavailable and
 ineligible results have separate aggregate counts and neither commits a
 projection. The reconciler passes store calls through `storage_call`, so its
