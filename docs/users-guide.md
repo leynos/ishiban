@@ -1191,8 +1191,10 @@ without a number. Closing notes follow the tasks or steps they describe.
 
 Search by title, number, hypothesis,
 trailing note, table header or cell. A phase or step match also shows its
-tasks. Choose **All** to include sections with notes but no tasks. A readiness
-filter hides those sections because they have no task status.
+tasks. Choose **All** to include sections with notes but no tasks. A phase
+stays visible when any step matches, even if the matching step contains only
+notes. A readiness filter hides sections without tasks because they have no
+task status.
 
 Select a task to inspect what it requires and what depends on it. **Dependency
 Graph (DAG)** places dependent tasks in later columns. Solid arrows mark

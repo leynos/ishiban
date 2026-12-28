@@ -1,16 +1,12 @@
 /** @file Render the nested phase, step, task and detail ledger. */
 import {PhrasingTable, SemanticTable} from './entry-table';
-import type {Anchor, Data, Detail, Entry, Filter, Index, Phase, Status, Step, Task} from './model';
-import {detailText, entryText, phaseText, showsText, stepText} from './search-text';
+import type {Anchor, Data, Detail, Entry, Index, Phase, Status, Step, Task} from './model';
+import {type Filters, isPhaseShown, visibleSteps} from './search-text';
 
 export interface Controls {
   index: Index;
   selected: string;
   jump: (anchor: string) => void;
-}
-interface Filters {
-  query: string;
-  filter: Filter;
 }
 const tags = {
   done: ['', 'Done'],
@@ -134,31 +130,6 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
       </div>
     </div>
   );
-}
-/** Include the parent headings in search so a section match retains its tasks. */
-function matches(task: Task, {step, phase}: {step: Step; phase: Phase}, index: Index, {filter, query}: Filters) {
-  if (filter !== 'all' && filter !== index.status(task)) return false;
-  const own = [task.number, task.title, ...entryText(task.entries), ...detailText(task.details)];
-  return showsText([...phaseText(phase), ...stepText(step), ...own], query);
-}
-/** Keep a section that has notes but no tasks. It has no status, so any status filter hides it. */
-function showsNotes(section: Step | Phase, texts: readonly string[], {filter, query}: Filters) {
-  const hasNotes = section.entries.length + section.trailing.length > 0;
-  return filter === 'all' && hasNotes && showsText(texts, query);
-}
-/** Select the steps to show, each with its matching tasks. A step without tasks shows only its notes. */
-function visibleSteps(phase: Phase, index: Index, filters: Filters) {
-  return phase.steps.flatMap((step) => {
-    const tasks = step.tasks.filter((task) => matches(task, {step, phase}, index, filters));
-    const isShown =
-      step.tasks.length > 0 ? tasks.length > 0 : showsNotes(step, [...phaseText(phase), ...stepText(step)], filters);
-    return isShown ? [{step, tasks}] : [];
-  });
-}
-/** Show a phase for any step that matches. Without one, show it only if it has notes and no tasks. */
-function isPhaseShown(phase: Phase, steps: readonly unknown[], filters: Filters) {
-  if (steps.length > 0) return true;
-  return phase.steps.every((step) => step.tasks.length === 0) && showsNotes(phase, phaseText(phase), filters);
 }
 /** Show content written after a step's tasks or a phase's steps, such as deferred scope. */
 function Trailing({entries}: {entries: readonly Entry[]}) {
