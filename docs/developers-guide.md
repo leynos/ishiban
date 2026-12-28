@@ -2880,8 +2880,8 @@ the reported balance and reset time for repositories on the installation.
 ### Cache replacement
 
 - `list_cached_issues` in `ishiban/storage/remote_cache_issue_reads.py` reads
-  summaries by host, state and optional repository, most recently updated
-  first. It defaults to open issues.
+  open issues on the default GitHub host, most recently updated first. The
+  optional `repository` argument limits the result to one repository.
 - `ishiban/storage/remote_cache_issue_queries.py` owns issue writes and
   eviction. `write_proven_issue` checks access in the write transaction and
   refuses missing repositories and private data without proof.
@@ -2893,9 +2893,9 @@ the reported balance and reset time for repositories on the installation.
 - `_insert_bounded_rows` applies `MAX_LODY_CATALOGUE_ROWS` to all five
   catalogues. An oversized snapshot raises `ProtocolError` and rolls back, so
   the last complete snapshot stays. Never store a truncated one.
-- `_base_catalogue_values` holds the columns shared by machine and agent
-  configuration rows. It takes the typed row, because the two use different ID
-  fields.
+- `_machine_values` and `_config_values` in
+  `ishiban/storage/remote_cache_lody.py` map validated machines and agent
+  configurations to SQL parameters. Each uses its own row identifier.
 
 ### Sync outcomes
 
