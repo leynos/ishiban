@@ -2539,10 +2539,10 @@ Apply the [route rules](#enrichment-command-and-query-boundaries) when testing
 a cache miss. Keep provider calls separate from cache reads and response
 assembly.
 
-- `fetch_selected_repositories` asks GitHub for the repositories available
-  to active installations with selected access.
-- `read_cached_issue_detail` reads the issue, comments and extracted prompt
-  from local storage without contacting GitHub.
+- `mount_studio` in `ishiban/studio_api.py` registers the four GET routes
+  against one service. The caller closes the service at shutdown.
+- `read_cached_issue_detail` in `ishiban/studio_github_detail.py` reads the
+  issue, comments and extracted prompt without contacting GitHub.
 - `cached_outcome` checks the watermark and supplied time. A result of
   `None` means the caller should refresh.
 - `backoff_seconds` computes the retry delay from failures and the provider's
@@ -2571,8 +2571,9 @@ The Studio service owns its clients and cache for one API worker. See the
 
 ### Service and cache
 
-- `StudioServiceConfig` names the workspace, cache directory, client factory,
-  Lody reader and clock. Tests replace the last three.
+- `StudioServiceConfig` in `ishiban/studio_service.py` names the workspace,
+  cache directory, client factory, Lody reader and clock. Tests replace the
+  last three.
 - `CacheClock` stamps every cache row. Use `read()`, `now_iso()` and
   `after_iso(seconds)` instead of the system time, so tests can fix the time.
 - `RemoteCacheStore` owns the database file. `ensure_github_app_id` binds it to
@@ -2595,8 +2596,33 @@ The Studio service owns its clients and cache for one API worker. See the
   file, it rebuilds the cache once and reads again. It also repeats a read
   whose cache another request replaced. A lock never discards the cache.
 
+### GitHub access and issues
+
+In `ishiban/studio_github.py`, `parse_repo_slug` validates an `owner/name` pair
+and returns its two lower-case parts. `StudioGitHubSync` uses the shared GitHub
+App transport to refresh three kinds of cached evidence.
+
+- `sync_installations` reconciles access to the workspace's linked repositories.
+- `sync_repository_issues` revalidates the open issue list with a conditional
+  REST request and fetches changed data through GraphQL.
+- `sync_issue_detail` fetches one issue and its comments together. A missing
+  issue clears the cached detail. A repository access error proves no such
+  absence.
+
+In `ishiban/studio_github_selection.py`, `fetch_selected_repositories` pages
+through each active installation with selected access. Its `SelectionInventory`
+keeps successful repository sets separate from incomplete installation IDs and
+carries the longest requested retry delay.
+
+In `ishiban/studio_github_readers.py`, `classify_repo_access` combines the
+installation and selection evidence into an installation ID and access status.
+`record_graphql_quota` saves the remaining points and reset time for all
+repositories on that installation when GitHub reports a balance.
+
 ### Lody reader
 
+- `decode_machines` in `ishiban/studio_lody_decoders.py` checks the envelope
+  and workspace before building typed machine rows.
 - `StudioLodyReader._read_catalogue` lists and decodes every workspace-scoped
   catalogue. `list_machines` stays public for the transport framing tests.
 - `StudioLodyReader._read_dispatch_batch` runs the five catalogue reads
@@ -2608,6 +2634,15 @@ The Studio service owns its clients and cache for one API worker. See the
 
 ### Cache replacement
 
+- `list_cached_issues` in `ishiban/storage/remote_cache_queries.py` reads
+  summaries by host, state and optional repository, most recently updated
+  first. It defaults to open issues.
+- `ishiban/storage/remote_cache_issue_queries.py` owns issue writes and
+  eviction. `write_proven_issue` checks access in the write transaction and
+  refuses missing repositories and private data without proof.
+  `forget_repository` removes cached issue text and sync state after access
+  ends. `prune_lru_issues` evicts the least recently accessed issues above the
+  cap and clears the affected list watermarks.
 - `replace_lody_catalogues` and `replace_workspace_repositories` each replace a
   whole workspace slice in one transaction.
 - `_insert_bounded_rows` applies `MAX_LODY_CATALOGUE_ROWS` to all five
@@ -2619,6 +2654,9 @@ The Studio service owns its clients and cache for one API worker. See the
 
 ### Sync outcomes
 
+- `record_sync_failure` in `ishiban/studio_lody_sync.py` updates the failure
+  count and next retry time for one resource and scope. Partial access has its
+  own status and stores no provider error category.
 - `LodySyncTarget` binds a catalogue's watermark kind to its lifetime.
   `refreshed_lody_outcome` and `stale_lody_outcome` write the watermark. The
   failure category comes from `read_failure_category`.
@@ -2656,8 +2694,13 @@ The Studio service owns its clients and cache for one API worker. See the
 - `useRead` in `src/ui/use-studio-read.ts` wraps `readStudio` for a component.
   It aborts on a change of URL and never returns an older URL's frame.
 - `src/ui/issue-studio/issue-studio.tsx` reads the workspace projections and
-  chooses the repository. `issue-ledger.tsx` reads that repository's issues and
-  owns their filters and selection.
+  chooses the repository. `Ledger` in `issue-ledger.tsx` reads that
+  repository's issues and owns their filters and selection.
+- In the same directory, `DispatchBuilder` in `dispatch-builder.tsx` combines
+  the prompt and catalogue choices into a command to preview and copy. It never
+  starts a session. `WorkContextSettings` in `work-context.tsx` disables the
+  project, worktree and branch controls while a parent supplies the work
+  context. Removing the parent restores the previous choices.
 - `commandParents` in `src/ui/issue-studio/command-parents.ts` offers only
   sessions whose upstream identity the board proves for the original Lody
   provider and this workspace. A command copies the upstream ID. The public ID

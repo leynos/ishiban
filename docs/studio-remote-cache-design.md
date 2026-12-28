@@ -201,7 +201,9 @@ Device Flow disabled) authenticating strictly as an **app installation**
   when access returns. Each check covers every cached repository, including
   those no longer linked to a workspace, so a later link cannot restore purged
   access. Until a private repository's access is proven, an issue sync reports
-  `not_installed` and stores neither issues nor an ETag.
+  `not_installed` and stores neither issues nor an ETag. If the repository row
+  is missing, the writer cannot establish public visibility or private access.
+  It refuses both detail writes and list replacements, even for an empty list.
 
   An issue list and its ETag commit in one transaction. After a
   `304 Not Modified`, the sync extends the watermark only if the ETag that it

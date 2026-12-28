@@ -7,14 +7,14 @@ from unittest import mock
 
 import pytest
 import pytest_asyncio
-from studio_support import studio_transport
+from studio_support import cached_issue, studio_transport
 
 from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.storage.remote_cache_queries import (
-    CachedIssueWrite,
     list_cached_issues,
+    save_issue_detail,
     upsert_issues,
 )
 from ishiban.studio_github import StudioGitHubSync
@@ -202,25 +202,28 @@ async def test_a_failure_keeps_only_an_etag_that_is_still_stored(
 
 
 @pytest.mark.asyncio
+async def test_unknown_repository_refuses_writes(access: _Access) -> None:
+    """A missing repository proves neither access nor public visibility."""
+    missing = cached_issue("leynos/missing")
+    before = await list_cached_issues(access.cache)
+    assert not await upsert_issues(
+        access.cache, [], replace_open_for=missing.repository
+    ), "Do not confirm an empty listing for an unknown repository."
+    assert not await upsert_issues(access.cache, [missing]), "Refuse the batch."
+    assert not await save_issue_detail(access.cache, missing, []), "Refuse detail."
+    assert await list_cached_issues(access.cache) == before, "Keep unrelated issues."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("replaced", [None, "leynos/public"])
 async def test_no_write_path_stores_an_unproven_private_issue(
     access: _Access, replaced: str | None
 ) -> None:
     """One refused repository keeps the whole batch out, whatever it replaces."""
-    issue = CachedIssueWrite(
-        repository=_REPO,
-        issue_number=104,
-        node_id="I_104",
-        title="Private",
-        state="open",
-        url=f"https://github.com/{_REPO}/issues/104",
-        body_markdown="Private text",
-        comment_count=0,
-        created_at=_NOW,
-        updated_at=_NOW,
-        fetched_at=_NOW,
-    )
+    issue = cached_issue(_REPO)
     public = dc.replace(issue, repository="leynos/public")
+    link = CachedWorkspaceRepoLink(public.repository, 2, is_private=False)
+    await replace_workspace_repositories(access.cache, _WS, [_LINK, link], _NOW)
     await access.revoked.sync_installations(_WS)
     assert not await upsert_issues(
         access.cache, [public, issue], replace_open_for=replaced

@@ -191,7 +191,7 @@ async def _may_cache(conn: AsyncConnection, repository: str) -> bool:
     Returns
     -------
     bool
-        False only for a private repository without proven access.
+        True for a known public repository or proven private access.
     """
     result = await conn.execute(
         sa.text(
@@ -201,8 +201,9 @@ async def _may_cache(conn: AsyncConnection, repository: str) -> bool:
         {"host": DEFAULT_GITHUB_HOST, "repo": repository.lower()},
     )
     row = result.mappings().first()
-    is_private = row is not None and bool(row["is_private"])
-    return not is_private or str(row["access_status"]) == "accessible"
+    if row is None:
+        return False
+    return not row["is_private"] or row["access_status"] == "accessible"
 
 
 async def _drop_missing_open(
@@ -266,8 +267,8 @@ async def write_proven_issue(conn: AsyncConnection, item: CachedIssueWrite) -> b
     Returns
     -------
     bool
-        ``False``, with nothing written, for a private repository without
-        proven access.
+        ``False``, with nothing written, for a missing repository or
+        unproven private access.
     """
     if not await _may_cache(conn, item.repository):
         return False
@@ -289,8 +290,8 @@ async def upsert_issues(
     Returns
     -------
     bool
-        ``False``, with nothing written, when any of the issues belongs to a
-        private repository without proven access. The caller must not record a
+        ``False``, with nothing written, for a missing repository or
+        unproven private access. The caller must not record a
         successful sync.
     """
     async with store.write() as conn:

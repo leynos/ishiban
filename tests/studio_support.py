@@ -12,6 +12,7 @@ from test_github_pr_support import (
 
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.storage.remote_cache_queries import CachedIssueWrite
 from ishiban.studio_lody import StudioLodyReader
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_service import StudioService, StudioServiceConfig
@@ -24,6 +25,30 @@ if typ.TYPE_CHECKING:
 
 _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
+
+
+def cached_issue(repository: str) -> CachedIssueWrite:
+    """Supply a second issue for filter and access tests, e.g. for leynos/ishiban.
+
+    Returns
+    -------
+    CachedIssueWrite
+        Open issue ready for the cache.
+    """
+    return CachedIssueWrite(
+        repository=repository,
+        issue_number=108,
+        node_id="I_108",
+        title="Add prompts",
+        state="open",
+        url=f"https://github.com/{repository}/issues/108",
+        body_markdown="Only this body mentions a heron.",
+        comment_count=0,
+        created_at=_NOW,
+        updated_at=_NOW,
+        fetched_at=_NOW,
+        labels=("studio",),
+    )
 
 
 def _studio_issue() -> dict[str, object]:

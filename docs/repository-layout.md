@@ -9,9 +9,16 @@ This page locates the proof of concept's runtime components and verification.
   the four read-only Studio routes. `studio_flights.py` coalesces concurrent
   reads and `studio_recovery.py` repeats a read after replacing a damaged cache.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
-  catalogues. `studio_github.py`, `studio_github_readers.py`,
+  catalogues. `ishiban/studio_lody_rows.py` defines typed catalogue rows and
+  repository links. `ishiban/studio_lody_sync.py` records refresh outcomes and
+  retry times.
+- `ishiban/studio_github.py`, `studio_github_readers.py`,
   `studio_github_responses.py` and `issue_prompt.py` reconcile GitHub access,
-  issues and extracted plans.
+  issues and extracted plans. `ishiban/studio_github_selection.py` bounds
+  pagination for selected repositories. `ishiban/studio_github_detail.py` reads
+  cached issue text, comments and prompts.
+- `ishiban/storage/remote_cache_schema.py` defines the disposable cache's
+  schema version and SQLite `STRICT` tables.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries. Issue
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in

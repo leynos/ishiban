@@ -4,11 +4,11 @@ import typing as typ
 
 import pytest
 from falcon import testing
-from studio_support import linked_reader, studio_service
+from studio_support import cached_issue, linked_reader, studio_service
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
-from ishiban.storage.remote_cache_queries import CachedIssueWrite, upsert_issues
+from ishiban.storage.remote_cache_queries import upsert_issues
 from ishiban.studio_github_readers import IssueQueryFilters, matches_issue_filters
 
 if typ.TYPE_CHECKING:
@@ -16,7 +16,6 @@ if typ.TYPE_CHECKING:
 
 _WS = "ws-1"
 _REPO = "leynos/ishiban"
-_NOW = "2026-12-11T21:00:00Z"
 _ISSUE: dict[str, object] = {
     "issueNumber": 104,
     "title": "Surface roadmap",
@@ -46,30 +45,6 @@ def test_filters_match_labels_whole_and_text_anywhere(
     assert matches_issue_filters(_ISSUE, filters) is expected, "Apply every filter."
 
 
-def _second_issue() -> CachedIssueWrite:
-    """Describe an issue that differs from the fixture in label and body.
-
-    Returns
-    -------
-    CachedIssueWrite
-        Open issue ready for the cache.
-    """
-    return CachedIssueWrite(
-        repository=_REPO,
-        issue_number=108,
-        node_id="I_108",
-        title="Add prompts",
-        state="open",
-        url=f"https://github.com/{_REPO}/issues/108",
-        body_markdown="Only this body mentions a heron.",
-        comment_count=0,
-        created_at=_NOW,
-        updated_at=_NOW,
-        fetched_at=_NOW,
-        labels=("studio",),
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("query", "expected"),
@@ -91,7 +66,7 @@ async def test_issue_route_applies_its_filters(
     config = AppConfig(workspace_slug="leynos", studio_service=service)
     async with testing.ASGIConductor(create_app(store, config)) as client:
         await client.get(f"/api/v1/studio/issues?repo={_REPO}")
-        await upsert_issues(service.cache, [_second_issue()])
+        await upsert_issues(service.cache, [cached_issue(_REPO)])
         reply = await client.get(f"/api/v1/studio/issues?repo={_REPO}{query}")
     found = sorted(row["issueNumber"] for row in reply.json["issues"])
     assert found == expected, "Filter the cached list by label and text."

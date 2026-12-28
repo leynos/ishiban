@@ -367,8 +367,8 @@ headroom so realistic work does not trigger spurious escalations:
   `issue-to-prompt.js:updatePromptSkillInstructions`). Both layers are pure and
   independently property-tested (`Hypothesis` in Python, `fast-check` in
   TypeScript). **Date/Author:** 2026-12-11 / planning agent.
-- **D5. Decision:** Add client-side view switching in `src/main.tsx` using
-  History API path `/studio/issues` (with `/` remaining the Observatory),
+- **D5. Decision:** Add client-side view switching in `src/ui/application.tsx`
+  using History API path `/studio/issues` (with `/` remaining the Observatory),
   backed by Falcon's existing `fallback_filename="index.html"`, and provide an
   isolated synthetic Issue Studio demo dataset when `Demo` mode is active.
   **Rationale:** Supports native anchor links (including middle-click and page
@@ -393,8 +393,9 @@ headroom so realistic work does not trigger spurious escalations:
 
 The Studio is available at `/studio/issues`. The main route keeps the existing
 board. The service reuses the GitHub App transport, Lody byte framer, XDG
-helpers and async SQLite engine. The ledger and page coordinator share one
-module. No new dependencies or journal migrations were needed.
+helpers and async SQLite engine. The page coordinator in `issue-studio.tsx`
+imports `Ledger` from `issue-ledger.tsx`. No new dependencies or journal
+migrations were needed.
 
 The inherited work already exceeded the estimate once tests were included. The
 implementation retained the scoped tests, consolidated HTTP and command
@@ -815,7 +816,7 @@ decoders.
      - `issue-studio.tsx` (state coordination, lazy detail fetch, stale/error
        banners, Demo/Live switch) and `issue-studio.css` (imported by
        `src/styles.css`, matching `ishiban-paper` tokens and responsive layout).
-   - Update `src/main.tsx` to add clean `Observatory` (`/`) and
+   - Update `src/ui/application.tsx` to add clean `Observatory` (`/`) and
      `Issue → Prompt` (`/studio/issues`) navigation links in `<nav>` with
      History API `pushState` / `popstate` sync while preserving all existing
      Observatory behaviour and tests.
@@ -962,8 +963,26 @@ measured 390 pixels wide in the mobile check. No session was created.
 - `src/ui/issue-studio/issue-ledger.tsx`, `issue-composer.tsx`,
   `dispatch-builder.tsx`, `issue-studio.tsx`, and `issue-studio.css`:
   three-pane semantic daisyUI/Tailwind v4 Studio page.
-- `src/main.tsx`: History API navigation between `/` (Observatory) and
-  `/studio/issues` (Issue → Prompt Studio).
+- `src/ui/application.tsx` owns History API navigation between `/`
+  (Observatory) and `/studio/issues` (Issue → Prompt Studio).
+
+### Delivered modules on 2026-12-28
+
+The lists above record the original plan. The
+[repository layout](../repository-layout.md) locates the delivered modules. The
+[developers' guide](../developers-guide.md#verify-issue-studio)
+describes their interfaces and verification.
+
+- `studio_api.py` mounts the four routes. `studio_service.py` coordinates
+  reads with `studio_flights.py` and `studio_recovery.py`. The GitHub and Lody
+  adapters have separate response decoders, cache queries and sync helpers.
+  `storage/remote_cache.py` owns the database and UTF-8 truncation.
+  `issue_prompt.py` cleans Markdown and extracts prompts and roadmap anchors.
+- `src/main.tsx` mounts `Application`. The navigation lives in
+  `src/ui/application.tsx`. Under `src/ui/issue-studio/`, `issue-studio.tsx`
+  selects the repository, `issue-ledger.tsx` owns issue selection and
+  `issue-composer.tsx` edits the prompt. `dispatch-builder.tsx` uses
+  `work-context.tsx` for project and branch choices.
 
 ## Revision note
 

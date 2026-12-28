@@ -173,8 +173,8 @@ async def save_issue_detail(
     Returns
     -------
     bool
-        ``False`` when a private repository without proven access kept them out
-        of the cache. The caller must not record a successful sync.
+        ``False`` for a missing repository or unproven private access.
+        The caller must not record a successful sync.
     """
     async with store.write() as conn:
         if not await write_proven_issue(conn, issue):
