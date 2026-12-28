@@ -5034,10 +5034,11 @@ read. Keep application-specific expectations in the scenario.
 The pull-request and Issue Studio behaviour tests use the same Simulacat
 launcher with an Ishiban-owned script, `tests/github-app-scenario.ts`.
 `tests/simulated_github.py` owns its lifetime and supplies the test key and
-installation data. The script uses GraphQL to inspect repository aliases,
-records only installation IDs and owner names, and can simulate a rate limit
-after a cache has warmed. Ordinary transport unit tests keep their in-process
-fixtures.
+installation data. Its `simulated_studio_service` binds both the cache seed and
+the ASGI worker to the same endpoint for the Issue Studio scenarios. The script
+uses GraphQL to inspect repository aliases, records only installation IDs and
+owner names, and can simulate a rate limit after a cache has warmed. Ordinary
+transport unit tests keep their in-process fixtures.
 
 The roadmap menu shares the ledger's session matching and Lody link resolver.
 Use the Bun roadmap scenarios for fragment, filter, clipboard and menu

@@ -192,12 +192,11 @@ class ResolutionPorts:
             # Saving again restarts the period in which reads skip GitHub.
             is_saved = await self.publications.save(key, hit.source)
             return Resolution(hit.source, "revalidated", is_final=is_saved, ref=ref)
+        # Retire the superseded row even if the new blob never arrives.
+        await self.publications.forget(repository)
         key, result = await self._build(key)
         result = result._replace(ref=ref)
-        if not result.is_final:
-            # An older document must not return after a newer one was served.
-            await self.publications.forget(repository)
-        elif not await self.publications.save(key, result.source):
+        if result.is_final and not await self.publications.save(key, result.source):
             return result._replace(is_final=False)
         return result
 
