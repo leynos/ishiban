@@ -4436,8 +4436,12 @@ reader:
   `tests/test_roadmap_resolution.py` does.
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
-  App lost the repository during the read. The document is then served once and
-  no copy is kept.
+  App lost the repository during the read. For a private repository, the
+  installation purge also retires the worker's cached and pending copies.
+  `RoadmapAccess` in `remote_cache_privacy.py` tracks these copies by weak
+  reference. Register each refresh before waiting for the roadmap lock. Check
+  the copy after obtaining the SQLite writer and before serving the result. A
+  revoked read returns `unavailable`, even if access has since returned.
 - `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
   Each run has 10 seconds by default and may write up to 4 MiB; exceeding
   either limit fails the export, and the page shows the Markdown outline. An

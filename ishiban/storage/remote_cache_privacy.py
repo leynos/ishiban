@@ -5,11 +5,15 @@ tuples below. The App-change and revocation paths run them inside their own
 transactions, so access and text always change together.
 """
 
+import dataclasses as dc
 import typing as typ
+import weakref
 
 import sqlalchemy as sa
 
 if typ.TYPE_CHECKING:
+    import contextlib
+
     from sqlalchemy.ext.asyncio import AsyncConnection
 
 _PURGE_ALL = (
@@ -59,3 +63,54 @@ async def purge_repository_text(
         deleted = await conn.execute(statement, {"host": host, "repo": repository})
         purged += int(deleted.rowcount or 0)
     return purged
+
+
+@dc.dataclass(eq=False, slots=True, weakref_slot=True)
+class RoadmapCopy:
+    """Track one pending or cached document for the lifetime of its access."""
+
+    repository: str
+    is_revoked: bool = False
+    expires_at: float = 0
+    payload: dict[str, object] | None = None
+
+
+class RoadmapAccess:
+    """Retire this worker's copies whenever their SQLite rows are purged."""
+
+    def __init__(self) -> None:
+        """Let the reader own the bounded cache and the lifetime of each read."""
+        self._copies: weakref.WeakSet[RoadmapCopy] = weakref.WeakSet()
+        self._purging: set[str | None] = set()
+
+    def begin_roadmap_read(self, repository: str) -> RoadmapCopy:
+        """Register a read before waiting for a slot, for example for a/b.
+
+        Returns
+        -------
+        RoadmapCopy
+            A pending copy whose access can end during any await.
+        """
+        blocked = None in self._purging or repository in self._purging
+        copy = RoadmapCopy(repository, is_revoked=blocked)
+        self._copies.add(copy)
+        return copy
+
+    def retire(self, repository: str | None = None) -> None:
+        """Discard one repository's text, or all text on a change of App."""
+        for copy in self._copies:
+            if repository is None or copy.repository == repository:
+                copy.is_revoked = True
+                copy.payload = None
+
+    def purging(
+        self, stack: contextlib.AsyncExitStack, repository: str | None = None
+    ) -> None:
+        """Refuse reads until the exclusive writer exits, even on rollback.
+
+        A second reader can see the old SQLite snapshot until commit. For
+        example, its lookup can finish after the row is deleted.
+        """
+        self.retire(repository)
+        self._purging.add(repository)
+        stack.callback(self._purging.discard, repository)

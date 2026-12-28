@@ -1,5 +1,6 @@
 """GitHub App installation, open-issue, and comment sync for Ishiban Studio."""
 
+import contextlib
 import dataclasses as dc
 import json
 import logging
@@ -170,7 +171,7 @@ class StudioGitHubSync:
         by_owner = {info.account_login.lower(): info for info in installations}
         await self._persist_installations(installations, now)
         purged = 0
-        async with self._store.write() as conn:
+        async with contextlib.AsyncExitStack() as purges, self._store.write() as conn:
             repo_rows = (
                 await conn.execute(
                     sa.text(
@@ -205,6 +206,7 @@ class StudioGitHubSync:
                 if status == "accessible":
                     await conn.execute(FORGET_REFUSED_SYNC, {"repo": repo})
                 elif row["is_private"]:
+                    self._store.roadmap_access.purging(purges, repo)
                     purged += await forget_repository(conn, repo)
         if purged:
             LOGGER.warning("Remote cache purged reason=access_revoked rows=%d", purged)

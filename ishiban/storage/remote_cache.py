@@ -6,6 +6,7 @@ keys, automatic corruption recovery, ``github_app_id`` binding, and bounded
 LRU issue eviction while leaving ``$XDG_STATE_HOME/ishiban`` untouched.
 """
 
+import contextlib
 import dataclasses as dc
 import logging
 import sqlite3
@@ -17,12 +18,11 @@ from sqlalchemy.exc import DatabaseError
 
 from ishiban.storage.database import create_engine
 from ishiban.storage.remote_cache_clock import CacheClock
-from ishiban.storage.remote_cache_privacy import purge_all_text
+from ishiban.storage.remote_cache_privacy import RoadmapAccess, purge_all_text
 from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
 from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
-    import contextlib
     import pathlib
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -150,6 +150,7 @@ class RemoteCacheStore:
         self.cache_directory = cache_directory
         self.db_path = cache_directory / REMOTE_CACHE_FILENAME
         self.max_cached_issues = max_cached_issues
+        self.roadmap_access = RoadmapAccess()
         self.clock = clock or CacheClock()
         self._engine: AsyncEngine | None = None
 
@@ -249,6 +250,7 @@ class RemoteCacheStore:
 
     async def discard(self) -> None:
         """Close and delete a damaged cache, for ``initialize`` to recreate."""
+        self.roadmap_access.retire()
         await self.close()
         _remove_database_files(self.db_path)
         LOGGER.warning("Remote cache reset category=storage")
@@ -284,12 +286,13 @@ class RemoteCacheStore:
         """
         identity = {"github_app_id": str(app_id), "github_host": api_base_url}
         purged = 0
-        async with self.write() as conn:
+        async with contextlib.AsyncExitStack() as purges, self.write() as conn:
             stored = {
                 key: await conn.scalar(_READ_META, {"key": key}) for key in identity
             }
             is_changed = stored["github_app_id"] is not None and stored != identity
             if is_changed:
+                self.roadmap_access.purging(purges)
                 purged = await purge_all_text(conn)
                 for statement in _FORGET_GITHUB:
                     await conn.execute(statement)

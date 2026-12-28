@@ -1536,6 +1536,16 @@ longer proves access deletes that repository's row. Both paths call
 `remote_cache_privacy.py`, which lists each table that holds repository text.
 Add any new text table there.
 
+The same purge retires the API worker's recent and pending roadmap copies. Each
+refresh registers before waiting for the roadmap lock. The store tracks copies
+by weak reference so the registry cannot prolong the lifetime of private text.
+A repository purge clears its payloads and refuses new reads until the writer
+exits. A change of App or host covers every repository. The SQLite writer
+checks the pending copy before saving, and the worker checks it again before
+serving. Restoring access cannot revive an old read, even if the installation
+changes twice during a single download. A failed transaction may leave the
+worker cold, which only costs another commit check.
+
 Mapsplice runs once per new cache key under the worker's roadmap lock. It is
 the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final

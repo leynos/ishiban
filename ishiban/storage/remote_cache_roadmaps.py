@@ -18,6 +18,7 @@ from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST
 if typ.TYPE_CHECKING:
     from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
+    from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
 
@@ -49,6 +50,7 @@ class SharedPublications:
     """Store the exports that every read in this cache directory can reuse."""
 
     store: RemoteCacheStore
+    pending: RoadmapCopy | None = None
 
     async def lookup(self, key: RoadmapKey) -> CachedRoadmap | None:
         """Return the export made for this commit and binary, if one is stored.
@@ -83,6 +85,10 @@ class SharedPublications:
         if source is not None and source.export is not None:
             export = msgspec.json.encode(source.export).decode()
         async with self.store.write() as conn:
+            # Check after reserving the SQLite writer. Access can be revoked
+            # and restored while the download is in flight.
+            if self.pending is not None and self.pending.is_revoked:
+                return False
             saved = await conn.execute(
                 _SAVE_IF_READABLE,
                 {

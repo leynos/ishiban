@@ -1,6 +1,8 @@
 """Purge cached private roadmaps when GitHub App access changes."""
 
+import contextlib
 import typing as typ
+from unittest import mock
 
 import pytest
 import pytest_asyncio
@@ -8,12 +10,15 @@ import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
 from studio_support import studio_transport
 
-from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
+from ishiban.roadmap_resolution import CachedRoadmap, RoadmapKey, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.storage.remote_cache_privacy import RoadmapAccess
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
+from ishiban.studio_roadmap import Roadmaps
+from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -139,3 +144,99 @@ async def test_text_read_before_a_revocation_is_not_restored(
     assert_warning_contract(
         caplog, [refused, refused], secrets=[*_REPOSITORIES, "never/linked", "# Late"]
     )
+
+
+async def _sync_access(cache: RemoteCacheStore, *, installed: bool) -> None:
+    """Reconcile the private leynos repository through a real installation sync."""
+    transport = studio_transport(installed=installed)
+    try:
+        result = await StudioGitHubSync(cache, transport).sync_installations(_WS)
+        assert result.freshness == "refreshed", "The inventory must be authoritative."
+    finally:
+        await transport.close()
+
+
+@pytest.mark.asyncio
+async def test_restored_access_requires_a_fresh_roadmap(
+    seeded: RemoteCacheStore,
+) -> None:
+    """Reinstating the App must not revive a private copy from an earlier grant."""
+    name = "leynos/secret"
+    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    github = support.scripted_github(
+        support.head_frame(name=name),
+        support.head_frame(support.SECOND_COMMIT, name=name),
+        support.roadmap_frame("# New", name=name),
+    )
+    await reader.refresh(github, name, is_forced=False)
+    assert reader.recent(name) is not None, "Warm the worker copy first."
+    await _sync_access(seeded, installed=False)
+    await _sync_access(seeded, installed=True)
+    current = await reader.refresh(github, name, is_forced=False)
+    assert current.document["markdown"] == "# New", "Read the new grant's text."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_hit", [True, False], ids=["lookup", "download"])
+async def test_read_cannot_outlive_its_access(
+    seeded: RemoteCacheStore, *, is_hit: bool
+) -> None:
+    """Revoke and restore access after the selected text has already been read."""
+    name = "leynos/secret"
+    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    commit = support.FIRST_COMMIT if is_hit else support.SECOND_COMMIT
+    github = support.scripted_github(
+        support.head_frame(commit, name=name), support.roadmap_frame("# Old", name=name)
+    )
+    lookup = SharedPublications.lookup
+
+    async def interrupted(
+        publications: SharedPublications, key: RoadmapKey
+    ) -> CachedRoadmap | None:
+        """Change access between SQLite lookup and publication.
+
+        Returns
+        -------
+        CachedRoadmap or None
+            The old grant's lookup result.
+        """
+        previous = await lookup(publications, key)
+        await _sync_access(seeded, installed=False)
+        await _sync_access(seeded, installed=True)
+        return previous
+
+    with mock.patch.object(SharedPublications, "lookup", interrupted):
+        result = await reader.refresh(github, name, is_forced=False)
+    assert name not in await _cached(seeded), "Do not republish across a purge."
+    assert reader.recent(name) is None, "Retire every copy from the old grant."
+    assert result.status == "unavailable", "Do not deliver the old response."
+
+
+@pytest.mark.asyncio
+async def test_purge_excludes_reads_during_the_transaction(
+    seeded: RemoteCacheStore,
+) -> None:
+    """A lookup begun before commit could still see the previous snapshot."""
+    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    github = support.scripted_github(support.head_frame(name="leynos/secret"))
+    async with contextlib.AsyncExitStack() as stack:
+        seeded.roadmap_access.purging(stack, "leynos/secret")
+        result = await reader.refresh(github, "leynos/secret", is_forced=False)
+    assert result.status == "unavailable", "Reject a read across the purge."
+    github.execute_graphql.assert_not_called()
+    retried = await reader.refresh(github, "leynos/secret", is_forced=False)
+    assert retried.status == "found", "A rolled-back purge permits a fresh read."
+
+
+def test_retire_only_clears_the_target_repository() -> None:
+    """A private revocation leaves unrelated worker copies in service."""
+    access = RoadmapAccess()
+    private = access.begin_roadmap_read("df12/secret")
+    public = access.begin_roadmap_read("df12/public")
+    private.payload = {"markdown": "# Secret"}
+    public.payload = {"markdown": "# Public"}
+    access.retire("df12/secret")
+    assert private.payload is None, "Release private text immediately."
+    assert public.payload == {"markdown": "# Public"}, "Keep unrelated text."
+    access.retire()
+    assert public.payload is None, "An App change clears every repository."
