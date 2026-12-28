@@ -20,7 +20,7 @@ from ishiban.cli import database_url
 from ishiban.collector_log import LogPacing, log_worker
 from ishiban.domain import CatalogueEntry, ObservedSession
 from ishiban.event_log import LogIndexError, LogQuery, LogUnavailableError
-from ishiban.storage import Store
+from ishiban.storage import Store, event_log
 from ishiban.storage.database import create_read_only_engine
 
 if typ.TYPE_CHECKING:
@@ -153,7 +153,12 @@ async def test_an_index_of_another_version_is_built_again(tmp_path: Path) -> Non
             index.execute("CREATE VIRTUAL TABLE words USING fts5(body)")
             index.execute("PRAGMA user_version=0")
     async with opened_store(tmp_path) as store:
-        await store.log.writer.collect_batch()
+        with mock.patch.object(event_log, "_LOGGER") as logger:
+            await store.log.writer.collect_batch()
+            await store.log.writer.collect_batch()
+        logger.info.assert_called_once_with(
+            "operation=event_log.index outcome=rebuilding old_version=0 new_version=1"
+        )
         assert await _found(store, "observed") == ["First observed"] * 3, "Rebuild."
         with contextlib.closing(sqlite3.connect(path)) as index:
             table = index.execute("SELECT sql FROM sqlite_schema WHERE name='words'")

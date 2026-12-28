@@ -1045,14 +1045,16 @@ a disposable mirror of the journal. Its parts are these.
   or inconsistent frames.
 
 The `ishiban.collector_log` logger, governed at INFO, reports
-`operation=event_log.index`. An `outcome=unavailable` warning gives the error
-class, the last indexed journal ID (`after`), the unreadable journal row
-(`journal_id`, when one row is to blame), the consecutive attempt and the total
-failures. A row that cannot be decoded is retried and never skipped.
-`outcome=recovered` and `outcome=caught_up` report `indexed_through`, batches
-and failures. The records never carry exception text or session identities. The
-API has no metrics exporter, so these counts are the measure of retries. The
-`indexedThrough` field of a page shows index progress.
+`operation=event_log.index`. When the schema version changes, an INFO record
+reports `outcome=rebuilding`, `old_version` and `new_version` before the tables
+are replaced. A new database starts at version zero. An `outcome=unavailable`
+warning gives the error class, the last indexed journal ID (`after`), the
+unreadable journal row (`journal_id`, when one row is to blame), the
+consecutive attempt and the total failures. A row that cannot be decoded is
+retried and never skipped. `outcome=recovered` and `outcome=caught_up` report
+`indexed_through`, batches and failures. The records never carry exception text
+or session identities. The API has no metrics exporter, so these counts are the
+measure of retries. The `indexedThrough` field of a page shows index progress.
 
 The feature adds two dependencies. `sqlitefts` is a Python runtime dependency,
 locked in `uv.lock`, and only `storage/log_search.py` uses it.
