@@ -147,6 +147,7 @@ allowed = [
   "codec",
   "database",
   "background",
+  "studio_rows",
 ]
 
 [[tool.hecate.groups]]
@@ -220,6 +221,7 @@ prefixes = [
   "ishiban.github_app_config",
   "ishiban.github_app_diagnostics",
   "ishiban.github_app_http",
+  "ishiban.github_app_limits",
   "ishiban.github_app_lookup",
   "ishiban.github_app_transport",
   "ishiban.github_pr",
@@ -307,6 +309,7 @@ prefixes = [
   "ishiban.api_readers",
   "ishiban.api_routes",
   "ishiban.cli",
+  "ishiban.cli_directories",
   "ishiban.web_resources",
   "ishiban.workspace_console",
 ]
@@ -338,6 +341,55 @@ allowed = [
   "github",
   "lody",
   "export",
+  "studio",
+]
+
+[[tool.hecate.groups]]
+name = "studio_rows"
+prefixes = [
+  "ishiban.studio_lody_decoders",
+  "ishiban.studio_lody_rows",
+]
+allowed = ["studio_rows", "policy", "domain", "ports", "messages", "codec"]
+
+[[tool.hecate.groups]]
+name = "studio"
+prefixes = [
+  "ishiban.issue_prompt",
+  "ishiban.studio_api",
+  "ishiban.studio_flights",
+  "ishiban.studio_github",
+  "ishiban.studio_github_detail",
+  "ishiban.studio_github_readers",
+  "ishiban.studio_github_responses",
+  "ishiban.studio_github_selection",
+  "ishiban.studio_lody",
+  "ishiban.studio_lody_sync",
+  "ishiban.studio_recovery",
+  "ishiban.studio_responses",
+  "ishiban.studio_service",
+]
+allowed = [
+  "studio",
+  "studio_rows",
+  "policy",
+  "domain",
+  "ports",
+  "messages",
+  "paths",
+  "facts",
+  "codec",
+  "commands",
+  "diagnostics",
+  "failures",
+  "github",
+  "lody",
+  "storage",
+  "tasks",
+  "web",
+  "http",
+  "database",
+  "integration",
 ]
 
 [[tool.hecate.groups]]

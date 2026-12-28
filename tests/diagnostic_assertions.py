@@ -85,7 +85,14 @@ NATIVE_SWEEP_FAILURE = re.compile(
 _STORAGE = r"category=storage error=[A-Za-z_][A-Za-z_0-9]{0,63}"
 _TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]{2,3})?"
 _READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
+_PURGED_ROWS = r" rows=[1-9][0-9]{0,5}"
 WARNING_PATTERNS = {
+    "ishiban.storage.remote_cache": (
+        re.compile(r"Remote cache purged reason=eviction" + _PURGED_ROWS),
+    ),
+    "ishiban.studio_github": (
+        re.compile(r"Remote cache purged reason=access_revoked" + _PURGED_ROWS),
+    ),
     "ishiban.board_api": (
         re.compile(
             r"operation=session_binding\.owners category=storage_unavailable "
@@ -185,6 +192,26 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Background schedule scan discarded category=capacity",
     }),
     "ishiban.live_background_probe": frozenset(),
+    "ishiban.storage.remote_cache": frozenset({
+        "Remote cache reset category=storage",
+        "Remote cache purged reason=identity",
+    }),
+    "ishiban.studio_service": frozenset({
+        "Studio GitHub sync unavailable category=deadline",
+        "Studio GitHub sync unavailable category=protocol",
+        "Studio GitHub sync unavailable category=auth",
+        "Studio GitHub sync unavailable category=not_installed",
+        "Studio GitHub sync unavailable category=rate_limited",
+        "Studio GitHub sync unavailable category=http",
+        "Studio GitHub sync unavailable category=storage",
+        "Studio GitHub sync unavailable category=partial",
+        "Studio GitHub sync unavailable category=unexpected",
+        "Studio Lody catalogue unavailable category=deadline",
+        "Studio Lody catalogue unavailable category=protocol",
+        "Studio Lody catalogue unavailable category=cli",
+        "Studio Lody catalogue unavailable category=storage",
+        "Studio Lody catalogue unavailable category=unexpected",
+    }),
 }
 
 

@@ -1,0 +1,131 @@
+"""Bounded selected-repository pagination for Studio installation sync."""
+
+import json
+import typing as typ
+
+from ishiban.github_app_config import GitHubAppError, GitHubRateLimitError
+from ishiban.observation import ProtocolError
+
+if typ.TYPE_CHECKING:
+    from ishiban.github_app_auth import InstallationInfo
+    from ishiban.github_app_transport import GitHubAppTransport
+
+MAX_SELECTED_REPO_PAGES = 20
+PAGE_SIZE = 100
+_SELECTION_ERRORS = (
+    GitHubAppError,
+    TimeoutError,
+    ValueError,
+    ProtocolError,
+    OSError,
+)
+
+
+def _repository_name(entry: object) -> str:
+    """Return one normalized name, for example ``leynos/ishiban``.
+
+    Returns
+    -------
+    str
+        The lowercase ``full_name``.
+
+    Raises
+    ------
+    ProtocolError
+        If the entry omits a valid ``full_name``.
+    """
+    if not isinstance(entry, dict):
+        message = "Malformed installation repository entry."
+        raise ProtocolError(message)
+    name = entry.get("full_name")
+    if not isinstance(name, str) or not name.strip():
+        message = "Installation repository entry omits full_name."
+        raise ProtocolError(message)
+    return name.lower()
+
+
+def _repository_names(payload: object) -> tuple[set[str], int]:
+    """Return normalized names and the page length from one REST payload.
+
+    Returns
+    -------
+    tuple[set[str], int]
+        Accepted repository names and the raw item count for pagination.
+
+    Raises
+    ------
+    ProtocolError
+        If the envelope holds no repository list.
+    """
+    items = payload.get("repositories") if isinstance(payload, dict) else None
+    if not isinstance(items, list):
+        message = "Malformed installation repositories envelope."
+        raise ProtocolError(message)
+    return {_repository_name(entry) for entry in items}, len(items)
+
+
+async def _selected_names(
+    transport: GitHubAppTransport, account_login: str
+) -> set[str] | None:
+    """Read at most twenty selected-repository pages for one installation.
+
+    Returns
+    -------
+    set[str] or None
+        Normalized repository names within the page bound, or ``None`` when
+        the final page is full and the inventory is incomplete.
+    """
+    names: set[str] = set()
+    for page in range(1, MAX_SELECTED_REPO_PAGES + 1):
+        response = await transport.get_rest(
+            account_login, f"/installation/repositories?per_page=100&page={page}"
+        )
+        page_names, item_count = _repository_names(json.loads(response.body))
+        names.update(page_names)
+        if item_count < PAGE_SIZE:
+            return names
+    return None
+
+
+class SelectionInventory(typ.NamedTuple):
+    """Per-installation selected-repository sets plus failed/incomplete IDs.
+
+    ``retry_after_seconds`` is the longest delay that a rate limit asked for.
+    """
+
+    selected: dict[int, set[str]]
+    failed: set[int]
+    retry_after_seconds: int | None = None
+
+
+async def fetch_selected_repositories(
+    transport: GitHubAppTransport, installations: tuple[InstallationInfo, ...]
+) -> SelectionInventory:
+    """Fetch normalized repository sets for active selected installations.
+
+    Isolates per-installation failures and incomplete inventories so healthy
+    installations can still reconcile while failed members stay stale.
+
+    Returns
+    -------
+    SelectionInventory
+        Normalized sets for healthy installations and IDs for failed ones.
+    """
+    selected: dict[int, set[str]] = {}
+    failed: set[int] = set()
+    delays: list[int] = []
+    for info in installations:
+        if info.is_suspended or info.repository_selection != "selected":
+            continue
+        try:
+            names = await _selected_names(transport, info.account_login)
+        except _SELECTION_ERRORS as error:
+            failed.add(info.installation_id)
+            if isinstance(error, GitHubRateLimitError):
+                delays.append(error.retry_after_seconds or 0)
+            continue
+        if names is None:
+            failed.add(info.installation_id)
+            continue
+        selected[info.installation_id] = names
+    return SelectionInventory(selected, failed, max(delays, default=None))

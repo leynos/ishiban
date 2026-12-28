@@ -603,6 +603,20 @@ now go through `read_pull_requests` in `ishiban/github_pr.py` to
 for the server's lifetime. The effect boundary is unchanged: these reads never
 write the journal or the shared default-branch table.
 
+### 2026-12-27: Studio read-through cache
+
+Classify the Issue Studio routes under `GET /api/v1/studio/*` as bounded
+read-through queries. A first visit needs data even when the local cache is
+empty. Repository and issue reads may contact GitHub, and catalogue reads may
+call Lody. The only permitted writes are to the disposable
+`remote-cache.sqlite3` database, including freshness and retry metadata. These
+reads never write the observation journal, the activity sidecar or upstream
+state.
+
+Use the injected cache clock to decide when to refresh. Bound provider calls
+and report failed refreshes even when cached data remains available. See the
+[cache design](../studio-remote-cache-design.md#51-read-through-and-conditional-revalidation-flow).
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

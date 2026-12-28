@@ -16,7 +16,13 @@ from falcon import asgi
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
-from ishiban.api_routes import AppConfig, default_cookie_secret, resolve_app_config
+from ishiban.api_routes import (
+    AppConfig,
+    Lifecycle,
+    build_default_studio_service,
+    default_cookie_secret,
+    resolve_app_config,
+)
 from ishiban.board_api import (
     DashboardDumpResource,
     SessionResource,
@@ -43,6 +49,7 @@ from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.session_queries import session_queries
+from ishiban.studio_api import mount_studio
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
 if typ.TYPE_CHECKING:
@@ -82,56 +89,6 @@ def parse_cursor(header: str | None, query: str | None) -> int:
         return parse_event_id(value)
     except ValueError as error:
         raise falcon.HTTPBadRequest(description=str(error)) from error
-
-
-class Lifecycle:
-    """Keep the database connection lifetime inside Falcon's event loop."""
-
-    def __init__(
-        self,
-        store: Store,
-        activity: LazyActivity,
-        show_reader: SessionShowReader,
-        github: AppPullRequestLookup | None = None,
-    ) -> None:
-        """Retain the store, readers and GitHub client to close at shutdown."""
-        self.store = store
-        self.activity = activity
-        self.show_reader = show_reader
-        self.github = github
-
-    async def process_startup(
-        self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
-    ) -> None:
-        """Verify the collector-created schema before serving read-only requests."""
-        _ = scope, event
-        await self.store.initialize(migrate=False)
-
-    async def process_shutdown(
-        self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
-    ) -> None:
-        """Release readers and SQLAlchemy connections when the server exits."""
-        _ = scope, event
-        await self.activity.close()
-        await self.show_reader.close()
-        if self.github is not None:
-            await self.github.close()
-        await self.store.close()
-
-    async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
-        self,
-        req: asgi.Request,
-        resp: asgi.Response,
-        resource: object | None,
-        req_succeeded: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - Falcon requires this positional flag.
-    ) -> None:
-        """Keep local rebuilds and live observations out of heuristic caches.
-
-        For example, reloading after ``bun run build`` fetches the current
-        unversioned JavaScript rather than yesterday's interaction handlers.
-        """
-        _ = req, resource, req_succeeded
-        resp.set_header("Cache-Control", "no-store")
 
 
 class EventsResource:
@@ -326,6 +283,19 @@ def _mount_pull_requests(
     app.add_route("/api/v1/session-pull-requests", resource)
 
 
+def _mount_board(
+    app: asgi.App, store: Store, board: BoardPresentation, cfg: AppConfig
+) -> None:
+    """Share one board policy and signed preference between its public views."""
+    cookies = InterfaceStateCookies(default_cookie_secret(cfg))
+    session = SessionResource(store, board)
+    app.add_route("/.json", DashboardDumpResource(store, board))
+    app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
+    app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
+    app.add_route("/api/v1/sessions/{session_id}", session)
+    app.add_route("/api/v1/session-detail", session)
+
+
 def create_app(
     store: Store,
     assets: pathlib.Path | AppConfig | None = None,
@@ -354,18 +324,15 @@ def create_app(
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
     github = AppPullRequestLookup(cfg.github_transport)
-    cookies = InterfaceStateCookies(default_cookie_secret(cfg))
+    studio = cfg.studio_service or build_default_studio_service(store, cfg)
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(
-        middleware=[Lifecycle(store, activity, show_reader, github)]
+        middleware=[Lifecycle(store, (activity, show_reader, github, studio))]
     )
-    app.add_route("/.json", DashboardDumpResource(store, board))
-    app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
+    _mount_board(app, store, board, cfg)
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
-    app.add_route("/api/v1/sessions/{session_id}", SessionResource(store, board))
-    app.add_route("/api/v1/session-detail", SessionResource(store, board))
     _mount_reads(
         app,
         store,
@@ -381,7 +348,7 @@ def create_app(
         ),
     )
     _mount_pull_requests(app, store, github)
-    app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
+    mount_studio(app, studio)
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
