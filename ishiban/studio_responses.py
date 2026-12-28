@@ -7,7 +7,7 @@ answered and ``unavailable`` when it did not. ``studio_api`` maps both.
 import dataclasses as dc
 import typing as typ
 
-from ishiban.repository_access import AccessEvidence
+from ishiban.repository_access import AccessEvidence, RepositoryStatus
 from ishiban.studio_github_responses import missing_issue_outcome
 from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_lody_sync import PARTIAL_ACCESS
@@ -59,12 +59,26 @@ def access_evidence(links: SyncOutcome, access: SyncOutcome) -> AccessEvidence:
     AccessEvidence
         For example, a failed Lody read leaves membership unconfirmed.
     """
-    is_partial = access.error_category == PARTIAL_ACCESS
+    return inventory_evidence(
+        links.error_category, access.error_category, access.unverified_owners
+    )
+
+
+def inventory_evidence(
+    link_error: str | None, access_error: str | None, unverified: frozenset[str]
+) -> AccessEvidence:
+    """Translate provider outcomes without requiring a synchronization record.
+
+    Returns
+    -------
+    AccessEvidence
+        A partial listing without named exceptions covers no owner.
+    """
+    is_partial = access_error == PARTIAL_ACCESS
     return AccessEvidence(
-        is_membership_current=links.error_category is None,
-        is_access_current=access.error_category is None
-        or (is_partial and bool(access.unverified_owners)),
-        unverified_owners=access.unverified_owners,
+        is_membership_current=link_error is None,
+        is_access_current=access_error is None or (is_partial and bool(unverified)),
+        unverified_owners=unverified,
     )
 
 
@@ -165,7 +179,7 @@ class ReadableRepositories:
     @classmethod
     def from_statuses(
         cls,
-        statuses: cabc.Mapping[str, str],
+        statuses: cabc.Mapping[str, RepositoryStatus],
         links: SyncOutcome | None,
         access: SyncOutcome | None,
     ) -> ReadableRepositories:
@@ -179,7 +193,7 @@ class ReadableRepositories:
         names = frozenset(
             name
             for name, status in statuses.items()
-            if status in {"accessible", "unknown"}
+            if status in {RepositoryStatus.ACCESSIBLE, RepositoryStatus.UNKNOWN}
         )
         return cls(names, links, access)
 

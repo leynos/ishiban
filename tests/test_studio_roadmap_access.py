@@ -10,8 +10,9 @@ from diagnostic_assertions import assert_warning_contract
 from sqlalchemy import exc as sa_exc
 from studio_support import linked_reader, studio_service
 
+from ishiban.repository_access import RepositoryStatus
 from ishiban.studio_lody import SyncOutcome
-from ishiban.studio_responses import ReadableRepositories, access_evidence
+from ishiban.studio_responses import ReadableRepositories, inventory_evidence
 from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from tests import studio_roadmap_support as support
 
@@ -23,10 +24,7 @@ _FAILED = SyncOutcome(freshness="stale", error_category="cli")
 
 def test_refused_repositories_are_not_readable() -> None:
     """An unchecked repository stays readable until GitHub refuses it."""
-    statuses: dict[str, str] = {
-        f"a/{status}": status
-        for status in ("accessible", "unknown", "not_installed", "suspended")
-    }
+    statuses = {f"a/{status}": status for status in RepositoryStatus}
     linked = ReadableRepositories.from_statuses(statuses, None, None)
     assert linked.names == {"a/accessible", "a/unknown"}, "Drop only refusals."
 
@@ -60,10 +58,7 @@ def test_partial_access_covers_only_owners_known_to_be_verified(
     category: str | None, owners: frozenset[str], covered: set[str]
 ) -> None:
     """A partial result that lost its owners during backoff vouches for none."""
-    access = SyncOutcome(
-        freshness="stale", error_category=category, unverified_owners=owners
-    )
-    evidence = access_evidence(SyncOutcome(freshness="cached"), access)
+    evidence = inventory_evidence(None, category, owners)
     assert {name for name in ("a/x", "b/y") if evidence.covers(name)} == covered, (
         "Trust an access status only when GitHub confirmed its owner."
     )

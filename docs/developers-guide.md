@@ -4977,7 +4977,11 @@ to one observer generation stays with that generation. Start its task with
 `get_repositories`, for background work: the latter formats a response for the
 browser and cannot distinguish an outage from an empty workspace.
 `repository_access.py` holds that decision as a pure policy. The GitHub reader
-converts each stored value to `RepositoryStatus` before classification.
+converts each stored value to `RepositoryStatus` before classification. The
+same enum selects readable repositories. `inventory_evidence` in
+`studio_responses.py` translates error categories and unverified owners for
+that classification. The worker owns discovery and recovery together because a
+cache rebuild invalidates its checkpoints and forces fresh discovery.
 `RoadmapDiscovery` limits a collection pass to discovery and cache lifetime
 operations. `RoadmapAccess.compose` binds discovery to a `RoadmapCollection`
 before the task starts. Timing tests supply a scripted pair there. Only
