@@ -77,7 +77,7 @@ function Details({items, controls}: {items: readonly Detail[]; controls: Control
                 {item.title}
               </button>
             )}
-            {item.entries.length > 0 && <Entries entries={item.entries} />}
+            {item.entries.length > 0 && <Entries entries={item.entries} isBlock />}
             <Requirements node={item} controls={controls} />
             <Details items={item.details} controls={controls} />
           </li>
@@ -169,7 +169,7 @@ function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[];
     </section>
   );
 }
-/** Keep phase-level evidence above the matching step groups, or alone when the phase has no tasks. */
+/** Keep phase notes around matching steps, including phases with notes alone. */
 function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Controls; filters: Filters}) {
   const {done, total} = controls.index.counts(phase.number);
   const steps = visibleSteps(phase, controls.index, filters);
