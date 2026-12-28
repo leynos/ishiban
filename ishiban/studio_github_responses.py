@@ -4,6 +4,7 @@ import json
 
 from ishiban.github_app_config import GitHubAppError, GitHubRateLimitError
 from ishiban.protocol import ProtocolError
+from ishiban.studio_lody_sync import SyncOutcome
 
 
 def failure_category(error: BaseException) -> tuple[str, int | None]:
@@ -62,3 +63,20 @@ def repository_field(body: bytes, field: str) -> dict[str, object]:
             return payload
     message = "Malformed GitHub response."
     raise ProtocolError(message)
+
+
+def missing_issue_outcome(outcome: SyncOutcome | None) -> SyncOutcome:
+    """Keep provider evidence when no issue survives in the cache.
+
+    For example, a purge after a successful write is a storage failure.
+
+    Returns
+    -------
+    SyncOutcome
+        The confirmed absence, provider failure or lost cache result.
+    """
+    if outcome is None:
+        return SyncOutcome(freshness="stale", error_category="storage")
+    if outcome.is_confirmed_absent or outcome.error_category is not None:
+        return outcome
+    return SyncOutcome(freshness="stale", error_category="storage")

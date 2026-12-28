@@ -7,6 +7,7 @@ answered and ``unavailable`` when it did not. ``studio_api`` maps both.
 import dataclasses as dc
 import typing as typ
 
+from ishiban.studio_github_responses import missing_issue_outcome
 from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_lody_sync import PARTIAL_ACCESS
 
@@ -88,15 +89,11 @@ def missing_issue_response(
     StudioResponse
         Empty issue payload marked unavailable or absent.
     """
-    # Revocation or eviction can remove a successful write before readback.
-    is_absent = outcome is not None and outcome.is_confirmed_absent
-    has_error = outcome is not None and outcome.error_category is not None
-    if not is_absent and not has_error:
-        outcome = SyncOutcome(freshness="stale", error_category="storage")
+    outcome = missing_issue_outcome(outcome)
     freshness, category = pick_freshness((outcome, *link_failures))
     return StudioResponse(
         {"freshness": freshness, "errorCategory": category, "issue": None},
-        result="absent" if is_absent else "unavailable",
+        result="absent" if outcome.is_confirmed_absent else "unavailable",
     )
 
 

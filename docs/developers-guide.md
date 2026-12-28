@@ -2596,6 +2596,35 @@ The Studio service owns its clients and cache for one API worker. See the
   file, it rebuilds the cache once and reads again. It also repeats a read
   whose cache another request replaced. A lock never discards the cache.
 
+### Trace a Studio read
+
+When `AppConfig.studio_service` is unset, `build_default_studio_service` in
+`ishiban/api_routes.py` selects the cache directory and builds the service with
+the workspace and transport factory. Construction does not refresh data.
+
+- `read_cached_lody_catalogues` loads the workspace's dispatch choices.
+  `read_cached_repositories` lists its linked repositories with access status
+  and open counts. `repository_statuses` projects those rows to a map keyed by
+  repository. None of these readers updates the cache.
+- `IssueQueryFilters` holds optional label and text filters.
+  `matches_issue_filters` applies them in memory. For example, a search for
+  `#104` compares the query with the cached number, title, body and labels.
+- `studio_response` combines fields with freshness, failures and sync times.
+  `missing_issue_response` distinguishes a confirmed absence from an
+  unavailable detail read. Neither response builder accesses storage.
+
+The decoders prepare values without writing them. `decode_agent_configs`,
+`decode_projects` and `decode_mcp_servers` turn Lody replies into
+configuration, project and server rows. `issue_from_graphql_node` converts a
+GitHub issue into a cache record. `decode_graphql_comments` produces comment
+rows, the extracted prompt and its source comment ID.
+
+In `ishiban/storage/remote_cache_queries.py`, `upsert_installation` records the
+App installation and `upsert_repository` updates repository access and
+visibility. `forget_issue` deletes one issue and its comments after GitHub
+confirms absence. `touch_issue_access` advances the issue's last access time
+for eviction without refreshing its contents.
+
 ### GitHub access and issues
 
 In `ishiban/studio_github.py`, `parse_repo_slug` validates an `owner/name` pair
@@ -2609,6 +2638,8 @@ App transport to refresh three kinds of cached evidence.
   issue clears the cached detail. A repository access error proves no such
   absence. A confirmed missing issue sets `SyncOutcome.is_confirmed_absent`. If
   a successful detail write disappears before readback, the route returns 503.
+  `missing_issue_outcome` in `ishiban/studio_github_responses.py` makes this
+  distinction only for issue detail after a cache miss.
 
 In `ishiban/studio_github_selection.py`, `fetch_selected_repositories` pages
 through each active installation with selected access. Its `SelectionInventory`

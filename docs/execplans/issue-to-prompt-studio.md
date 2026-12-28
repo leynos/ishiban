@@ -389,6 +389,19 @@ headroom so realistic work does not trigger spurious escalations:
   fan out duplicate GitHub HTTPS requests or Lody children. **Date/Author:**
   2026-12-11 / planning agent.
 
+- 2026-12-28. Require a repository record before accepting issue writes,
+  including an empty list. Without that row the writer cannot establish
+  visibility or access.
+- 2026-12-28. Commit issue detail, comments and the success watermark in one
+  transaction. Revocation can then purge all three without a late success
+  marker surviving.
+- 2026-12-28. Require GitHub to confirm absence before returning 404 for a
+  linked issue. A purge between commit and readback leaves the read unavailable
+  and returns 503.
+- 2026-12-28. Defer the remaining SQL and module separation to
+  [PR #176](https://github.com/leynos/ishiban/pull/176), governed by ADR 0021
+  in that branch. This change preserves the read-through exception.
+
 ## Outcomes & retrospective
 
 The Studio is available at `/studio/issues`. The main route keeps the existing
@@ -402,8 +415,9 @@ implementation retained the scoped tests, consolidated HTTP and command
 fixtures, and split out response projection to keep every module within 400
 lines. The original estimates above remain visible for calibration.
 
-The delivery diff from `a3bdf70` excludes this plan and covers 50 files. Code
-grew by 6,924 lines with 6,994 lines of churn. The backend and packaging
+The following figures describe the earlier delivery snapshot before review
+repairs. The comparison from `a3bdf70` excludes this plan and covers 50 files.
+Code grew by 6,924 lines with 6,994 lines of churn. The backend and packaging
 account for 3,773 net lines, browser code for 1,111 and tests for 2,040.
 Configuration grew by 83 lines and documentation by 85. The original `9b0c5f7`
 comparison also includes intervening GitHub App startup and tooltip changes. It
