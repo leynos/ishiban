@@ -129,7 +129,9 @@ cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
 - The page reads Mapsplice `format_version` 2 and 3. Version 3 adds tables.
   Version 2 still works, without tables.
 - Notes written after a step's last task or a phase's last step now appear in
-  the ledger. Search includes them.
+  the ledger. Search includes those notes, table headers and cells. Under
+  **All**, a matching step keeps its phase visible even when the step contains
+  only notes. Readiness filters hide sections without tasks.
 - The view named **Canonical JSON (v2)** is now **Canonical JSON**. The footer
   names the export's `format_version`.
 

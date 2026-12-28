@@ -4841,7 +4841,11 @@ chooses between them: pass `isBlock` outside a button. The
 them in search and in the inspector. Search reads `src/ui/gist/search-text.ts`,
 where `phaseText` and `stepText` include section numbers as well as headings.
 `entryText` and `detailText` collect visible content recursively. `showsText`
-matches this text without regard to case or the export's field names.
+matches this text without regard to case or the export's field names. Keep
+ledger selection in this pure module. `matches` and `showsNotes` apply the
+query and readiness filter to tasks and sections without tasks. `visibleSteps`
+pairs each retained step with its matching tasks. Pass those pairs to
+`isPhaseShown` before rendering the phase in `ledger.tsx`.
 
 The same model indexes current Mapsplice task numbers for session
 cross-linking. Structural anchors are excluded from branch and title matches.
