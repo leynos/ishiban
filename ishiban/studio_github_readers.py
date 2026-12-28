@@ -7,10 +7,7 @@ import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.issue_prompt import (
-    extract_combined_agent_prompt,
-    extract_roadmap_anchors,
-)
+from ishiban import issue_prompt
 from ishiban.repository_access import RepositoryStatus
 from ishiban.roadmap_picker import decode_publication, picker_fields
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
@@ -184,7 +181,7 @@ def issue_from_graphql_node(
         author_login=_field(node.get("author"), "login"),
         milestone_title=_field(node.get("milestone"), "title"),
         labels=labels,
-        roadmap_anchors=extract_roadmap_anchors(title, body),
+        roadmap_anchors=issue_prompt.extract_roadmap_anchors(title, body),
     )
 
 
@@ -210,7 +207,7 @@ def decode_graphql_comments(
         body = str(item.get("body") or "")
         login = _field(item.get("author"), "login")
         extracted = (
-            extract_combined_agent_prompt(body)
+            issue_prompt.extract_combined_agent_prompt(body)
             if login in {"coderabbitai", "coderabbitai[bot]"}
             else None
         )
