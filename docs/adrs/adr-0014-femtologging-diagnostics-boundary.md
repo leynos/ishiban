@@ -161,9 +161,11 @@ library, and the recorded gap in the server path.
 - `ishiban collect` now owns the handler from before discovery until its GitHub
   client closes. It used to install the handler after opening the store, which
   would have lost the store's own warnings once their loggers moved.
-- Every Ishiban logger comes from `diagnostics.get_logger`. The ones that move
-  here are governed at `WARNING`, the level at which `serve` reported them
-  before. Logger names, messages, levels and redaction do not change.
+- Every Ishiban logger comes from `diagnostics.get_logger`. The migrated
+  loggers default to `WARNING`. The exception is `ishiban.event_log_api`,
+  governed at `INFO` so that `serve` reports recovery once after an index read
+  failure. The failure itself remains a warning. Logger names, messages and
+  redaction follow ADR 0011.
 - A test rejects a module that imports `logging` or names an ungoverned logger,
   so a new logger cannot lose its records.
 - The handler is flushed and closed after a normal stop, a failed startup,

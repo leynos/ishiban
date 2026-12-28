@@ -51,6 +51,21 @@ def isolated_xdg_state_home(
 def _bridge_ishiban_diagnostics(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> cabc.Iterator[None]:
+    """Install a fresh diagnostics bridge for each test.
+
+    Yields
+    ------
+    None
+        Control returns with the capture bridge installed.
+    """
+    with capture_diagnostics(caplog, monkeypatch):
+        yield
+
+
+@contextlib.contextmanager
+def capture_diagnostics(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> cabc.Iterator[None]:
     """Route Ishiban's Femtologging records into pytest's ``caplog``.
 
     Ishiban emits operator diagnostics through Femtologging, whose registry is
