@@ -1,5 +1,6 @@
 """Share strict JSON input checks between the pure Studio composers."""
 
+import functools
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -57,18 +58,23 @@ def object_fields(
     return frame
 
 
-def string_value(value: object, *, name: str) -> str:
-    """Return one string value or identify its invalid field.
+def _scalar[T: (str, bool)](
+    expected: type[T], reason: str, value: object, *, name: str
+) -> T:
+    """Validate a named composer field without coercing JSON values.
 
     Returns
     -------
-    str
-        The unchanged string value.
-
+    T
+        The supplied string or boolean after checking its type.
     """
-    if not isinstance(value, str):
-        invalid_request_error(name, "must be a string.")
+    if not isinstance(value, expected):
+        invalid_request_error(name, reason)
     return value
+
+
+string_value = functools.partial(_scalar, str, "must be a string.")
+boolean_value = functools.partial(_scalar, bool, "must be a boolean.")
 
 
 def optional_string(
@@ -88,20 +94,6 @@ def optional_string(
     if value is None and allow_null:
         return None
     return string_value(value, name=key)
-
-
-def boolean_value(value: object, *, name: str) -> bool:
-    """Return one JSON boolean rather than accepting integer lookalikes.
-
-    Returns
-    -------
-    bool
-        The unchanged boolean value.
-
-    """
-    if not isinstance(value, bool):
-        invalid_request_error(name, "must be a boolean.")
-    return value
 
 
 def string_list(value: object, *, name: str) -> tuple[str, ...]:

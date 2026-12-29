@@ -11,6 +11,7 @@ from ishiban.mcp_sessions_ops import (
     require_scoped_sessions,
     require_session_id,
     require_workspace_id,
+    verify_workspace,
 )
 from ishiban.session_inspection import history_frame, pull_request_urls, refresh_titles
 from ishiban.session_read_results import ReadResult, ReadStatus
@@ -24,42 +25,31 @@ if typ.TYPE_CHECKING:
 
 
 async def pull_request_details(
-    store: Store, titles: PullRequestTitles, arguments: Frame
+    store: Store,
+    titles: PullRequestTitles,
+    arguments: Frame,
+    *,
+    refresh: bool = False,
 ) -> Frame:
-    """Return cached title and stack facts for one selected session.
+    """Read cached title details or refresh them for one selected session.
 
     Returns
     -------
     Frame
-        The selected session, cached titles, stack and event revision.
+        Cached title details, or a refresh result, at the selected revision.
     """
     workspace_id, session_id, projection, urls = await _selected_prs(store, arguments)
-    return {
+    details: Frame = {
         "workspaceId": workspace_id,
         "sessionId": session_id,
-        "titles": await titles.read(urls),
-        "stack": await titles.stack_for(urls),
         "lastEventId": projection["lastEventId"],
     }
-
-
-async def refresh_pull_request_details(
-    store: Store, titles: PullRequestTitles, arguments: Frame
-) -> Frame:
-    """Refresh title memos after checking the exact current session revision.
-
-    Returns
-    -------
-    Frame
-        The refresh outcome and selected session event revision.
-    """
-    workspace_id, session_id, projection, urls = await _selected_prs(store, arguments)
-    return {
-        "workspaceId": workspace_id,
-        "sessionId": session_id,
-        "refresh": await refresh_titles(store, titles, urls),
-        "lastEventId": projection["lastEventId"],
-    }
+    if refresh:
+        details["refresh"] = await refresh_titles(store, titles, urls)
+    else:
+        details["titles"] = await titles.read(urls)
+        details["stack"] = await titles.stack_for(urls)
+    return details
 
 
 async def batch_pull_request_details(
@@ -78,7 +68,6 @@ async def batch_pull_request_details(
     """
     workspace_id = require_workspace_id(arguments)
     sessions = require_scoped_sessions(arguments)
-    read_one = refresh_pull_request_details if refresh else pull_request_details
     results: list[Frame] = []
     limited = False
     for session_id, revision in sessions:
@@ -91,7 +80,7 @@ async def batch_pull_request_details(
             })
             continue
         try:
-            details = await read_one(
+            details = await pull_request_details(
                 store,
                 titles,
                 {
@@ -99,6 +88,7 @@ async def batch_pull_request_details(
                     "workspaceId": workspace_id,
                     "lastEventId": revision,
                 },
+                refresh=refresh,
             )
         except ToolError as error:
             details: Frame = {
@@ -190,12 +180,13 @@ async def _selected_prs(
     """
     session_id, revision = require_scoped_session(arguments)
     workspace_id = require_workspace_id(arguments)
-    projection = await _selected_projection(store, session_id, workspace_id, revision)
+    verify_workspace(workspace_id, store.workspace_id)
+    projection = await _selected_projection(store, session_id, revision)
     return workspace_id, session_id, projection, pull_request_urls(projection)
 
 
 async def _selected_projection(
-    store: Store, session_id: str, workspace_id: str, revision: int
+    store: Store, session_id: str, revision: int
 ) -> dict[str, object]:
     """Require the exact current projection before exposing its PR URLs.
 
@@ -207,10 +198,8 @@ async def _selected_projection(
     Raises
     ------
     ToolError
-        If the workspace or revision is stale or the session cannot be read.
+        If the revision is stale or the session cannot be read.
     """
-    if workspace_id != store.workspace_id:
-        raise ToolError(409, "Inspector workspace changed.")
     try:
         projection = await storage_call(store.session_projection(session_id))
     except StorageUnavailableError as error:

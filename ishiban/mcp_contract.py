@@ -32,3 +32,19 @@ class ToolError(Exception):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+def board_schema(**fields: object) -> Frame:
+    """Require each field except those prefixed with an underscore.
+
+    Returns
+    -------
+    dict
+        A closed object schema, for example an optional search term.
+    """
+    return {
+        "type": "object",
+        "properties": {key.removeprefix("_"): value for key, value in fields.items()},
+        "required": [key for key in fields if not key.startswith("_")],
+        "additionalProperties": False,
+    }

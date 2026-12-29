@@ -150,7 +150,7 @@
 # name: test_entries_match
   dict({
     'ishiban/activity_api.py': 3578980869282212823,
-    'ishiban/api.py': 2399344562325349020,
+    'ishiban/api.py': 9963822863145900631,
     'ishiban/batch_activity_api.py': 7567841767349949389,
     'ishiban/board_api.py': 5658036378898245651,
     'ishiban/event_log_api.py': 11290496574401207240,

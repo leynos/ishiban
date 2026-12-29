@@ -6,7 +6,7 @@ import msgspec
 
 from ishiban import activity_resolution, diagnostics
 from ishiban.activity_resolution import MissingSessionError
-from ishiban.domain import StorageUnavailableError
+from ishiban.domain import SessionProjection, StorageUnavailableError
 from ishiban.mcp_contract import Frame, ToolError
 from ishiban.public_projection import public_session
 from ishiban.session_batch import completed_results, start_results
@@ -20,6 +20,8 @@ from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.session_queries import projection_row
 
 if typ.TYPE_CHECKING:
+    import asyncio
+
     from ishiban.activity_resolution import ActivityResolver
     from ishiban.session_reads import SessionReads
     from ishiban.storage.session_queries import CapturedProjection
@@ -93,10 +95,7 @@ async def batch_activity(
     tasks = start_results(
         batch.pending, lambda session_id: resolve_activity_member(resolver, session_id)
     )
-    try:
-        projections.update([result async for result in completed_results(tasks)])
-    finally:
-        await cancel_and_reap(tasks)
+    projections.update(await _completed_batch(tasks))
     return {
         "results": [
             activity_frame(resolver.workspace_id, session_id, projections[session_id])
@@ -117,11 +116,22 @@ async def batch_recency(reads: SessionReads, arguments: Frame) -> Frame:
     tasks = start_results(
         session_ids, lambda session_id: _recency_member(reads, session_id)
     )
+    results = await _completed_batch(tasks)
+    return {"results": results}
+
+
+async def _completed_batch[Result](tasks: list[asyncio.Task[Result]]) -> list[Result]:
+    """Collect independent results and reap every owned task on exit.
+
+    Returns
+    -------
+    list[Result]
+        Results in completion order, retaining per-member progress.
+    """
     try:
-        results = [result async for result in completed_results(tasks)]
+        return [result async for result in completed_results(tasks)]
     finally:
         await cancel_and_reap(tasks)
-    return {"results": results}
 
 
 async def _recency_member(reads: SessionReads, session_id: str) -> Frame:
@@ -152,23 +162,11 @@ async def agent_details(reads: SessionReads, arguments: Frame) -> Frame:
     Frame
         The safe agent label, outcome and confirmed event revision.
 
-    Raises
-    ------
-    ToolError
-        If the selection is invalid, foreign, stale or unavailable.
     """
     session_id, revision = require_scoped_session(arguments)
     workspace_id = require_workspace_id(arguments)
-    if workspace_id != reads.queries.workspace_id:
-        raise ToolError(409, "Inspector workspace changed.")
-    try:
-        projection = await storage_call(reads.queries.projection(session_id))
-    except StorageUnavailableError as error:
-        raise ToolError(503, "Session metadata storage is unavailable.") from error
-    if projection is None:
-        raise ToolError(404, "Session was not found.")
-    if revision != projection.event_revision:
-        raise ToolError(409, "Inspector session changed.")
+    verify_workspace(workspace_id, reads.queries.workspace_id)
+    projection = await _selected_agent_projection(reads, session_id, revision)
     result = await reads.lookup(
         session_id, projection, lambda ports: ports.agent, show=True
     )
@@ -179,6 +177,44 @@ async def agent_details(reads: SessionReads, arguments: Frame) -> Frame:
         "lastEventId": projection.event_revision,
         "outcome": result.status.value,
     }
+
+
+def verify_workspace(workspace_id: str, expected_workspace_id: str) -> None:
+    """Reject owner-routed reads whose selected workspace does not match.
+
+    Raises
+    ------
+    ToolError
+        If the caller selected a foreign workspace.
+    """
+    if workspace_id != expected_workspace_id:
+        raise ToolError(409, "Inspector workspace changed.")
+
+
+async def _selected_agent_projection(
+    reads: SessionReads, session_id: str, revision: int
+) -> SessionProjection:
+    """Load the agent projection only while its exact revision is current.
+
+    Returns
+    -------
+    SessionProjection
+        The owner-routed projection for the selected event revision.
+
+    Raises
+    ------
+    ToolError
+        If storage is unavailable or the selected session is missing or stale.
+    """
+    try:
+        projection = await storage_call(reads.queries.projection(session_id))
+    except StorageUnavailableError as error:
+        raise ToolError(503, "Session metadata storage is unavailable.") from error
+    if projection is None:
+        raise ToolError(404, "Session was not found.")
+    if revision != projection.event_revision:
+        raise ToolError(409, "Inspector session changed.")
+    return projection
 
 
 def require_session_id(arguments: Frame, field: str) -> str:
@@ -295,17 +331,41 @@ def require_scoped_sessions(arguments: Frame) -> list[tuple[str, int]]:
         raise ToolError(400, "A session batch must contain at most eight sessions.")
     selected: dict[str, int] = {}
     for value in values:
-        if not isinstance(value, dict) or not all(
-            isinstance(key, str) for key in value
-        ):
-            raise ToolError(400, "Each batch member must be a scoped session.")
-        session_id = require_session_id(typ.cast("Frame", value), "sessionId")
-        revision = require_revision(typ.cast("Frame", value), "lastEventId")
-        previous = selected.get(session_id)
-        if previous is not None and previous != revision:
-            raise ToolError(400, "A session cannot have two selected revisions.")
-        selected[session_id] = revision
+        session_id, revision = _read_scoped_session(value)
+        _record_revision(selected, session_id, revision)
     return list(selected.items())
+
+
+def _read_scoped_session(value: object) -> tuple[str, int]:
+    """Validate one batch member and return its session revision.
+
+    Returns
+    -------
+    tuple[str, int]
+        The validated session ID and selected revision.
+
+    Raises
+    ------
+    ToolError
+        If the member does not contain a well-formed scoped session.
+    """
+    if not isinstance(value, dict) or not all(isinstance(key, str) for key in value):
+        raise ToolError(400, "Each batch member must be a scoped session.")
+    return require_scoped_session(typ.cast("Frame", value))
+
+
+def _record_revision(selected: dict[str, int], session_id: str, revision: int) -> None:
+    """Keep first-seen selection and reject one ID with conflicting revisions.
+
+    Raises
+    ------
+    ToolError
+        If the session was already selected at another revision.
+    """
+    previous = selected.get(session_id)
+    if previous is not None and previous != revision:
+        raise ToolError(400, "A session cannot have two selected revisions.")
+    selected[session_id] = revision
 
 
 def outcome_for_status(status: int) -> str:

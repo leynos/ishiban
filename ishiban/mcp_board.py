@@ -12,6 +12,7 @@ from ishiban.display_choices import DENSITIES, PRESENTATIONS, InterfaceState
 from ishiban.event_log import LogQuery, LogUnavailableError
 from ishiban.log_frame import log_frame
 from ishiban.mcp_contract import Frame, Tool, ToolError
+from ishiban.mcp_contract import board_schema as schema
 from ishiban.session_identity import is_safe_session_id
 from ishiban.task_annotation_policy import (
     MAX_NOTE_CHARS,
@@ -40,22 +41,6 @@ _ID = {**_TEXT, "minLength": 1}
 _MAX_EDIT = 16384
 
 
-def _schema(**fields: object) -> Frame:
-    """Require each field except those prefixed with an underscore.
-
-    Returns
-    -------
-    dict
-        A closed object schema, for example an optional search term.
-    """
-    return {
-        "type": "object",
-        "properties": {key.removeprefix("_"): value for key, value in fields.items()},
-        "required": [key for key in fields if not key.startswith("_")],
-        "additionalProperties": False,
-    }
-
-
 @dc.dataclass(slots=True)
 class BoardTools:
     """Bind one session's display choices to shared workspace services."""
@@ -78,37 +63,37 @@ class BoardTools:
             Tool(
                 "board_snapshot",
                 "Read the current public board and both revision clocks.",
-                _schema(),
+                schema(),
                 self.snapshot,
             ),
             Tool(
                 "board_changes",
                 "Replay up to 100 rows after a cursor. Resnapshot on resetRequired.",
-                _schema(workspaceId=_ID, after=_CURSOR, annotationRevision=_CURSOR),
+                schema(workspaceId=_ID, after=_CURSOR, annotationRevision=_CURSOR),
                 self.changes,
             ),
             Tool(
                 "dashboard_export",
                 "Export the public dashboard as JSON.",
-                _schema(),
+                schema(),
                 self.export,
             ),
             Tool(
                 "session_search",
                 "Search the visible session directory literally.",
-                _schema(_q=_TEXT, _includeArchived={"type": "boolean"}),
+                schema(_q=_TEXT, _includeArchived={"type": "boolean"}),
                 self.search,
             ),
             Tool(
                 "session_detail",
                 "Inspect one session and a bounded page of turns.",
-                _schema(sessionId=_ID, _turnCursor={"type": "string", "minLength": 1}),
+                schema(sessionId=_ID, _turnCursor={"type": "string", "minLength": 1}),
                 self.detail,
             ),
             Tool(
                 "event_log",
                 "Page observations. Retry a missing index after five seconds.",
-                _schema(
+                schema(
                     _before={**_CURSOR, "minimum": 1},
                     _repository=_TEXT,
                     _config=_TEXT,
@@ -116,13 +101,34 @@ class BoardTools:
                 ),
                 self.log,
             ),
+            *self._local_tools(),
             Tool(
-                "annotations_get", "Read task annotations.", _schema(), self.annotations
+                "health",
+                "Check worker liveness and optionally database readiness.",
+                schema(_ready={"type": "boolean"}),
+                self.health,
+            ),
+        ]
+
+    def _local_tools(self) -> list[Tool]:
+        """Bind the shared annotations and per-client display controls.
+
+        Returns
+        -------
+        list
+            Read and write pairs for local state.
+        """
+        return [
+            Tool(
+                "annotations_get",
+                "Read task annotations.",
+                schema(),
+                self.annotations,
             ),
             Tool(
                 "annotation_update",
                 "Edit at the observed revision. Omit unchanged fields.",
-                _schema(
+                schema(
                     workspaceId=_ID,
                     taskId=_ID,
                     expectedRevision=_CURSOR,
@@ -135,24 +141,18 @@ class BoardTools:
             Tool(
                 "interface_get",
                 "Read this MCP session's display choices.",
-                _schema(),
+                schema(),
                 self.preferences,
             ),
             Tool(
                 "interface_update",
                 "Replace this MCP session's display choices.",
-                _schema(
+                schema(
                     density={"enum": sorted(DENSITIES)},
                     presentation={"enum": sorted(PRESENTATIONS)},
                 ),
                 self.preferences,
                 writes=True,
-            ),
-            Tool(
-                "health",
-                "Check worker liveness and optionally database readiness.",
-                _schema(_ready={"type": "boolean"}),
-                self.health,
             ),
         ]
 

@@ -61,7 +61,7 @@ def command_arguments(args: Frame, board: Frame) -> Frame:
     Raises
     ------
     ToolError
-        For a foreign workspace, private field or ineligible parent.
+        For a foreign workspace or a private field.
     """
     if "parentExternalId" in args or args["workspaceSlug"] != board.get(
         "workspaceSlug"
@@ -69,6 +69,26 @@ def command_arguments(args: Frame, board: Frame) -> Frame:
         raise ToolError(HTTPStatus.CONFLICT, "Invalid command scope.")
     if "parentSessionId" not in args:
         return args
+    candidate = _parent(args, board)
+    result = dict(args)
+    del result["parentSessionId"]
+    result["parentExternalId"] = candidate
+    return result
+
+
+def _parent(args: Frame, board: Frame) -> str:
+    """Resolve the selected parent to an eligible command operand.
+
+    Returns
+    -------
+    str
+        The trusted provider's external identity.
+
+    Raises
+    ------
+    ToolError
+        When the parent is unavailable or unsafe as an operand.
+    """
     for row in typ.cast("list[Frame]", board["sessions"]):
         if _selected(row, args):
             candidate = _upstream(row, board)
@@ -76,10 +96,7 @@ def command_arguments(args: Frame, board: Frame) -> Frame:
                 break
             if candidate.startswith("-") or candidate.strip() != candidate:
                 break
-            result = dict(args)
-            del result["parentSessionId"]
-            result["parentExternalId"] = candidate
-            return result
+            return candidate
     raise ToolError(HTTPStatus.CONFLICT, "Parent no longer eligible.")
 
 

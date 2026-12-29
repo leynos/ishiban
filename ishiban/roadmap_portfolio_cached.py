@@ -1,16 +1,10 @@
-"""Validate cached linked graphs and bound remote roadmap exports."""
+"""Validate cached dependency graphs from the linked repository picker."""
 
 import typing as typ
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
 from ishiban.roadmap_portfolio_models import (
     MAX_ANCHOR_LENGTH,
-    MAX_EXPORT_DEPTH,
-    MAX_EXPORT_VALUES,
     MAX_GRAPH_EDGES,
-    MAX_GRAPH_ITEMS,
     MAX_GRAPH_TASKS,
     MAX_GROUP_MEMBERSHIPS,
     MAX_GROUPS,
@@ -22,98 +16,62 @@ from ishiban.roadmap_portfolio_publication import _too_many_edges
 from ishiban.roadmap_summary import ExternalSelector, RoadmapVertex
 
 
-def export_is_bounded(value: object) -> bool:
-    """Bound one JSON export before converting it to publication dataclasses.
-
-    Returns
-    -------
-    bool
-        Whether its nested values and top-level tasks fit the graph limits.
-    """
-    if not _json_tree_is_bounded(value) or not isinstance(value, dict):
-        return False
-    phases = value.get("phases")
-    if not isinstance(phases, list) or len(phases) > MAX_GRAPH_TASKS:
-        return False
-    task_count = 0
-    for phase in phases:
-        steps = _list_field(phase, "steps")
-        if steps is None or len(steps) > MAX_GRAPH_ITEMS:
-            return False
-        for step in steps:
-            tasks = _list_field(step, "tasks")
-            if tasks is None:
-                return False
-            task_count += len(tasks)
-            if task_count > MAX_GRAPH_TASKS:
-                return False
-    return True
-
-
 def graph_from_payload(value: object) -> Graph | None:
-    """Validate a cached graph from the linked repository service.
+    """Build a bounded graph from cached linked-repository evidence.
 
     Returns
     -------
     Graph or None
-        A bounded graph for visible cached evidence, or None for malformed data.
+        Parsed graph. Malformed ``groups`` returns None.
     """
-    if not isinstance(value, dict):
+    collections = _payload_collections(value)
+    if collections is None:
         return None
-    raw_groups, raw_tasks = value.get("groups"), value.get("tasks")
-    if not isinstance(raw_groups, dict) or not isinstance(raw_tasks, list):
+    raw_groups, raw_tasks = collections
+    if not _payload_collections_are_bounded(raw_groups, raw_tasks):
         return None
-    if len(raw_groups) > MAX_GROUPS or len(raw_tasks) > MAX_GRAPH_TASKS:
-        return None
-    groups_input = typ.cast("dict[object, object]", raw_groups)
-    tasks = _payload_tasks(typ.cast("list[object]", raw_tasks))
+    tasks = _payload_tasks(raw_tasks)
     if tasks is None or _too_many_edges(tasks):
         return None
-    groups = _payload_groups(groups_input, frozenset(task.number for task in tasks))
+    groups = _payload_groups(raw_groups, frozenset(task.number for task in tasks))
     if groups is None:
         return None
     items = tuple(Anchor(task.number, task.state) for task in tasks)
     return Graph(tasks, groups, items)
 
 
-def _json_tree_is_bounded(value: object) -> bool:
-    """Limit JSON container size, string length and nesting depth.
+def _payload_collections_are_bounded(
+    groups: dict[object, object], tasks: list[object]
+) -> bool:
+    """Check cache graph cardinalities before decoding rows.
 
     Returns
     -------
     bool
-        Whether the tree fits the input limits.
+        Whether both counts fit limits. Two tasks pass at limit two.
     """
-    pending: list[tuple[object, int]] = [(value, 0)]
-    seen = 0
-    while pending:
-        node, depth = pending.pop()
-        seen += 1
-        if seen > MAX_EXPORT_VALUES or depth > MAX_EXPORT_DEPTH:
-            return False
-        children = _json_children(node)
-        size = len(node) if isinstance(node, dict | list) else 0
-        if seen + len(pending) + size > MAX_EXPORT_VALUES:
-            return False
-        pending.extend((child, depth + 1) for child in children)
-    return True
+    return len(groups) <= MAX_GROUPS and len(tasks) <= MAX_GRAPH_TASKS
 
 
-def _json_children(value: object) -> cabc.Iterable[object]:
-    """Visit only children that can occur in a JSON-shaped export.
+def _payload_collections(
+    value: object,
+) -> tuple[dict[object, object], list[object]] | None:
+    """Read task and group containers from one cached graph frame.
 
     Returns
     -------
-    Iterable[object]
-        Nested values or an empty iterable for leaves.
+    tuple or None
+        Group and task rows. Absent ``tasks`` returns None.
     """
-    match value:
-        case dict():
-            return value.values()
-        case list():
-            return value
-        case _:
-            return ()
+    if not isinstance(value, dict):
+        return None
+    raw_groups, raw_tasks = value.get("groups"), value.get("tasks")
+    if not isinstance(raw_groups, dict) or not isinstance(raw_tasks, list):
+        return None
+    return (
+        typ.cast("dict[object, object]", raw_groups),
+        typ.cast("list[object]", raw_tasks),
+    )
 
 
 def _payload_tasks(raw: list[object]) -> tuple[RoadmapVertex, ...] | None:
@@ -128,7 +86,19 @@ def _payload_tasks(raw: list[object]) -> tuple[RoadmapVertex, ...] | None:
     if any(task is None for task in parsed):
         return None
     tasks = typ.cast("tuple[RoadmapVertex, ...]", parsed)
-    return tasks if len({task.number for task in tasks}) == len(tasks) else None
+    return tasks if _task_numbers_are_unique(tasks) else None
+
+
+def _task_numbers_are_unique(tasks: tuple[RoadmapVertex, ...]) -> bool:
+    """Reject duplicate identities before a cache graph is exposed.
+
+    Returns
+    -------
+    bool
+        Whether task numbers are unique. Duplicate ``1`` rows fail.
+
+    """
+    return len({task.number for task in tasks}) == len(tasks)
 
 
 def _payload_task(value: object) -> RoadmapVertex | None:
@@ -139,22 +109,52 @@ def _payload_task(value: object) -> RoadmapVertex | None:
     RoadmapVertex or None
         Parsed vertex, or None when any field is invalid.
     """
+    fields = _payload_task_fields(value)
+    if fields is None:
+        return None
+    number, state, requires, external = fields
+    selectors = _payload_selectors(typ.cast("list[object]", external))
+    if selectors is None:
+        return None
+    return RoadmapVertex(
+        typ.cast("str", number),
+        typ.cast("typ.Literal['open', 'done']", state),
+        tuple(typ.cast("list[str]", requires)),
+        selectors,
+    )
+
+
+def _payload_selectors(rows: list[object]) -> tuple[ExternalSelector, ...] | None:
+    """Decode external dependency rows as one all-valid collection.
+
+    Returns
+    -------
+    tuple[ExternalSelector, ...] or None
+        Valid selectors. An empty row list returns an empty tuple.
+    """
+    selectors = tuple(_selector(item) for item in rows)
+    if any(selector is None for selector in selectors):
+        return None
+    return typ.cast("tuple[ExternalSelector, ...]", selectors)
+
+
+def _payload_task_fields(
+    value: object,
+) -> tuple[object, object, object, object] | None:
+    """Read one cached row only when all task fields satisfy graph bounds.
+
+    Returns
+    -------
+    tuple or None
+        Four task fields. A row without ``number`` returns None.
+    """
     if not isinstance(value, dict):
         return None
     number, state = value.get("number"), value.get("state")
     requires, external = value.get("requires"), value.get("external_requires")
     if not _task_fields_are_bounded(number, state, requires, external):
         return None
-    external_rows = typ.cast("list[object]", external)
-    selectors = tuple(_selector(item) for item in external_rows)
-    if any(selector is None for selector in selectors):
-        return None
-    return RoadmapVertex(
-        typ.cast("str", number),
-        typ.cast("typ.Literal['open', 'done']", state),
-        tuple(typ.cast("list[str]", requires)),
-        typ.cast("tuple[ExternalSelector, ...]", selectors),
-    )
+    return number, state, requires, external
 
 
 def _task_fields_are_bounded(
@@ -167,11 +167,22 @@ def _task_fields_are_bounded(
     bool
         Whether every identity, dependency and state value is bounded.
     """
-    valid_identity = isinstance(number, str) and len(number) <= MAX_ANCHOR_LENGTH
+    valid_identity = _bounded_anchor(number)
     valid_state = isinstance(state, str) and state in {"open", "done"}
     valid_requires = _anchor_list_is_bounded(requires)
     valid_external = isinstance(external, list) and len(external) <= MAX_GRAPH_EDGES
     return valid_identity and valid_state and valid_requires and valid_external
+
+
+def _bounded_anchor(value: object) -> typ.TypeGuard[str]:
+    """Validate a cached identifier before using it as a graph key.
+
+    Returns
+    -------
+    bool
+        Whether the identifier is text within the anchor limit.
+    """
+    return isinstance(value, str) and len(value) <= MAX_ANCHOR_LENGTH
 
 
 def _anchor_list_is_bounded(value: object) -> bool:
@@ -182,9 +193,7 @@ def _anchor_list_is_bounded(value: object) -> bool:
     bool
         Whether every anchor fits the local identifier limit.
     """
-    return isinstance(value, list) and all(
-        isinstance(anchor, str) and len(anchor) <= MAX_ANCHOR_LENGTH for anchor in value
-    )
+    return isinstance(value, list) and all(_bounded_anchor(anchor) for anchor in value)
 
 
 def _selector(value: object) -> ExternalSelector | None:
@@ -216,8 +225,8 @@ def _selector_fields_are_bounded(project: object, start: object, end: object) ->
         Whether all selector values fit their comparison limits.
     """
     valid_project = isinstance(project, str) and 0 < len(project) <= MAX_PROJECT_LENGTH
-    valid_start = isinstance(start, str) and len(start) <= MAX_ANCHOR_LENGTH
-    valid_end = end is None or (isinstance(end, str) and len(end) <= MAX_ANCHOR_LENGTH)
+    valid_start = _bounded_anchor(start)
+    valid_end = end is None or _bounded_anchor(end)
     return valid_project and valid_start and valid_end
 
 
@@ -237,11 +246,32 @@ def _payload_groups(
         members = _valid_members(key, value, known)
         if members is None:
             return None
-        membership_count += len(members)
-        if membership_count > MAX_GROUP_MEMBERSHIPS:
+        membership_count = _add_bounded_payload_group(
+            groups, typ.cast("str", key), members, membership_count
+        )
+        if membership_count is None:
             return None
-        groups[typ.cast("str", key)] = members
     return groups
+
+
+def _add_bounded_payload_group(
+    groups: dict[str, tuple[str, ...]],
+    key: str,
+    members: tuple[str, ...],
+    membership_count: int,
+) -> int | None:
+    """Add one group only while the cumulative membership bound holds.
+
+    Returns
+    -------
+    int or None
+        Updated count. An empty group leaves it unchanged.
+    """
+    membership_count += len(members)
+    if membership_count > MAX_GROUP_MEMBERSHIPS:
+        return None
+    groups[key] = members
+    return membership_count
 
 
 def _valid_members(
@@ -254,25 +284,22 @@ def _valid_members(
     tuple[str, ...] or None
         Valid group members, or None for malformed or duplicate membership.
     """
-    if not isinstance(key, str) or len(key) > MAX_ANCHOR_LENGTH:
+    if not _bounded_anchor(key):
         return None
+    return _known_members(value, known)
+
+
+def _known_members(value: object, known: frozenset[str]) -> tuple[str, ...] | None:
+    """Validate member identities and reject repeated task references.
+
+    Returns
+    -------
+    tuple[str, ...] or None
+        Unique known members. An empty list returns an empty tuple.
+    """
     if not isinstance(value, list) or len(value) > MAX_GRAPH_TASKS:
         return None
     if not all(isinstance(member, str) and member in known for member in value):
         return None
     members = tuple(typ.cast("list[str]", value))
     return members if len(set(members)) == len(members) else None
-
-
-def _list_field(value: object, name: str) -> list[object] | None:
-    """Read one array field from a JSON object without coercion.
-
-    Returns
-    -------
-    list[object] or None
-        The list field or None when the object or field is not an array.
-    """
-    if not isinstance(value, dict):
-        return None
-    field = value.get(name)
-    return typ.cast("list[object]", field) if isinstance(field, list) else None
