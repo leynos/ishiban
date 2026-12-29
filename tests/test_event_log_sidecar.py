@@ -11,7 +11,7 @@ import pytest
 import sqlalchemy as sa
 from diagnostic_assertions import is_allowed_warning
 from falcon import testing
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, ProgrammingError
 from storage_support import EventOptions, envelope, ingest_creations, opened_store
 
 from ishiban import collector_log, diagnostics
@@ -22,6 +22,7 @@ from ishiban.domain import CatalogueEntry, ObservedSession
 from ishiban.event_log import LogIndexError, LogQuery, LogUnavailableError
 from ishiban.storage import Store, event_log
 from ishiban.storage.database import create_read_only_engine
+from ishiban.storage.event_log_reader import LogReader
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -115,6 +116,36 @@ async def test_a_corrupt_index_is_unavailable(tmp_path: Path) -> None:
     async with opened_store(tmp_path) as store:
         path = tmp_path / "ishiban.sqlite3.log.sqlite3"
         path.write_bytes(b"not a database" * 100)
+        await _refused(store)
+
+
+@pytest.mark.asyncio
+async def test_an_unrelated_database_error_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only storage failures that make the sidecar unreadable become 503s."""
+    async with opened_store(tmp_path) as store:
+        await store.log.writer.collect_batch()
+        error = ProgrammingError("SELECT invalid", {}, RuntimeError("bad query"))
+        monkeypatch.setattr(LogReader, "_read", mock.AsyncMock(side_effect=error))
+        with pytest.raises(ProgrammingError) as raised:
+            await store.log.reader.page(LogQuery())
+    assert raised.value is error, (
+        "Preserve database errors unrelated to sidecar availability."
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_locked_index_is_unavailable_and_retryable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A SQLite busy result maps to the retryable API response."""
+    async with opened_store(tmp_path) as store:
+        await store.log.writer.collect_batch()
+        cause = sqlite3.OperationalError("database is locked")
+        cause.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        error = OperationalError("SELECT", {}, cause)
+        monkeypatch.setattr(LogReader, "_read", mock.AsyncMock(side_effect=error))
         await _refused(store)
 
 
@@ -344,4 +375,18 @@ async def test_the_worker_reports_failure_recovery_and_backfill(
     ], "Report recovery and the first backfill once each."
     assert "ishiban.collector_log" in diagnostics.known_logger_names(), (
         "The level policy must name the logger."
+    )
+
+
+def test_a_failure_without_a_cause_uses_the_exception_category(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A cause-less index error still has a bounded diagnostic class."""
+    logger = mock.Mock()
+    monkeypatch.setattr(collector_log, "_LOGGER", logger)
+    tally = collector_log._Tally()
+    tally.failed(LogIndexError(5, 6), retry=0)
+    logger.warning.assert_called_once_with(
+        "operation=event_log.index outcome=unavailable error_class=Exception "
+        "after=5 journal_id=6 attempt=1 failures=1 retry_seconds=0"
     )

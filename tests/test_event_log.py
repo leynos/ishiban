@@ -154,9 +154,25 @@ async def test_local_log(tmp_path: Path) -> None:
         for query in ("config=b", "repository=b", "q=OR", "q=***"):
             empty = await client.get(f"{url}?{query}")
             assert not empty.json["entries"], "Filters must never broaden a search."
-        for query in ("before=-1", "before=x", "q=" + "a" * 257):
+        for query in ("before=-1", "before=x"):
             invalid = await client.get(f"{url}?{query}")
             assert invalid.status_code == 400, "Malformed pages must fail closed."
+
+
+@pytest.mark.parametrize("filter_name", ["repository", "config", "q"])
+@pytest.mark.asyncio
+async def test_oversized_filter_is_rejected(
+    tmp_path: Path, *, filter_name: str
+) -> None:
+    """Reject every literal filter above its public length bound."""
+    async with (
+        opened_store(tmp_path) as store,
+        testing.ASGIConductor(create_app(store)) as client,
+    ):
+        response = await client.get(
+            "/api/v1/event-log", params={filter_name: "a" * 257}
+        )
+    assert response.status_code == 400, f"Reject an oversized {filter_name} filter."
 
 
 @pytest.mark.parametrize(
