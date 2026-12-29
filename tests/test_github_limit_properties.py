@@ -18,32 +18,37 @@ from ishiban.github_pr import read_pull_requests
 
 @pytest.mark.asyncio
 @given(
-    count=st.integers(1, 200),
-    offset=st.integers(0, 4),
-    signal=st.sampled_from(["refused", "partial", "ordinary"]),
+    script=st.lists(
+        st.sampled_from(["success", "ordinary", "refused", "partial"]),
+        min_size=1,
+        max_size=5,
+    ),
+    final_size=st.integers(1, 40),
 )
+@example(script=["success", "ordinary", "partial", "success"], final_size=1)
+@example(script=["ordinary", "refused", "success"], final_size=40)
 async def test_a_refusal_cuts_off_the_remaining_batches(
-    count: int, offset: int, signal: str
+    script: list[str], final_size: int
 ) -> None:
-    """Keep one alias per successful batch, independent of the refusal position."""
+    """An earlier timeout must not hide the first refusal or change its position."""
+    count = (len(script) - 1) * 40 + final_size
     urls = [f"https://github.com/example/project/pull/{n + 1}" for n in range(count)]
-    starts = urls[::40]
-    position = offset % len(starts)
-    transport = scripted_batches(len(starts), position, signal)
+    transport = scripted_batches(script)
     result = await read_pull_requests(urls, transport=transport)
-    if signal == "ordinary":
-        expected = starts[:position] + starts[position + 1 :]
-        assert transport.await_count == len(starts), (
-            "Ordinary failures allow later calls."
-        )
+    expected = []
+    for index, signal in enumerate(script):
+        if signal in {"success", "partial"}:
+            expected.append(urls[index * 40])
+        if signal in {"refused", "partial"}:
+            assert result.failure == "rate_limited", "A limit supersedes a timeout."
+            assert result.is_partial, "A refused lookup is incomplete."
+            assert transport.await_count == index + 1, "Stop at the first refusal."
+            break
     else:
-        expected = starts[: position + int(signal == "partial")]
-        assert result.failure == "rate_limited", (
-            "Report a refusal even with partial data."
-        )
-        assert transport.await_count == position + 1, "Stop at the first limit."
-    assert result.is_partial, "The affected lookup is incomplete."
-    assert list(result.records) == expected, "Retain only accessible aliases in order."
+        assert transport.await_count == len(script), "Only a refusal stops later calls."
+    assert list(result.records) == expected, (
+        "Keep every usable alias through the refusal."
+    )
 
 
 @given(

@@ -54,22 +54,20 @@ def raising_lookup(error: BaseException) -> PullRequestLookup:
     return lookup
 
 
-def scripted_batches(count: int, position: int, signal: str) -> mock.AsyncMock:
-    """Return one usable alias per batch with one scripted exception or partial.
+def scripted_batches(script: list[str]) -> mock.AsyncMock:
+    """Return one usable alias per successful or partially refused PR batch.
 
     Returns
     -------
     mock.AsyncMock
-        For example, ``scripted_batches(3, 1, "refused")`` refuses batch two.
+        For example, ``scripted_batches(["success", "refused"])`` refuses batch two.
     """
     repo = GitHubRepository(pull_request=GitHubPR("Kept", "OPEN", is_draft=False))
     success = GitHubResult(data={"p0": repo})
     outcomes = {
+        "success": (success, 0),
         "refused": GitHubRateLimitError("limited", retry_after_seconds=300),
         "partial": (GitHubResult(data={"p0": repo}, partial_failure="rate_limited"), 1),
         "ordinary": TimeoutError("deadline"),
     }
-    replies = [
-        outcomes[signal] if i == position else (success, 0) for i in range(count)
-    ]
-    return mock.AsyncMock(side_effect=replies)
+    return mock.AsyncMock(side_effect=[outcomes[signal] for signal in script])
