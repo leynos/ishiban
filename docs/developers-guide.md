@@ -568,8 +568,8 @@ activity supplies the task's capabilities and navigation. `family_destination`
 checks both members before building a link from their external IDs. It uses the
 legacy ID route only for older projections without any provider fields.
 
-At the MCP cutover in #120, check parity for snapshot and replay identity,
-supported actions, source diagnostics, freshness and inspector outcomes.
+Check MCP parity for snapshot and replay identity, supported actions, source
+diagnostics, freshness and inspector outcomes.
 
 ## Durable session ownership
 
@@ -1132,15 +1132,10 @@ that branch, `tests/test_source_read_lifecycle.py` checks isolation and
 `tests/test_source_supervision_limits.py` verifies cancellation, suspension and
 a single restart on readiness.
 
-The Model Context Protocol (MCP) cutover in
-[issue #120](https://github.com/leynos/ishiban/issues/120) remains open as of
-20 December 2026. The route inventory in `ishiban/api.py` exposes session reads
-through HTTP. Its `/api/v1/events` stream serves board updates. There is no MCP
-endpoint or tool registry on this branch, so the post-cutover parity test
-requirement does not yet apply. At cutover, reconcile the integration head with
-the capability inventory and test parity for owner selection, unavailable reads
-and stale results. After cutover, update MCP behaviour, documentation and
-parity tests in the same pull request as each capability change.
+The Model Context Protocol (MCP) adapter uses the same owner selection,
+unavailable outcomes and stale result checks. Keep the browser event stream and
+[MCP capability matrix](mcp-capabilities.md)
+aligned at integration.
 
 The command boundary records `operation=session_binding.reserve` and
 `category=identity_conflict`. Compare `workspace_tag`, `provider_tag`,
@@ -5459,3 +5454,52 @@ share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The
 roadmap actions button uses the same trigger. The roadmap owns the
 `@radix-ui/react-toast` provider so clipboard feedback survives menu dismissal
 and clears when the document changes.
+
+## Extend MCP and the browser together
+
+Every operator capability must ship with its Model Context Protocol (MCP)
+equivalent in the same pull request. See the
+[capability matrix](mcp-capabilities.md) and
+[ADR 0022](adrs/adr-0022-local-mcp.md). For an addition, change or removal,
+update both adapters, the schema, the matrix, the users' guide and matching
+behavioural tests. Record a reason for each presentation-only classification or
+deliberate exception and seek maintainer review.
+
+Start at the application operation. Bind its dependencies once in `create_app`.
+Use `Tool` for named operations with closed JSON input schemas and asynchronous
+handlers. Signal expected rejections with `ToolError` and a safe explanation.
+Keep protocol objects inside `mcp_transport`. Test browser and MCP output
+against the same fixture and exercise rejected requests, including races for
+writes. Refer to the applicable test file in the matrix.
+
+The ordinary pytest suite in continuous integration (CI) runs
+`tests/test_mcp_contract.py`. It compares registered paths and discovered tools
+with the matrix, calls every tool with invalid input and checks schema, write
+classification and source snapshots. Even a browser-only edit may need review.
+Run the test first without updating snapshots. Inspect the changed sources and
+mappings, then run the following after adding behaviour coverage.
+
+```sh
+uv run pytest tests/test_mcp_contract.py --snapshot-update
+git diff -- tests/__snapshots__/test_mcp_contract.ambr
+uv run pytest tests/test_mcp*.py
+```
+
+Review contract changes again after a rebase. A digest identifies an edit for
+review. The behavioural tests establish its meaning.
+
+Both Studio adapters validate roadmap selections through
+`studio_roadmap_selection`. Use `RoadmapPromptService` for local bank reads,
+previews and revision-checked saves. Its methods run off the event loop. Keep
+the configuration directory in the composition root and pass the same file
+store to both adapters. Use `session_inspection` and `session_batch` for shared
+owner reads, PR title refreshes and bounded task lifetimes. Keep JSON framing
+in adapters. Both interfaces report shared default-branch cache failures through
+`ishiban.session_inspection`.
+
+Use `roadmap_portfolio` to resolve numbered tasks and inclusive source ranges.
+Use `roadmap_unlocks` for the pure scoring rules. The MCP adapter validates
+revision choices and gathers evidence through Studio. Never infer completion
+from an ambiguous repository name or a missing graph. The portfolio tests
+generate cached evidence through the same picker as the browser and check both
+the selected release and the default branch.

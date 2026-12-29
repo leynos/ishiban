@@ -5,16 +5,13 @@ and the exporter. The browser part drives the real revision picker against the
 real route on a loopback port, so no test writes a response frame by hand.
 """
 
-import asyncio
 import contextlib
 import json
-import socket
 import typing as typ
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
-import uvicorn
 from bun_test_capture import capture_bun_test_output
 from falcon import asgi, testing
 from studio_support import app_transport, linked_reader
@@ -25,6 +22,7 @@ from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_service import StudioService
 from tests import studio_roadmap_support as support
+from tests.loopback_support import served
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -138,27 +136,6 @@ async def _studio_app(
         await service.close()
 
 
-@contextlib.asynccontextmanager
-async def _served(app: asgi.App) -> cabc.AsyncIterator[str]:
-    """Serve the application on a free loopback port.
-
-    Yields
-    ------
-    str
-        The origin, for example ``http://127.0.0.1:43125``.
-    """
-    with socket.create_server(("127.0.0.1", 0)) as listener:
-        config = uvicorn.Config(app, lifespan="off", log_config=None)
-        server = uvicorn.Server(config)
-        serving = asyncio.create_task(server.serve(sockets=[listener]))
-        try:
-            # A bound listener queues requests until the server accepts them.
-            yield f"http://127.0.0.1:{listener.getsockname()[1]}"
-        finally:
-            server.should_exit = True
-            await serving
-
-
 @pytest.mark.asyncio
 async def test_route_carries_each_revision_to_github(tmp_path: pathlib.Path) -> None:
     """Each revision selects its own ref, and its copy answers for no other.
@@ -202,7 +179,10 @@ async def test_browser_applies_the_revision_that_the_server_read(
 ) -> None:
     """The picker's request changes completion in both views from real responses."""
     github = _GitHub()
-    async with _studio_app(tmp_path, github) as app, _served(app) as origin:
+    async with (
+        _studio_app(tmp_path, github) as app,
+        served(app, lifespan="off") as origin,
+    ):
         monkeypatch.setenv("ISHIBAN_REVISION_SERVER", origin)
         captured = json.loads(
             await capture_bun_test_output(

@@ -24,16 +24,26 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
 
-def mount_activity(app: asgi.App, store: Store, readers: SessionReads) -> None:
+def mount_activity(
+    app: asgi.App, store: Store, readers: SessionReads
+) -> activity_resolution.ActivityResolver[session_queries.CapturedProjection]:
     """Bind activity reads and sidecar writes once for all HTTP routes.
 
     For example, both GET aliases use the same workspace as the batch route.
+    Return the bound resolver so other driving adapters can share its cache,
+    owner reads and guarded writes without constructing a parallel binding.
+
+    Returns
+    -------
+    ActivityResolver[CapturedProjection]
+        The same resolver installed into all three HTTP routes.
     """
     resolver = activity_resolver(store, readers)
     resource = SessionActivityResource(resolver)
     app.add_route("/api/v1/sessions/{session_id}/activity", resource)
     app.add_route("/api/v1/session-activity", resource)
     app.add_route("/api/v1/sessions/activity", BatchSessionActivityResource(resolver))
+    return resolver
 
 
 def _activity_session_id(req: asgi.Request, session_id: str | None) -> str:

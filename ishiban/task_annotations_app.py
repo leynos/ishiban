@@ -31,6 +31,9 @@ class TaskAnnotationCommand:
 
     task_id: str
     edit: TaskAnnotationEdit
+    precondition: cabc.Callable[[], cabc.Awaitable[None]] | None = dc.field(
+        default=None, kw_only=True
+    )
 
 
 class TaskAnnotationCoordinator:
@@ -131,6 +134,8 @@ async def commit_task_annotation(
     if projection is None:
         raise TaskAnnotationNotFoundError
     async with coordinator.commit_scope():
+        if commit.precondition is not None:
+            await commit.precondition()
         saved, revision = await store.annotations.save(commit.task_id, commit.edit)
         publisher.publish_committed(
             workspace_id=store.workspace_id,

@@ -50,6 +50,7 @@ _ALLOWED = {
     | {"enum", "hashlib", "json", "msgspec", "pathlib", "re"},
     "roadmap_resolution": _RECORDS | {"enum", "ishiban.roadmap_collection"},
     "roadmap_summary": _RECORDS | {"itertools", "re"},
+    "roadmap_unlocks": {"collections", "dataclasses", "typing"},
     "session_identity": {"re"},
     "session_read_ports": _DOMAIN | {"ishiban.session_registry"},
     "session_registry": _DOMAIN,

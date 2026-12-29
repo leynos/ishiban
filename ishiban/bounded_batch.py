@@ -1,6 +1,5 @@
 """Share bounded session-list requests and owned NDJSON response waiters."""
 
-import asyncio
 import typing as typ
 
 import falcon
@@ -8,15 +7,17 @@ import msgspec
 from falcon import asgi
 
 from ishiban.request_body import read_bounded_body
+from ishiban.session_batch import completed_results, start_results
 from ishiban.session_identity import is_safe_session_id
+from ishiban.session_inspection import MAX_ACTIVITY_FRAME_BYTES as MAX_FRAME_BYTES
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 MAX_BATCH_BODY_BYTES = 8_192
 MAX_BATCH_SESSIONS = 8
-MAX_FRAME_BYTES = 1_048_576
 MAX_BATCH_BODY_ERROR = "The activity request body exceeds 8,192 bytes."
+__all__ = ["completed_results", "decode_session_ids", "prepare_batch", "start_results"]
 
 
 class _BatchRequest(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
@@ -86,35 +87,3 @@ async def prepare_batch(
     resp.content_type = "application/x-ndjson"
     resp.set_header("X-Accel-Buffering", "no")
     return session_ids
-
-
-def start_results[Result](
-    candidates: cabc.Iterable[str],
-    resolve_one: cabc.Callable[[str], cabc.Coroutine[object, object, Result]],
-) -> list[asyncio.Task[Result]]:
-    """Start member waiters before emitting immediately available frames.
-
-    For example, a cached activity frame can yield while cold reads start.
-
-    Returns
-    -------
-    list[asyncio.Task[Result]]
-        Tasks owned by this response stream until explicitly reaped.
-    """
-    return [asyncio.create_task(resolve_one(session_id)) for session_id in candidates]
-
-
-async def completed_results[Result](
-    tasks: list[asyncio.Task[Result]],
-) -> cabc.AsyncGenerator[Result]:
-    """Yield results as member waiters complete.
-
-    For example, one slow Lody child does not delay a successful sibling.
-
-    Yields
-    ------
-    Result
-        Each independently completed member result.
-    """
-    for completed in asyncio.as_completed(tasks):
-        yield await completed

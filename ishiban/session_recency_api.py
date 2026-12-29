@@ -16,12 +16,11 @@ from ishiban.bounded_batch import (
 )
 from ishiban.domain import StorageUnavailableError
 from ishiban.history_time import MAX_TIMESTAMP_CHARS
-from ishiban.storage.collector_boundary import storage_call
+from ishiban.session_inspection import resolve_recency
 from ishiban.task_ownership import cancel_and_reap
 
 MAX_SQLITE_EVENT_ID = 9_223_372_036_854_775_807
 LOGGER = diagnostics.get_logger(__name__)
-
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -107,27 +106,14 @@ class SessionRecencyResource:
         bytes
             A scoped outcome that echoes the read execution watermark.
         """
-        basis = 0
-        identity = (self.reader.queries.workspace_id, session_id)
         try:
-            projection = await self.reader.queries.projection(session_id)
-            if projection is None:
-                return _frame(identity, basis, "unavailable")
-            result = await storage_call(
-                self.reader.lookup(
-                    session_id, projection, lambda ports: ports.recency, show=True
-                )
-            )
-            basis = result.basis
-            metadata = result.value
+            frame = await resolve_recency(self.reader, session_id)
         except StorageUnavailableError:
             LOGGER.warning("Session recency unavailable category=storage")
-            metadata = None
-        if metadata is None:
-            return _frame(identity, basis, "unavailable")
-        return _frame(
-            identity,
-            basis,
-            "available",
-            metadata.latest_history_at,
-        )
+            frame = {
+                "workspaceId": self.reader.queries.workspace_id,
+                "sessionId": session_id,
+                "lastActivityEventId": 0,
+                "outcome": "unavailable",
+            }
+        return msgspec.json.encode(frame) + b"\n"

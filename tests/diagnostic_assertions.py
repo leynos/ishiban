@@ -47,6 +47,9 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.session_show": frozenset({
         "Lody metadata unavailable category=negative",
     }),
+    "ishiban.mcp_sessions_ops": frozenset({
+        "Session recency unavailable category=storage",
+    }),
     "ishiban.session_recency_api": frozenset({
         "Session recency unavailable category=storage",
     }),
@@ -75,7 +78,7 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Shared default branches unavailable category=storage",
         "Shared default branches not saved category=storage",
     }),
-    "ishiban.inspector_api": frozenset({
+    "ishiban.session_inspection": frozenset({
         "PR target defaults unavailable category=storage",
     }),
     "ishiban.background_tasks": frozenset({

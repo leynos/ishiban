@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Local MCP adapter](adrs/adr-0022-local-mcp.md) records the shared worker
+  and [capability matrix](mcp-capabilities.md).
+
 - [Session execution and placement](session-execution-design.md) proposes
   separate authority for future workload creation and control.
 

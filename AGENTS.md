@@ -375,3 +375,16 @@ Additional docs:
 
 These practices help maintain a high-quality codebase and facilitate
 collaboration.
+
+## Model Context Protocol parity
+
+Every pull request adding, changing or removing an operator capability must
+update the corresponding Model Context Protocol (MCP) operation, schema,
+[capability matrix](docs/mcp-capabilities.md), users' guide and executable
+parity tests in the same change. This includes new UI actions, HTTP routes,
+event fields, local writes, failure modes and scope checks. Keep both adapters
+on the same application ports. Reconcile the matrix after restacking.
+
+Document why any presentation-only change or deliberate exception has no MCP
+operation and obtain maintainer review. Inspect the contract snapshot diff
+before accepting it. See the [developers' guide](docs/developers-guide.md).
