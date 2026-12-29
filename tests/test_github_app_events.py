@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import json
 import logging
 import typing as typ
 from unittest import mock
@@ -12,10 +11,9 @@ import pytest
 from diagnostic_assertions import is_allowed_warning
 from hypothesis import given
 from hypothesis import strategies as st
-from test_github_pr_support import make_mock_app_client
+from test_github_pr_support import make_mock_app_client, make_mock_app_reader
 
 from ishiban import github_app_diagnostics
-from ishiban.github_app_batch import decode_group_result
 from ishiban.github_app_config import GitHubAppError
 from ishiban.github_app_diagnostics import MAX_LOGGED_COUNT, log_rate_limit
 
@@ -157,17 +155,25 @@ async def test_rate_limit_records_the_wait_and_quota(
 
 
 @pytest.mark.parametrize("data", [{}, {"p0": {"pullRequest": None}}])
-def test_spent_graphql_quota_is_recorded_with_or_without_data(
+@pytest.mark.asyncio
+async def test_spent_graphql_quota_is_recorded_with_or_without_data(
     caplog: pytest.LogCaptureFixture, data: dict[str, object]
 ) -> None:
     """GitHub reports a spent GraphQL quota inside a successful response."""
-    body = json.dumps({"data": data, "errors": [{"message": "private detail"}]})
+    reader = make_mock_app_reader(
+        lambda _: httpx2.Response(
+            200,
+            headers={"X-RateLimit-Remaining": "0"},
+            json={"data": data, "errors": [{"message": "private detail"}]},
+        )
+    )
     with (
         caplog.at_level(logging.DEBUG, logger=LOGGER_NAME),
         contextlib.nullcontext() if data else pytest.raises(GitHubAppError),
     ):
-        decode_group_result(body.encode(), remaining=0)
-    assert _checked_records(caplog) == [
+        await reader(["https://github.com/example/project/pull/1"])
+    records = _checked_records(caplog)
+    assert [row for row in records if "event=rate_limited" in row[1]] == [
         (
             logging.WARNING,
             (

@@ -18,7 +18,10 @@ if typ.TYPE_CHECKING:
 
 @contextlib.contextmanager
 def simulated_app(
-    directory: pathlib.Path, owners: dict[str, int]
+    directory: pathlib.Path,
+    owners: dict[str, int],
+    *,
+    rate_limit_after_requests: int | None = None,
 ) -> cabc.Iterator[str]:
     """Run a seeded GitHub App, for example with one installation per owner.
 
@@ -34,6 +37,7 @@ def simulated_app(
         ],
         "issue": studio_issue(),
         "expires": fixtures.future_expires_iso(),
+        "rateLimitAfterRequests": rate_limit_after_requests,
     }
     script = pathlib.Path(__file__).with_name("github-app-scenario.ts")
     process, port = start_sim_script(seed, directory, script)

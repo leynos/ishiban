@@ -23,7 +23,7 @@ from ishiban.github_app_config import (
     GitHubNotInstalledError,
     GitHubRateLimitError,
 )
-from ishiban.github_app_diagnostics import failure_category, log_rate_limit
+from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_app_http import GitHubResult
 from ishiban.github_app_limits import pr_quota_refused
 from ishiban.github_query import pr_owner
@@ -156,23 +156,17 @@ def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
     Returns
     -------
     GitHubResult
-        Decoded group result, marked ``rate_limited`` when partial quota errors occur.
-
-    Raises
-    ------
-    GitHubRateLimitError
-        If quota is exhausted and the response returned no accessible data.
+        Decoded group result, marked ``rate_limited`` when quota errors occur.
     """
     decoded = msgspec.json.decode(body, type=GitHubResult)
     if decoded.data and not decoded.errors:
         return decoded
-    if not pr_quota_refused(body, has_errors=bool(decoded.errors), remaining=remaining):
-        return decoded
-    log_rate_limit(retry_after_seconds=None, remaining=remaining)
-    if not decoded.data:
-        msg = "GitHub installation GraphQL request rate limited."
-        raise GitHubRateLimitError(msg, retry_after_seconds=None)
-    return msgspec.structs.replace(decoded, partial_failure="rate_limited")
+    # Decode error fields only for classification. GitHubResult deliberately
+    # discards them so private messages cannot follow the retained aliases.
+    payload = msgspec.json.decode(body)
+    if pr_quota_refused(payload, has_errors=bool(decoded.errors), remaining=remaining):
+        return msgspec.structs.replace(decoded, partial_failure="rate_limited")
+    return decoded
 
 
 def partial_failure_reason(

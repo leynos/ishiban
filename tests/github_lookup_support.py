@@ -2,7 +2,10 @@
 
 import asyncio
 import typing as typ
+from unittest import mock
 
+from ishiban.github_app_config import GitHubRateLimitError
+from ishiban.github_app_http import GitHubPR, GitHubRepository, GitHubResult
 from ishiban.github_pr import PullRequestLookupResult
 
 if typ.TYPE_CHECKING:
@@ -49,3 +52,24 @@ def raising_lookup(error: BaseException) -> PullRequestLookup:
         raise error
 
     return lookup
+
+
+def scripted_batches(count: int, position: int, signal: str) -> mock.AsyncMock:
+    """Return one usable alias per batch with one scripted exception or partial.
+
+    Returns
+    -------
+    mock.AsyncMock
+        For example, ``scripted_batches(3, 1, "refused")`` refuses batch two.
+    """
+    repo = GitHubRepository(pull_request=GitHubPR("Kept", "OPEN", is_draft=False))
+    success = GitHubResult(data={"p0": repo})
+    outcomes = {
+        "refused": GitHubRateLimitError("limited", retry_after_seconds=300),
+        "partial": (GitHubResult(data={"p0": repo}, partial_failure="rate_limited"), 1),
+        "ordinary": TimeoutError("deadline"),
+    }
+    replies = [
+        outcomes[signal] if i == position else (success, 0) for i in range(count)
+    ]
+    return mock.AsyncMock(side_effect=replies)
