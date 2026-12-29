@@ -226,3 +226,20 @@ class ScriptedExporter:
             return ExportOutcome(None, is_final=False)
         document = {"format_version": 2, "phases": [], "built_by": identity.sha256}
         return ExportOutcome(document, is_final=True)
+
+
+def scripted_document(
+    markdown: str = "# Docs", commit: str = FIRST_COMMIT
+) -> mock.AsyncMock:
+    """Script one commit check, one roadmap download and one listing.
+
+    Returns
+    -------
+    mock.AsyncMock
+        A transport that can serve exactly one refresh.
+    """
+    return scripted_github(
+        head_frame(commit),
+        roadmap_frame(markdown),
+        directory_frame(),
+    )
