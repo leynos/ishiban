@@ -39,12 +39,17 @@ function pullRequestFacts(query: string) {
   return {owners, data};
 }
 
+/** Use the same retry delay for the scripted PR and Studio refusals. */
+function rateLimitResponse() {
+  return new Response(null, {status: 429, headers: {'Retry-After': '60'}});
+}
+
 /** Record routing evidence without storing request headers or tokens. */
 function pullRequests(query: string, installation: number) {
   const {owners, data} = pullRequestFacts(query);
   const status = calls.length >= (seed.rateLimitAfterRequests ?? Infinity) ? 429 : 200;
   calls.push({installation, owners: [...owners], status});
-  if (status !== 200) return new Response(null, {status, headers: {'Retry-After': '60'}});
+  if (status === 429) return rateLimitResponse();
   return Response.json({data});
 }
 
@@ -66,7 +71,7 @@ function respond(request: Request) {
 function repositoryResponse(request: Request, route: string) {
   const installation = installationFor(request);
   if (!installation) return new Response(null, {status: 401});
-  if (limited) return new Response(null, {status: 429, headers: {'Retry-After': '60'}});
+  if (limited) return rateLimitResponse();
   if (route === 'GET /repos/leynos/ishiban/issues') return Response.json([], {headers: {ETag: 'W/"bdd"'}});
   if (route !== 'POST /graphql') return new Response(null, {status: 404});
   return graphqlResponse(request, installation.id);
