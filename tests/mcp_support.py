@@ -13,6 +13,43 @@ from ishiban.mcp_transport import BOARD
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+
+class BlockBoardInvalidation:
+    """Hold one board invalidation send until the transport deadline fires."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        """Retain an application and expose send-entry and cancellation events."""
+        self.app = app
+        self.entered = asyncio.Event()
+        self.cancelled = asyncio.Event()
+        self.blocked = False
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Block a resource notification on its GET stream and pass other sends."""
+
+        async def guarded_send(message: Message) -> None:
+            body = message.get("body", b"")
+            is_board_notification = (
+                scope["type"] == "http"
+                and scope["path"] == "/mcp"
+                and scope["method"] == "GET"
+                and b"notifications/resources/updated" in body
+                and not self.blocked
+            )
+            if is_board_notification:
+                self.blocked = True
+                self.entered.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    self.cancelled.set()
+                    raise
+            await send(message)
+
+        await self.app(scope, receive, guarded_send)
+
 
 @contextlib.asynccontextmanager
 async def client_at(

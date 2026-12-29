@@ -93,6 +93,34 @@ def _filter(data: Frame, args: Frame) -> Frame:
     }
 
 
+def visible_directory_sessions(sessions: list[Frame], args: Frame) -> list[Frame]:
+    """Match the viewer directory, then apply its newest-first ordering.
+
+    Removed sessions are excluded even when archived sessions are requested.
+    Python's stable sort preserves the snapshot's session-ID order for equal
+    event revisions, matching the browser's stable ``toSorted`` operation.
+
+    Returns
+    -------
+    list[Frame]
+        Every matching visible session, ordered by descending ``lastEventId``.
+    """
+    keys = ("repoFullName", "title", "branchName", "sessionId")
+    needle = str(args.get("q", "")).lower()
+    matches = [
+        row
+        for row in sessions
+        if not row.get("removed")
+        and (args.get("includeArchived") or not row.get("archived"))
+        and needle in " ".join(str(row.get(key) or "") for key in keys).lower()
+    ]
+    return sorted(
+        matches,
+        key=lambda row: typ.cast("int", row["lastEventId"]),
+        reverse=True,
+    )
+
+
 def family_tool(snapshot: cabc.Callable[[], cabc.Awaitable[Frame]]) -> Tool:
     """Expose board filtering independently of the viewer directory.
 

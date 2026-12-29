@@ -1533,9 +1533,17 @@ does not run it. No operation sends chat, starts a session or edits GitHub.
 See the [Python SDK example](mcp-capabilities.md#python-client-example) for a
 full subscribe, read and edit cycle. To search the board, call `board_families`
 with a literal `q` and optional `provider`, `activity` and `includeArchived`
-controls. Use `roadmap_portfolio` with `workspaceId` and `repository` to rank
-work from the selected roadmap and linked evidence. Use `upstreamRevisions` to
-pin upstream projects to main or a release.
+controls.
+
+For the Session Viewer directory, call `session_search`. It excludes removed
+sessions and hides archived sessions unless `includeArchived` is true. The
+literal, case-insensitive query `q` searches repository, title, branch and
+session ID. The result includes the total match count and up to 200 sessions in
+descending order of `lastEventId`. Narrow the search to find older matches.
+
+Use `roadmap_portfolio` with `workspaceId` and `repository` to rank work from
+the selected roadmap and linked evidence. Use `upstreamRevisions` to pin
+upstream projects to main or a release.
 
 A notification on the server-sent events (SSE) stream means that one or more
 changes are available. To replay, call `board_changes` with `workspaceId`,

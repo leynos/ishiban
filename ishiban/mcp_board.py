@@ -13,6 +13,7 @@ from ishiban.event_log import LogQuery, LogUnavailableError
 from ishiban.log_frame import log_frame
 from ishiban.mcp_contract import Frame, Tool, ToolError
 from ishiban.mcp_contract import board_schema as schema
+from ishiban.mcp_families import visible_directory_sessions
 from ishiban.session_identity import is_safe_session_id
 from ishiban.task_annotation_policy import (
     MAX_NOTE_CHARS,
@@ -227,14 +228,9 @@ class BoardTools:
             Up to 200 matching sessions and the total match count.
         """
         data = await self.public()
-        needle = str(args.get("q", "")).lower()
-        keys = ("repoFullName", "title", "branchName", "sessionId")
-        matches = [
-            row
-            for row in typ.cast("list[Frame]", data["sessions"])
-            if (args.get("includeArchived") or not row.get("archived"))
-            and needle in " ".join(str(row.get(key) or "") for key in keys).lower()
-        ]
+        matches = visible_directory_sessions(
+            typ.cast("list[Frame]", data["sessions"]), args
+        )
         return {
             "workspaceId": self.store.workspace_id,
             "sessions": matches[:200],

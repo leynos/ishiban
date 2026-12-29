@@ -15,7 +15,7 @@ Table 1. Workspace operations, scopes and parity tests under `tests/`.
 | Board filters                                    | Board search, provider and activity controls                                                      | `board_families`                                                                                                               | Read matching public session families                         | test_mcp_ownership.py |
 | Dashboard download                               | `/.json`                                                                                          | `dashboard_export`                                                                                                             | Read the public export                                        | test_mcp_board.py     |
 | Observation, source, annotation and reset events | `/api/v1/events`                                                                                  | `board_changes`                                                                                                                | Subscribe to `ishiban://board/snapshot` and read replay pages | test_mcp_network.py   |
-| Inspector and directory                          | `/api/v1/sessions/{session_id}`, `/api/v1/session-detail`                                         | `session_detail`, `session_search`                                                                                             | Read one turn page or filter visible metadata                 | test_mcp_board.py     |
+| Inspector and directory                          | `/api/v1/sessions/{session_id}`, `/api/v1/session-detail`                                         | `session_detail`, `session_search`                                                                                             | Read a turn page or the newest 200 visible matches            | test_mcp_board.py     |
 | Activity                                         | `/api/v1/sessions/{session_id}/activity`, `/api/v1/session-activity`, `/api/v1/sessions/activity` | `session_activity`, `session_activity_batch`                                                                                   | Read owner evidence and fill the sidecar                      | test_mcp_sessions.py  |
 | Recency                                          | `/api/v1/sessions/recency`                                                                        | `session_recency_batch`                                                                                                        | Read owner timestamps                                         | test_mcp_sessions.py  |
 | Agent details                                    | `/api/v1/sessions/{session_id}/agent`, `/api/v1/session-agent`                                    | `session_agent`                                                                                                                | Read one selected revision                                    | test_mcp_sessions.py  |
@@ -34,7 +34,22 @@ Table 1. Workspace operations, scopes and parity tests under `tests/`.
 | Prompt templates and project profiles            | `/api/v1/roadmap-prompts`                                                                         | `roadmap_prompt_bank`, `roadmap_prompt_preview`, `roadmap_prompt_save`                                                         | Read, preview and conditionally write local files             | test_mcp_studio.py    |
 | Prompt editor and launch preview                 | Issue and roadmap Studio                                                                          | `studio.compose_issue_prompt`, `studio.compose_roadmap_prompt`, `studio.render_lody_command`                                   | Render supplied text and validate local parent selection      | test_mcp_composer.py  |
 
+## Response contract
+
+The [board response example](mcp-board-response-v1.json) records the JSON types
+and fields that both `board_snapshot` and `/api/v1/snapshot` return for a
+workspace with one newly observed session. Each leaf names its JSON type in
+that example. A `null` label means no evidence was available for the fixture.
+Values such as the branch name can become strings in a populated workspace. The
+[contract test](../tests/test_mcp_contract.py)
+checks both responses against this example. A new shared field requires a
+reviewed change here even if both interfaces already return it.
+
 ## Presentation and client responsibilities
+
+The maintainer approved the following presentation-only scope for version 1 on
+29 December 2026. Revisit the classification if a control gains an operator
+action or exposes new information.
 
 Layout, scrolling, focus, animation, icons, tooltips, graph geometry, clipboard
 access and editor selection are presentation-only. Their underlying facts,

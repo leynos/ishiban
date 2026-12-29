@@ -7,16 +7,19 @@ import httpx2
 import pytest
 
 from ishiban.api import create_app
+from ishiban.domain import ObservedSession
 from ishiban.mcp_commands import command_arguments
 from ishiban.mcp_contract import ToolError
 from tests.loopback_support import served
 from tests.mcp_support import client_at
-from tests.storage_support import ingest_creations, opened_store
+from tests.storage_support import EventOptions, envelope, ingest_creations, opened_store
 
 if typ.TYPE_CHECKING:
     import pathlib
 
     from mcp import ClientSession
+
+    from ishiban.storage import Store
 
 
 @pytest.mark.asyncio
@@ -74,6 +77,67 @@ async def _display_choices(client: ClientSession, origin: str) -> None:
     assert (await client.call_tool("interface_get", {})).structuredContent == wanted, (
         "The updating client sees its own display choices."
     )
+
+
+async def _seed_viewer_directory(store: Store) -> None:
+    """Create 205 ordered sessions, one archived and one removed member."""
+    generation = await store.begin_generation()
+    for number in range(205):
+        session = ObservedSession(
+            session_id=f"s{number:03}",
+            title="Example",
+            archived=number == 204,
+        )
+        event = envelope(number + 1, options=EventOptions(session=session))
+        event.session_id = session.session_id
+        await store.ingest(event, generation)
+    removed = envelope(206, options=EventOptions(event_type="session.removed"))
+    removed.session_id = "s010"
+    await store.ingest(removed, generation)
+
+
+@pytest.mark.asyncio
+async def test_session_search_matches_viewer_order_and_visibility(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Mirror viewer visibility and newest-first order beyond its 200-row cap."""
+    async with opened_store(tmp_path) as store:
+        await _seed_viewer_directory(store)
+        async with (
+            served(create_app(store).with_mcp()) as origin,
+            client_at(origin, asyncio.Event()) as client,
+        ):
+            current = await client.call_tool("session_search", {"q": "EXAMPLE"})
+            archived = await client.call_tool(
+                "session_search", {"q": "EXAMPLE", "includeArchived": True}
+            )
+
+    assert current.structuredContent, "The current directory search returns sessions."
+    current_result = current.structuredContent
+    expected_current = [
+        f"s{number:03}" for number in range(203, -1, -1) if number != 10
+    ][:200]
+    current_ids = [row["sessionId"] for row in current_result["sessions"]]
+    assert current_ids == expected_current, (
+        "Return the newest visible, unarchived sessions before applying the cap."
+    )
+    assert current_result["total"] == 203, "Count all current matching sessions."
+    assert "s010" not in current_ids, "Always hide removed sessions from the viewer."
+    assert "s204" not in current_ids, "Hide archived sessions unless requested."
+
+    assert archived.structuredContent, "The archived directory search returns sessions."
+    archived_result = archived.structuredContent
+    expected_archived = [
+        f"s{number:03}" for number in range(204, -1, -1) if number != 10
+    ][:200]
+    archived_ids = [row["sessionId"] for row in archived_result["sessions"]]
+    assert archived_ids == expected_archived, (
+        "Include archived sessions in newest-first order when requested."
+    )
+    assert archived_result["total"] == 204, (
+        "Count archived matches while still excluding removed sessions."
+    )
+    assert "s010" not in archived_ids, "Archived visibility never reveals removals."
 
 
 @pytest.mark.parametrize(
