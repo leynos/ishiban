@@ -57,7 +57,7 @@ def studio_tools(
             "studio_repositories",
             "List linked repositories and their GitHub access status.",
             STUDIO_REPOSITORIES_SCHEMA,
-            lambda args: _repositories(studio, args),
+            lambda args: _catalogue(studio.get_repositories, args),
         ),
         Tool(
             "studio_issues",
@@ -75,7 +75,7 @@ def studio_tools(
             "studio_lody_catalogues",
             "Read Lody machine, agent, role, project and MCP catalogues.",
             STUDIO_LODY_CATALOGUES_SCHEMA,
-            lambda args: _catalogues(studio, args),
+            lambda args: _catalogue(studio.get_lody_catalogues, args),
         ),
         Tool(
             "studio_roadmap",
@@ -93,21 +93,26 @@ def studio_tools(
     return [*tools, *prompt_tools(bank, workspace_id)]
 
 
-async def _repositories(
-    studio: StudioService, args: dict[str, object]
+class _CatalogueRead(typ.Protocol):
+    """Accept the workspace catalogue reads that share a cache refresh flag."""
+
+    def __call__(self, *, force_refresh: bool) -> cabc.Awaitable[StudioResponse]:
+        """Read repositories or Lody options from the shared service."""
+        ...
+
+
+async def _catalogue(
+    read: _CatalogueRead, args: dict[str, object]
 ) -> dict[str, object]:
-    """Read linked repositories with optional cache refresh.
+    """Fetch a workspace catalogue under the operator's refresh choice.
 
     Returns
     -------
     dict
-        UI repository payload with the application result.
+        The shared payload and freshness metadata.
     """
-    refresh = _optional_bool(args, "refresh", default=False)
-    response = await _studio_call(
-        lambda: studio.get_repositories(force_refresh=refresh)
-    )
-    return _studio_frame(response)
+    refresh = _refresh_requested(args)
+    return _studio_frame(await _studio_call(lambda: read(force_refresh=refresh)))
 
 
 async def _issues(studio: StudioService, args: dict[str, object]) -> dict[str, object]:
@@ -126,7 +131,7 @@ async def _issues(studio: StudioService, args: dict[str, object]) -> dict[str, o
         lambda: studio.get_issues(
             repository=_optional_string(args, "repo"),
             filters=filters,
-            force_refresh=_optional_bool(args, "refresh", default=False),
+            force_refresh=_refresh_requested(args),
         )
     )
     return _studio_frame(response)
@@ -144,26 +149,9 @@ async def _issue_detail(
     """
     repository = required_string(args, "repo")
     number = _positive_integer(args, "number")
-    refresh = _optional_bool(args, "refresh", default=False)
+    refresh = _refresh_requested(args)
     response = await _studio_call(
         lambda: studio.get_issue_detail(repository, number, force_refresh=refresh)
-    )
-    return _studio_frame(response)
-
-
-async def _catalogues(
-    studio: StudioService, args: dict[str, object]
-) -> dict[str, object]:
-    """Read Lody dispatch catalogues and their freshness metadata.
-
-    Returns
-    -------
-    dict
-        Catalogue payload with the application result.
-    """
-    refresh = _optional_bool(args, "refresh", default=False)
-    response = await _studio_call(
-        lambda: studio.get_lody_catalogues(force_refresh=refresh)
     )
     return _studio_frame(response)
 
@@ -178,7 +166,7 @@ async def _roadmap(studio: StudioService, args: dict[str, object]) -> dict[str, 
     """
     repository = required_string(args, "repo")
     revision = _revision(args.get("revision", RoadmapRevision.HEAD))
-    refresh = _optional_bool(args, "refresh", default=False)
+    refresh = _refresh_requested(args)
     read = await _studio_call(
         lambda: studio.get_roadmap(repository, refresh=refresh, revision=revision)
     )
@@ -296,7 +284,7 @@ def _optional_string(args: dict[str, object], name: str) -> str | None:
     return value
 
 
-def _optional_bool(args: dict[str, object], name: str, *, default: bool) -> bool:
+def _refresh_requested(args: dict[str, object]) -> bool:
     """Read an optional boolean field from an MCP request.
 
     Returns
@@ -309,10 +297,11 @@ def _optional_bool(args: dict[str, object], name: str, *, default: bool) -> bool
     ToolError
         If a supplied value is not a boolean.
     """
-    value = args.get(name, default)
-    if not isinstance(value, bool):
-        raise ToolError(HTTPStatus.BAD_REQUEST, f"'{name}' must be a boolean.")
-    return value
+    match args.get("refresh", False):
+        case bool() as refresh:
+            return refresh
+        case _:
+            raise ToolError(HTTPStatus.BAD_REQUEST, "'refresh' must be a boolean.")
 
 
 def _positive_integer(args: dict[str, object], name: str) -> int:

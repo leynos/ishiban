@@ -37,13 +37,25 @@ def _matches(context: Frame, members: list[Frame], args: Frame) -> bool:
     if hidden and not args.get("includeArchived"):
         return False
     provider = args.get("provider")
-    if provider and provider != (context.get("providerInstance") or "Unspecified"):
+    source = context.get("providerInstance") or "Unspecified"
+    if provider and provider != source:
         return False
+    return str(args.get("q", "")).strip().lower() in _search_text(context, members)
+
+
+def _search_text(context: Frame, members: list[Frame]) -> str:
+    """Collect the public fields searched by the family directory.
+
+    Returns
+    -------
+    str
+        Lowercase branch, repository, session IDs and titles.
+    """
     terms = [context.get("repoFullName"), context.get("branchName")]
     for row in members:
         terms.extend((row["sessionId"], row.get("title")))
     text = " ".join(str(value) for value in terms if value is not None)
-    return str(args.get("q", "")).strip().lower() in text.lower()
+    return text.lower()
 
 
 def _filter(data: Frame, args: Frame) -> Frame:

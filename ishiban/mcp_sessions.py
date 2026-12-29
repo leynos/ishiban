@@ -13,7 +13,6 @@ from ishiban.mcp_sessions_details import (
     batch_pull_request_details,
     history_read,
     pull_request_details,
-    refresh_pull_request_details,
 )
 from ishiban.mcp_sessions_ops import (
     MAX_BATCH_SESSIONS,
@@ -108,12 +107,22 @@ def session_tools(bindings: SessionBindings) -> list[Tool]:
     list[Tool]
         The complete bounded session inspection surface.
     """
-    reads = bindings.reads
-    store = bindings.store
-    activity = bindings.activity
-    history = bindings.history
-    conversations = bindings.conversations
-    titles = bindings.titles
+    return [
+        *_activity_tools(bindings),
+        *_metadata_tools(bindings),
+        *_pull_request_tools(bindings),
+        *_history_tools(bindings),
+    ]
+
+
+def _activity_tools(bindings: SessionBindings) -> list[Tool]:
+    """Bind activity reads to the shared resolver.
+
+    Returns
+    -------
+    list[Tool]
+        The single and bounded batch activity tools.
+    """
     return [
         Tool(
             "session_activity",
@@ -127,7 +136,7 @@ def session_tools(bindings: SessionBindings) -> list[Tool]:
                 "required": ["sessionId"],
                 "additionalProperties": False,
             },
-            lambda args: single_activity(activity, args),
+            lambda args: single_activity(bindings.activity, args),
         ),
         Tool(
             "session_activity_batch",
@@ -138,8 +147,20 @@ def session_tools(bindings: SessionBindings) -> list[Tool]:
                 "required": ["sessionIds"],
                 "additionalProperties": False,
             },
-            lambda args: batch_activity(activity, args),
+            lambda args: batch_activity(bindings.activity, args),
         ),
+    ]
+
+
+def _metadata_tools(bindings: SessionBindings) -> list[Tool]:
+    """Bind owner-routed recency and agent reads.
+
+    Returns
+    -------
+    list[Tool]
+        The recency batch and single agent tools.
+    """
+    return [
         Tool(
             "session_recency_batch",
             "Read history timestamps for at most eight owner-routed sessions.",
@@ -149,51 +170,83 @@ def session_tools(bindings: SessionBindings) -> list[Tool]:
                 "required": ["sessionIds"],
                 "additionalProperties": False,
             },
-            lambda args: batch_recency(reads, args),
+            lambda args: batch_recency(bindings.reads, args),
         ),
         Tool(
             "session_agent",
             "Read cached agent labels for one exact workspace session revision.",
             _SCOPED_SESSION,
-            lambda args: agent_details(reads, args),
+            lambda args: agent_details(bindings.reads, args),
         ),
+    ]
+
+
+def _pull_request_tools(bindings: SessionBindings) -> list[Tool]:
+    """Bind cached and refreshing pull-request detail operations.
+
+    Returns
+    -------
+    list[Tool]
+        Single and bounded batch pull-request detail tools.
+    """
+    return [
         Tool(
             "session_pull_requests",
             "Read cached pull-request titles and stack facts for one session.",
             _SCOPED_SESSION,
-            lambda args: pull_request_details(store, titles, args),
+            lambda args: pull_request_details(bindings.store, bindings.titles, args),
         ),
         Tool(
             "session_pull_requests_batch",
             "Read pull-request details for at most eight scoped sessions.",
             _BATCH_PR_SCOPE,
-            lambda args: batch_pull_request_details(store, titles, args),
+            lambda args: batch_pull_request_details(
+                bindings.store, bindings.titles, args
+            ),
         ),
         Tool(
             "refresh_session_pull_requests",
             "Refresh bounded pull-request title details for one scoped session.",
             _SCOPED_SESSION,
-            lambda args: refresh_pull_request_details(store, titles, args),
+            lambda args: pull_request_details(
+                bindings.store, bindings.titles, args, refresh=True
+            ),
             writes=True,
         ),
         Tool(
             "refresh_session_pull_requests_batch",
             "Refresh pull-request title details for at most eight scoped sessions.",
             _BATCH_PR_SCOPE,
-            lambda args: batch_pull_request_details(store, titles, args, refresh=True),
+            lambda args: batch_pull_request_details(
+                bindings.store, bindings.titles, args, refresh=True
+            ),
             writes=True,
         ),
+    ]
+
+
+def _history_tools(bindings: SessionBindings) -> list[Tool]:
+    """Bind history reads and selected-cache refresh.
+
+    Returns
+    -------
+    list[Tool]
+        Read-only and explicitly refreshing history tools.
+    """
+    return [
         Tool(
             "session_history",
             "Read one selected conversation and apply a literal text search.",
             _HISTORY,
-            lambda args: history_read(history, conversations, args),
+            lambda args: history_read(bindings.history, bindings.conversations, args),
         ),
         Tool(
             "refresh_session_history",
             "Drop the selected history cache entry and reread that revision.",
             _HISTORY,
-            lambda args: history_read(history, conversations, args, refresh=True),
+            lambda args: history_read(
+                bindings.history, bindings.conversations, args, refresh=True
+            ),
             writes=True,
         ),
     ]

@@ -1,10 +1,14 @@
 """Resolve local and external requirements over bounded portfolio graphs."""
 
 import re
+import typing as typ
 
-from ishiban.roadmap_portfolio_cached import export_is_bounded, graph_from_payload
-from ishiban.roadmap_portfolio_models import Anchor, Graph
+from ishiban.roadmap_portfolio_cached import graph_from_payload
+from ishiban.roadmap_portfolio_models import Anchor, Graph, export_is_bounded
 from ishiban.roadmap_portfolio_publication import graph_from_publication
+
+if typ.TYPE_CHECKING:
+    from ishiban.roadmap_summary import RoadmapVertex
 
 __all__ = [
     "Anchor",
@@ -30,16 +34,34 @@ def local_waiting(graph: Graph, required: tuple[str, ...]) -> tuple[set[str], bo
     waiting: set[str] = set()
     is_unverified = False
     for anchor in required:
-        members = graph.groups.get(anchor)
-        if not members:
-            is_unverified = True
-            continue
-        for number in members:
-            task = by_number.get(number)
-            if task is None:
-                is_unverified = True
-            elif task.state == "open":
-                waiting.add(number)
+        local, missing = _local_requirement(anchor, graph.groups, by_number)
+        waiting.update(local)
+        is_unverified |= missing
+    return waiting, is_unverified
+
+
+def _local_requirement(
+    anchor: str,
+    groups: dict[str, tuple[str, ...]],
+    by_number: dict[str, RoadmapVertex],
+) -> tuple[set[str], bool]:
+    """Collect open members and report whether any member lacks evidence.
+
+    Returns
+    -------
+    tuple[set[str], bool]
+        Qualified open task numbers and a missing-evidence flag.
+    """
+    members = groups.get(anchor)
+    if not members:
+        return set(), True
+    waiting: set[str] = set()
+    is_unverified = False
+    for number in members:
+        task = by_number.get(number)
+        is_unverified |= task is None
+        if task is not None and task.state == "open":
+            waiting.add(number)
     return waiting, is_unverified
 
 
@@ -74,13 +96,38 @@ def open_range(graph: Graph, start: str, end: str | None) -> tuple[str, ...] | N
         return None
     if right < left:
         return None
-    span = graph.items[left : right + 1]
+    return _open_range_items(graph.items[left : right + 1])
+
+
+def _open_range_items(span: tuple[Anchor, ...]) -> tuple[str, ...]:
+    """Keep open tasks and detail endpoints in source order.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Numbered open tasks and detail IDs covered by an inclusive range.
+    """
     covered = {item.number for item in span if item.owner is None}
+    last_index = len(span) - 1
     return tuple(
         item.number
         for index, item in enumerate(span)
-        if item.state == "open"
-        and (index in {0, len(span) - 1} or item.owner not in covered)
+        if _is_open_range_item(item, index, last_index, covered)
+    )
+
+
+def _is_open_range_item(
+    item: Anchor, index: int, last_index: int, covered: set[str]
+) -> bool:
+    """Identify an open task or included detail endpoint.
+
+    Returns
+    -------
+    bool
+        Whether the item belongs in the resolved open range.
+    """
+    return item.state == "open" and (
+        index in {0, last_index} or item.owner not in covered
     )
 
 

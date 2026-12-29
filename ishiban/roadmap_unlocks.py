@@ -24,23 +24,59 @@ def _children(tasks: list[OpenTask]) -> dict[str, list[str]]:
     dict
         Children in source order for each provably resolvable task.
     """
-    edges: dict[str, list[str]] = collections.defaultdict(list)
     pending = {
         task.identity: len(task.waiting) for task in tasks if not task.unverified
     }
-    for task in tasks:
-        if not task.unverified:
-            for parent in task.waiting:
-                edges[parent].append(task.identity)
+    edges = _dependency_edges(tasks)
     ready = [name for name, count in pending.items() if count == 0]
     frontier = collections.deque(ready)
     while frontier:
         parent = frontier.popleft()
         for child in edges[parent]:
-            pending[child] -= 1
-            if not pending[child]:
-                ready.append(child)
-                frontier.append(child)
+            _advance_ready(child, pending, ready, frontier)
+    return _resolved_children(edges, pending, ready)
+
+
+def _dependency_edges(tasks: list[OpenTask]) -> dict[str, list[str]]:
+    """Group eligible tasks by each prerequisite they wait on.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Children keyed by each prerequisite, preserving source order.
+    """
+    edges: dict[str, list[str]] = collections.defaultdict(list)
+    for task in tasks:
+        if task.unverified:
+            continue
+        for parent in task.waiting:
+            edges[parent].append(task.identity)
+    return edges
+
+
+def _advance_ready(
+    child: str,
+    pending: dict[str, int],
+    ready: list[str],
+    frontier: collections.deque[str],
+) -> None:
+    """Mark one child ready after its final known prerequisite arrives."""
+    pending[child] -= 1
+    if pending[child] == 0:
+        ready.append(child)
+        frontier.append(child)
+
+
+def _resolved_children(
+    edges: dict[str, list[str]], pending: dict[str, int], ready: list[str]
+) -> dict[str, list[str]]:
+    """Keep only edges whose child became ready in the topological walk.
+
+    Returns
+    -------
+    dict[str, list[str]]
+        Children for tasks left in the resolved topological order.
+    """
     return {
         name: [child for child in edges[name] if not pending[child]] for name in ready
     }
@@ -60,16 +96,25 @@ class Impact:
     ) -> None:
         """Award conditional credit only in the most optimistic outlook."""
         if credit < 1:
-            self.shared.append({"id": name, "credit": credit})
-            if outlook == "Ikarean":
-                self.score += credit
-        elif direct:
+            self._record_shared(name, credit, outlook)
+            return
+        self._record_complete(name, direct=direct, outlook=outlook)
+
+    def _record_shared(self, name: str, credit: float, outlook: Outlook) -> None:
+        """Record conditional work and credit only in the Ikarean outlook."""
+        self.shared.append({"id": name, "credit": credit})
+        if outlook == "Ikarean":
+            self.score += credit
+
+    def _record_complete(self, name: str, *, direct: bool, outlook: Outlook) -> None:
+        """Record full-credit work as direct or later unlocks."""
+        if direct:
             self.immediate.append(name)
             self.score += 1
-        else:
-            self.later.append(name)
-            if outlook != "Immediate":
-                self.score += 1
+            return
+        self.later.append(name)
+        if outlook != "Immediate":
+            self.score += 1
 
 
 def _descendants(root: str, edges: dict[str, list[str]]) -> set[str]:

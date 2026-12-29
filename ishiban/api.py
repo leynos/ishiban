@@ -314,6 +314,9 @@ def _mount_board(
     app: asgi.App, store: Store, board: BoardPresentation, cfg: AppConfig
 ) -> None:
     """Share one board policy and signed preference between its public views."""
+    app.add_route("/api/v1/event-log", EventLogResource(store.log.reader))
+    app.add_route("/health", HealthResource())
+    app.add_route("/ready", HealthResource(store))
     cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     session = SessionResource(store, board)
     app.add_route("/.json", DashboardDumpResource(store, board))
@@ -357,7 +360,6 @@ def create_app(
         middleware=[Lifecycle(store, (activity, show_reader, github, studio))]
     )
     _mount_board(app, store, board, cfg)
-    app.add_route("/api/v1/event-log", EventLogResource(store.log.reader))
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
@@ -390,8 +392,6 @@ def create_app(
     )
     mount_studio(app, studio)
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
-    app.add_route("/health", HealthResource())
-    app.add_route("/ready", HealthResource(store))
     if cfg.assets is not None and cfg.assets.is_dir():
         app.add_static_route("/", cfg.assets, fallback_filename="index.html")
     return app

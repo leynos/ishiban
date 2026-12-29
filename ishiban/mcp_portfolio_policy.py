@@ -200,16 +200,32 @@ def _add_external_waiting(
         Whether the selector is unknown, ambiguous or pinned open at release.
     """
     repository, graph, is_release = _external_source(selector, owner, evidence)
-    if graph is None:
-        return True
-    open_items = open_range(graph, selector.start, selector.end)
-    if open_items is None:
-        return True
-    if open_items and is_release:
-        return True
+    open_items, is_unverified = _verified_external_range(
+        graph, selector, is_release=is_release
+    )
     if repository is not None:
         waiting.update(f"{repository}/{number}" for number in open_items)
-    return False
+    return is_unverified
+
+
+def _verified_external_range(
+    graph: Graph | None, selector: ExternalSelector, *, is_release: bool
+) -> tuple[tuple[str, ...], bool]:
+    """Resolve a range only when its selected revision proves it is open.
+
+    Returns
+    -------
+    tuple[tuple[str, ...], bool]
+        Open task numbers and whether the selector is unverified.
+    """
+    if graph is None:
+        return (), True
+    open_items = open_range(graph, selector.start, selector.end)
+    if open_items is None:
+        return (), True
+    if open_items and is_release:
+        return (), True
+    return open_items, False
 
 
 def _external_source(
@@ -249,11 +265,26 @@ def _string(args: Frame, key: str) -> str:
     ToolError
         If the field is absent, empty or too long.
     """
-    value = args.get(key)
+    value = _bounded_selection_string(args.get(key))
+    if value is None:
+        raise ToolError(HTTPStatus.BAD_REQUEST, f"A valid {key} is required.")
+    return value
+
+
+def _bounded_selection_string(value: object) -> str | None:
+    """Return a nonempty input string within the shared field limit.
+
+    Returns
+    -------
+    str or None
+        The selection string, or None when its type or length is invalid.
+    """
     if not isinstance(value, str):
-        raise ToolError(HTTPStatus.BAD_REQUEST, f"A valid {key} is required.")
-    if not value or len(value) > _MAX_INPUT_STRING:
-        raise ToolError(HTTPStatus.BAD_REQUEST, f"A valid {key} is required.")
+        return None
+    if not value:
+        return None
+    if len(value) > _MAX_INPUT_STRING:
+        return None
     return value
 
 
@@ -333,8 +364,32 @@ def _valid_upstream_selection(repository: object, revision: object) -> bool:
     bool
         Whether the selection fits the bounded request contract.
     """
-    if not isinstance(repository, str) or not repository:
-        return False
-    valid_name = len(repository) <= _MAX_INPUT_STRING
-    valid_revision = isinstance(revision, str) and revision in {"main", "release"}
-    return valid_name and valid_revision
+    return _repository_name_is_bounded(repository) and _upstream_revision_is_supported(
+        revision
+    )
+
+
+def _repository_name_is_bounded(repository: object) -> bool:
+    """Check one selected upstream repository name and its input bound.
+
+    Returns
+    -------
+    bool
+        Whether the repository selection is a bounded nonempty string.
+    """
+    return (
+        isinstance(repository, str)
+        and bool(repository)
+        and len(repository) <= _MAX_INPUT_STRING
+    )
+
+
+def _upstream_revision_is_supported(revision: object) -> bool:
+    """Accept only main or release for an explicit upstream selection.
+
+    Returns
+    -------
+    bool
+        Whether the requested upstream revision is supported.
+    """
+    return isinstance(revision, str) and revision in {"main", "release"}
