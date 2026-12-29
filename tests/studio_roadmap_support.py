@@ -6,7 +6,7 @@ from unittest import mock
 
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
-from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
+from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome, RoadmapRevision
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
@@ -112,7 +112,9 @@ async def read_roadmap(
         What the reader established about the repository.
     """
     transport = typ.cast("GitHubAppTransport", github)
-    return await reader.refresh(transport, "a/b", is_forced=refresh)
+    return await reader.refresh(
+        transport, "a/b", is_forced=refresh, revision=RoadmapRevision.HEAD
+    )
 
 
 def requested_expressions(github: mock.AsyncMock) -> list[str]:

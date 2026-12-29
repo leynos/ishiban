@@ -85,11 +85,13 @@ async def test_recent_copy_expires_after_fifteen_minutes(
         _docs(),
     )
     clock.return_value += 899
-    recent = reader.recent("a/b")
+    recent = reader.recent("a/b", RoadmapRevision.HEAD)
     assert recent is not None, "A copy must last for its whole lifetime."
     assert recent.document["freshness"] == "cached", "Name the worker-local copy."
     clock.return_value += 1
-    assert reader.recent("a/b") is None, "A copy must expire at fifteen minutes."
+    assert reader.recent("a/b", RoadmapRevision.HEAD) is None, (
+        "A copy must expire at fifteen minutes."
+    )
 
 
 @pytest.mark.asyncio
@@ -103,8 +105,12 @@ async def test_recent_read_has_no_effects(store: RemoteCacheStore) -> None:
     # A closed store raises on any access.
     await store.close()
     with mock.patch.object(exporter, "identity", side_effect=AssertionError):
-        assert reader.recent("a/b") is not None, "Answer from worker memory."
-        assert reader.recent("other/name") is None, "Report a miss without a read."
+        assert reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
+            "Answer from worker memory."
+        )
+        assert reader.recent("other/name", RoadmapRevision.HEAD) is None, (
+            "Report a miss without a read."
+        )
     assert not github.execute_graphql.called, "A query must not call GitHub."
 
 
@@ -121,9 +127,14 @@ async def test_worker_keeps_the_twelve_latest_documents(
             support.head_frame(name=name), support.roadmap_frame("# Docs", name=name)
         )
         await reader.refresh(
-            typ.cast("GitHubAppTransport", github), name, is_forced=False
+            typ.cast("GitHubAppTransport", github),
+            name,
+            is_forced=False,
+            revision=RoadmapRevision.HEAD,
         )
-    kept = [name for name in names if reader.recent(name) is not None]
+    kept = [
+        name for name in names if reader.recent(name, RoadmapRevision.HEAD) is not None
+    ]
     assert kept == names[1:], "Drop only the least recently refreshed document."
 
 
@@ -144,7 +155,9 @@ async def test_transient_refresh_retires_the_recent_copy(
     )
     newer = await support.read_roadmap(reader, moved, refresh=True)
     assert newer.document["markdown"] == "# New", "Serve the new text at once."
-    assert reader.recent("a/b") is None, "Forget the superseded document."
+    assert reader.recent("a/b", RoadmapRevision.HEAD) is None, (
+        "Forget the superseded document."
+    )
 
 
 @pytest.mark.asyncio
@@ -171,7 +184,8 @@ async def test_concurrent_cold_reads_share_one_refresh(
     """A second unforced read reuses the copy that the first one made."""
     reader = Roadmaps("w", store, support.ScriptedExporter())
     commands = [
-        reader.refresh(github, "a/b", is_forced=False) for github in (_docs(), _docs())
+        reader.refresh(github, "a/b", is_forced=False, revision=RoadmapRevision.HEAD)
+        for github in (_docs(), _docs())
     ]
     first, second = await asyncio.gather(*commands)
     assert first.document["freshness"] == "refreshed", "The first read does the work."

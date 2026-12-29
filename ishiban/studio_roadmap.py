@@ -89,9 +89,7 @@ class Roadmaps:
         ] = collections.OrderedDict()
         self._lock = asyncio.Lock()
 
-    def recent(
-        self, repository: str, revision: RoadmapRevision = RoadmapRevision.HEAD
-    ) -> RoadmapRead | None:
+    def recent(self, repository: str, revision: RoadmapRevision) -> RoadmapRead | None:
         """Return a document read within the last fifteen minutes, without effects.
 
         Returns
@@ -112,7 +110,7 @@ class Roadmaps:
         repository: str,
         *,
         is_forced: bool,
-        revision: RoadmapRevision = RoadmapRevision.HEAD,
+        revision: RoadmapRevision,
     ) -> RoadmapRead:
         """Check GitHub for a new commit, for example after selecting a/b.
 

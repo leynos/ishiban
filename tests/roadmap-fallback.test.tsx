@@ -1,12 +1,12 @@
 /** @file Guard local prompt drafts while the Markdown roadmap fallback is selected. */
 import {afterEach, expect, it, mock} from 'bun:test';
-import {cleanup, render, screen, within} from '@testing-library/react';
+import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import type {PageState} from '../src/ui/gist/workspace';
 import {Roadmap} from '../src/ui/issue-studio/roadmap-page';
 import tables from './fixtures/mapsplice-export-v3.json';
-import {roadmapWithTasks} from './gist-roadmap-fixtures';
+import {roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
 const originalFetch = globalThis.fetch;
 const structuredSource = [
@@ -54,6 +54,14 @@ function structuredExport() {
   };
 }
 
+/** Attach one upstream prerequisite to the structured production page. */
+function upstreamExport() {
+  return withExternalRequires(
+    roadmapWithTasks([{number: '2.1.1', title: 'Target', state: 'open', requires: []}], '2.1'),
+    (task) => (task.number === '2.1.1' ? [{project: 'OrthoConfig', start: '1.1.1', end: '1.1.1'}] : [])
+  );
+}
+
 /** Supply the source blob but no compatible Mapsplice export. */
 function sourceFrame(repository: string): Response {
   const frame = {
@@ -66,6 +74,17 @@ function sourceFrame(repository: string): Response {
   };
   if (repository === 'team/tables') return Response.json({...frame, export: tables});
   if (repository === 'team/structured') return Response.json({...frame, export: structuredExport()});
+  if (repository === 'team/weaver') return Response.json({...frame, export: upstreamExport()});
+  if (repository === 'team/ortho-config')
+    return Response.json({
+      workspaceId,
+      repository,
+      revision: 'main',
+      refName: 'main',
+      commitOid: 'b'.repeat(40),
+      path: 'docs/roadmap.md',
+      export: roadmapWithTasks([{number: '1.1.1', title: 'Upstream task', state: 'open', requires: []}], '1.1')
+    });
   return Response.json(frame);
 }
 
@@ -102,10 +121,19 @@ function installFallbackFetch() {
     return init?.method === 'POST' ? previewFrame(repository, String(init.body)) : bankFrame(repository);
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  return read;
 }
 
 /** Keep the Roadmap component mounted while repository choices change. */
-function FallbackHarness({initial = 'team/a', workspace = 'ws'}: {initial?: string; workspace?: string}) {
+function FallbackHarness({
+  initial = 'team/a',
+  workspace = 'ws',
+  options = [...markdown.keys()]
+}: {
+  initial?: string;
+  workspace?: string;
+  options?: string[];
+}) {
   const [pages] = useState(() => new Map<string, PageState>());
   const [repository, setChoice] = useState(initial);
   return (
@@ -119,7 +147,7 @@ function FallbackHarness({initial = 'team/a', workspace = 'ws'}: {initial?: stri
       catalogue={undefined}
       parents={[]}
       commandParents={[]}
-      options={[...markdown.keys()]}
+      options={options}
       setChoice={setChoice}
     />
   );
@@ -187,6 +215,18 @@ it('uses export prerequisites in a structured draft and keeps source excerpt ver
   expect(screen.queryByText('1.1.1', {selector: 'code'})).toBeNull();
   expect(screen.queryByText('3.2.1', {selector: 'code'})).toBeNull();
   expect(previewBlocks.at(-1)).toBe(structuredSource.split('\n').slice(3).join('\n'));
+});
+
+it('passes linked repositories into the production roadmap revision picker', async () => {
+  const read = installFallbackFetch();
+  render(<FallbackHarness initial="team/weaver" options={['team/weaver', 'team/ortho-config']} />);
+
+  await screen.findByLabelText('OrthoConfig revision');
+  await waitFor(() =>
+    expect(read.mock.calls.map(([input]) => String(input))).toContain(
+      '/api/v1/studio/roadmap?repo=team%2Fortho-config&revision=main'
+    )
+  );
 });
 
 it('keeps a structured draft out of another workspace with the same source', async () => {

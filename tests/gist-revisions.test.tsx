@@ -4,6 +4,7 @@ import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {resolve} from '../src/ui/gist/external';
 import {indexRoadmap} from '../src/ui/gist/model';
 import {binding, matchesFrame} from '../src/ui/gist/revision-rules';
+import {revisionState} from '../src/ui/gist/revisions';
 import {Workspace} from '../src/ui/gist/workspace';
 import {roadmapDetail, roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
@@ -119,7 +120,8 @@ it.each(['open', 'done'] as const)('leaves local progress alone when the upstrea
 
 /** Respond with a different completion state on the release. */
 function showRoadmap(change: Record<string, string> = {}, refresh = false, options = scope.options) {
-  const read = mock(async (input: RequestInfo | URL) => {
+  const read = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
+    init?.signal?.throwIfAborted();
     const url = new URL(String(input), 'http://localhost');
     const repository = url.searchParams.get('repo');
     const revision = url.searchParams.get('revision');
@@ -227,4 +229,39 @@ it.each([
   const target = index.nodes.get(task.number);
   if (!target) throw new Error('Expected the local publishing task');
   expect(index.status(target)).toBe(expected);
+});
+
+it('derives the selected release snapshot without accepting main or foreign workspace data', () => {
+  const request = {...selection, project: 'Tools', revision: 'release', key: 'current', url: 'upstream'};
+  const doc = {
+    ...identity,
+    revision: 'release' as const,
+    refName: 'v1',
+    commitOid: 'a'.repeat(40),
+    path: 'roadmap.md' as const,
+    export: roadmapWithTasks([task], '2.1')
+  };
+  const state = revisionState([request], new Map([[request.key, doc]]));
+  expect(state.rows[0]?.revision).toBe('release');
+  expect(state.rows[0]?.doc).toBe(doc);
+  expect(state.external.get('Tools')?.items.map((item) => item.number)).toEqual(['2.1.9']);
+  for (const stale of [
+    {...doc, revision: 'main' as const, refName: 'main'},
+    {...doc, workspaceId: 'other'}
+  ]) {
+    const rejected = revisionState([request], new Map([[request.key, stale]]));
+    expect(rejected.external.size).toBe(0);
+    expect(rejected.rows[0]?.doc).toBeUndefined();
+  }
+});
+
+it('cancels only the replaced revision and releases all reads on unmount', async () => {
+  const read = showRoadmap();
+  await screen.findByText('Upstream work');
+  const signals = () => read.mock.calls.map(([, init]) => init?.signal?.aborted);
+  fireEvent.change(screen.getByLabelText('OrthoConfig revision'), {target: {value: 'release'}});
+  await screen.findByText(/team\/ortho-config · v1/);
+  expect(signals()).toEqual([true, false, false]);
+  cleanup();
+  expect(signals()).toEqual([true, true, true]);
 });
