@@ -4611,8 +4611,11 @@ sees the stop signal. Other failures still allow later batches to run. The
 lookup returns immediately without sleeping or retrying within the call. A
 separate refresh has its own deadline. The internal `_batch_result` helper
 assembles installation results only for this lookup. Both the Studio and PR
-readers use `has_graphql_limit` for explicit GraphQL refusals. The PR reader
-can also recognize errors accompanied by zero remaining points.
+readers use `has_rate_limit_error` for explicit GraphQL refusals and secondary
+rate limits in error messages. HTTP 403 responses without a zero quota header
+or retry delay are checked under the 256 KiB authentication body limit. Only
+the classification leaves the decoder. The PR reader uses `pr_quota_refused` to
+recognize errors accompanied by zero remaining points.
 
 `AppConfig.github_transport` supplies the client factory. `serve` binds it to
 the `--config-directory` option and the process environment, `create_app`

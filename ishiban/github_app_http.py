@@ -18,6 +18,7 @@ from ishiban.github_app_config import (
     GitHubRateLimitError,
 )
 from ishiban.github_app_diagnostics import log_rate_limit
+from ishiban.github_app_limits import has_rate_limit_error
 from ishiban.github_reviews import (
     GitHubReviewConnection,
     has_unpushed_coderabbit_review,
@@ -188,7 +189,7 @@ def rate_limit_from_headers(headers: httpx2.Headers) -> GitHubRateLimitSnapshot:
     )
 
 
-def is_rate_limit_response(response: httpx2.Response) -> bool:
+async def is_rate_limit_response(response: httpx2.Response) -> bool:
     """Report whether an error response signals primary or secondary rate limit.
 
     Returns
@@ -200,13 +201,20 @@ def is_rate_limit_response(response: httpx2.Response) -> bool:
         return True
     if response.status_code != HTTP_FORBIDDEN:
         return False
-    return (
-        response.headers.get("x-ratelimit-remaining") == "0"
-        or response.headers.get("retry-after") is not None
-    )
+    if response.headers.get("x-ratelimit-remaining") == "0":
+        return True
+    if response.headers.get("retry-after") is not None:
+        return True
+    # Secondary limits can leave primary quota untouched. Only inspect
+    # structured error messages, under the smaller authentication body cap.
+    try:
+        body = await read_bounded_body(response, limit=MAX_AUTH_RESPONSE_BYTES)
+        return has_rate_limit_error(body)
+    except ProtocolError, ValueError, RecursionError:
+        return False
 
 
-def raise_for_status(
+async def raise_for_status(
     response: httpx2.Response,
     *,
     allow_not_modified: bool = False,
@@ -233,10 +241,10 @@ def raise_for_status(
     if not_found_is_uninstalled and code == HTTP_NOT_FOUND:
         message = "GitHub App installation was not found."
         raise GitHubNotInstalledError(message)
-    _raise_rejected_response(response)
+    await _raise_rejected_response(response)
 
 
-def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
+async def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
     """Translate a rejected GitHub response without exposing response content.
 
     Raises
@@ -248,7 +256,7 @@ def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
     GitHubHTTPError
         For every other non-success status.
     """
-    if is_rate_limit_response(response):
+    if await is_rate_limit_response(response):
         retry_after = parse_optional_int(response.headers.get("retry-after"))
         remaining = rate_limit_from_headers(response.headers).remaining
         log_rate_limit(retry_after_seconds=retry_after, remaining=remaining)
