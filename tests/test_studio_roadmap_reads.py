@@ -120,9 +120,8 @@ async def test_a_recent_answer_writes_nothing(
             "ishiban.github_app_transport.GitHubAppTransport.execute_graphql",
             side_effect=AssertionError("A cached read contacted GitHub."),
         ) as query:
-            assert await reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
-                "Answer from the cache."
-            )
+            recent = await reader.recent("a/b", RoadmapRevision.HEAD)
+            assert recent is not None, "Answer from the cache."
             query.assert_not_called()
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
@@ -142,9 +141,8 @@ async def test_unchanged_commit_restarts_the_reuse_period(
     again = await support.read_roadmap(reader, unchanged)
     assert again.document["freshness"] == "revalidated", "Reuse the stored export."
     clock.return_value = "2026-12-15T10:30:00.0Z"
-    assert await reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
-        "Count from the latest check."
-    )
+    recent = await reader.recent("a/b", RoadmapRevision.HEAD)
+    assert recent is not None, "Count from the latest check."
 
 
 @pytest_asyncio.fixture
@@ -171,12 +169,10 @@ async def test_replaced_exporter_is_not_answered_by_the_old_copy(
     """A new mapsplice exports again, even within the reuse period."""
     reader, exporter = stocked
     exporter.digest = "b" * 64
-    assert await reader.recent("a/b", RoadmapRevision.HEAD) is None, (
-        "The copy names another binary."
-    )
-    assert await reader.recent("other/name", RoadmapRevision.HEAD) is None, (
-        "Report a miss."
-    )
+    recent = await reader.recent("a/b", RoadmapRevision.HEAD)
+    assert recent is None, "The copy names another binary."
+    recent = await reader.recent("other/name", RoadmapRevision.HEAD)
+    assert recent is None, "Report a miss."
 
 
 @pytest.mark.asyncio
@@ -208,9 +204,8 @@ async def test_transient_refresh_retires_the_recent_copy(
     moved = _docs("# New", support.SECOND_COMMIT)
     newer = await support.read_roadmap(reader, moved, refresh=True)
     assert newer.document["markdown"] == "# New", "Serve the new text at once."
-    assert await reader.recent("a/b", RoadmapRevision.HEAD) is None, (
-        "Forget the superseded document."
-    )
+    recent = await reader.recent("a/b", RoadmapRevision.HEAD)
+    assert recent is None, "Forget the superseded document."
 
 
 @pytest.mark.asyncio
