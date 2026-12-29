@@ -29,14 +29,14 @@ class RoadmapRead:
 
 
 def browser_document(
-    workspace: str, repository: str, source: RoadmapSource, documents: list[str] | None
+    workspace: str, repository: str, source: RoadmapSource
 ) -> dict[str, object]:
     """Return the fields that the Roadmap page decodes for one source.
 
     Returns
     -------
     dict
-        Repository, workspace, path, blob, Markdown, export and document names.
+        Repository, workspace, path, blob, Markdown and export shared by all revisions.
     """
     return {
         "repository": repository,
@@ -45,7 +45,6 @@ def browser_document(
         "oid": source.blob_oid,
         "markdown": source.markdown,
         "export": source.export,
-        "documents": documents,
     }
 
 

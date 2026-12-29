@@ -2913,6 +2913,11 @@ repositories on that installation when GitHub reports a balance.
 
 ## Duplication review
 
+The `TYPE_CHECKING` guards and annotation imports shared by collector, Studio,
+API, storage and test modules have an allowance in `pyproject.toml`. Check the
+exact member list there when imports change. The repeated declarations keep
+runtime dependencies local to each component.
+
 `ishiban/native_sweep_batch.py` and `ishiban/enrichment_sweep.py` share imports
 for `run_bounded_workers` and their annotations. The worker logic already has
 one owner in `ishiban/task_ownership.py`, so leave the import blocks alone.
@@ -4779,8 +4784,10 @@ composer. Shell quoting stays in `cli-builder.ts`.
 Hecate checks five groups in `architecture.toml`. Each group can import its own
 members. The following list gives the permitted external edges.
 
-- `roadmap_facts` covers `roadmap_context`, `roadmap_examples`,
-  `roadmap_profile` and `roadmap_resolution`. These can import `codec`.
+- `roadmap_facts` covers `roadmap_collection`, `roadmap_context`,
+  `roadmap_document_policy`, `roadmap_examples`, `roadmap_plans`,
+  `roadmap_profile`, `roadmap_resolution` and `roadmap_summary`. Its only
+  permitted external group is `codec`.
 - `templates` contains Jinja2 and PyYAML and has no outgoing edges.
 - `prompt_rendering` covers `roadmap_documents` and `roadmap_render`. Both can
   use `roadmap_facts`, `templates` and `codec`.
@@ -4824,8 +4831,11 @@ The reader has these parts:
   exporting again.
 - `default_documents` in `roadmap_document_policy.py` selects the paths to
   offer using `DOCUMENT_EXCLUSIONS` and `_DOCUMENT_SUFFIXES`. The reader
-  applies this policy to the stored names before calling `browser_document`, so
-  a changed policy needs no new listing.
+  applies this policy to stored names when extending `browser_document`, so a
+  changed policy needs no new listing. The browser receives `documents` only
+  for the default branch. A null value signals a failed listing and an empty
+  array signals a successful listing without eligible paths. MAIN and RELEASE
+  omit the key because they skip discovery.
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. For a private repository, the

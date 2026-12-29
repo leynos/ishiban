@@ -9,6 +9,7 @@ row that was checked within a given age, which spares a GitHub request.
 row, but it still refuses an older check that finishes later.
 """
 
+import contextlib
 import dataclasses as dc
 import logging
 import typing as typ
@@ -18,6 +19,7 @@ import sqlalchemy as sa
 
 from ishiban.roadmap_resolution import (
     CachedRoadmap,
+    DocumentListing,
     ListingState,
     RoadmapKey,
     RoadmapRef,
@@ -133,11 +135,10 @@ class SharedPublications:
         if path is None:
             return CachedRoadmap(None, ref)
         decoded = None if export is None else msgspec.json.decode(export, type=dict)
-        documents = (
-            ListingState.NOT_LISTED
-            if names is None
-            else msgspec.json.decode(names, type=tuple[str, ...])
-        )
+        documents: DocumentListing = ListingState.NOT_LISTED
+        if names is not None:
+            with contextlib.suppress(msgspec.DecodeError):
+                documents = msgspec.json.decode(names, type=tuple[str, ...])
         return CachedRoadmap(
             RoadmapSource(path, blob_oid, markdown, decoded, documents), ref
         )

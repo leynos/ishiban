@@ -1,4 +1,10 @@
-"""Choose default project references from a successful directory listing."""
+"""Choose default project references from a successful directory listing.
+
+Keep direct, single-line filenames and reject ambiguous or excluded names.
+This module owns DOCUMENT_EXCLUSIONS and the suffix policy. The Studio reader
+in ``studio_roadmap`` applies both when preparing the browser document, so
+storage can keep the original listing for later policy changes.
+"""
 
 import fnmatch
 

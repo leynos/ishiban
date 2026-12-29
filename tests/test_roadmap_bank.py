@@ -323,6 +323,7 @@ def test_concurrent_saves_share_one_revision(tmp_path: pathlib.Path) -> None:
     assert results.count(None) == 1, "Reject exactly one stale update."
     assert {name for name, _ in store.templates()} == set(results) - {None}, (
         "Persist only the winning template."
+    )
 
 
 def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:

@@ -57,7 +57,10 @@ def _ref(name: str, oid: str) -> dict[str, object]:
 
 
 def _github(
-    branches: cabc.Mapping[str, str], plans: cabc.Mapping[str, str]
+    branches: cabc.Mapping[str, str],
+    plans: cabc.Mapping[str, str],
+    *,
+    object_type: str | None = None,
 ) -> tuple[mock.AsyncMock, list[str]]:
     """Script a repository from its branch heads and one plan file per commit.
 
@@ -88,7 +91,12 @@ def _github(
         commit = variables["expression"].split(":")[0]
         listed.append(commit)
         entries = [{"name": plans[commit], "type": "blob"}] if commit in plans else []
-        return _response({"object": {"entries": entries}})
+        directory: dict[str, object] = {"entries": entries}
+        if object_type is not None:
+            directory = {"__typename": object_type}
+            if object_type == "Tree":
+                directory["entries"] = entries
+        return _response({"object": directory})
 
     return mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=answer)), listed
 
@@ -149,6 +157,15 @@ async def test_only_three_matching_branches_are_searched_before_main() -> None:
     response = await _ask(github)
     assert listed == ["a" * 40, "b" * 40, "c" * 40, MAIN], "Skip the fourth branch."
     assert response.payload["plan"] is None, "The fourth branch is out of bounds."
+
+
+@pytest.mark.asyncio
+async def test_a_blob_at_the_plan_directory_path_has_no_plan() -> None:
+    """A non-tree Git object is an empty shared directory for ExecPlans."""
+    github, listed = _github({}, {}, object_type="Blob")
+    response = await _ask(github)
+    assert listed == [MAIN], "List the main plan directory."
+    assert response.payload["plan"] is None, "A Blob has no direct plan files."
 
 
 @pytest.mark.asyncio

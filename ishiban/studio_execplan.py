@@ -111,7 +111,7 @@ def _filenames(tree: Directory | None) -> list[str]:
     list
         Direct children in GitHub's order; none without a directory.
     """
-    entries = () if tree is None else tree.entries
+    entries = () if tree is None else tree.entries or ()
     return [entry.name for entry in entries if entry.type == "blob"]
 
 

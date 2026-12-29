@@ -1536,22 +1536,25 @@ disposable caches as section 4 describes. The collector and API use the same
 optional discovery port for default-branch roadmaps. It reads `<commit>:docs`
 with the GitHub directory query shared with the ExecPlan reader. A five-second
 deadline bounds this extra read. Store direct regular file names only. An
-absent tree gives an empty list. A failed read logs its category, leaves a null
-listing and allows the next revalidation to retry without exporting again. The
-roadmap stays usable in either case.
+absent tree or a non-directory object gives an empty list. A tree without
+entries in the response is malformed. An undecodable cached listing leaves the
+roadmap readable. A query keeps the stored row intact and the next refresh
+retries discovery. A failed read logs its category, leaves a null listing and
+allows the next revalidation to retry without exporting again. The roadmap
+stays usable in either case.
 
 Apply `DOCUMENT_EXCLUSIONS` and the extension policy in
-`ishiban/roadmap_resolution.py` when projecting a listing. This keeps one
+`ishiban/roadmap_document_policy.py` when projecting a listing. This keeps one
 policy for cached and fresh results without coupling the collector to local
 project settings.
 
-`roadmap_resolution.py` holds this policy and calls GitHub, SQLite and the
-exporter through ports. `Roadmaps.recent` answers from the shared cache without
-a GitHub request, and `Roadmaps.refresh` performs the check. Both return a
-`RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. The collector
-calls `Roadmaps.collect`. If the commit and exporter do not match a stored
-result, the check retires the previous row before fetching the blob. Even if
-the download times out, the next read must check GitHub again. An empty
+`roadmap_resolution.py` holds the refresh policy and calls GitHub, SQLite and
+the exporter through ports. `Roadmaps.recent` answers from the shared cache
+without a GitHub request, and `Roadmaps.refresh` performs the check. Both
+return a `RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. The
+collector calls `Roadmaps.collect`. If the commit and exporter do not match a
+stored result, the check retires the previous row before fetching the blob.
+Even if the download times out, the next read must check GitHub again. An empty
 repository also retires the row. Its text, commit and digest become empty, and
 the time of the check stays. An older document therefore cannot return after a
 newer one was served, even when an older check finishes last. The picker treats
