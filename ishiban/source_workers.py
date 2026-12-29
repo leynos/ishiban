@@ -141,4 +141,6 @@ async def reconcile_catalogue(
         return ReconciliationOutcome.INCOMPLETE
     if worker.enrichment.enrichment_error is not None:
         return ReconciliationOutcome.ENRICHMENT_FAILED
+    if page.is_cached:
+        return ReconciliationOutcome.CACHED
     return ReconciliationOutcome.COMPLETE

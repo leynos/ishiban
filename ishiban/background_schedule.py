@@ -30,6 +30,7 @@ from ishiban.background_schedule_policy import (
     retain_page_matches,
 )
 from ishiban.lody import JsonReadOptions, read_json_value
+from ishiban.lody_admission import ACTIVE, DeferredError
 
 MAX_SCHEDULE_PAGES = 32
 MAX_SCHEDULE_BYTES = 4 * 1024 * 1024
@@ -221,7 +222,7 @@ async def _run_schedule_pages(
         each with its proposed replacement checkpoint.
     """
     async with progress.deadline(SCHEDULE_DEADLINE_SECONDS):
-        for _ in range(MAX_SCHEDULE_PAGES):
+        for _ in range(1 if ACTIVE.get() else MAX_SCHEDULE_PAGES):
             result = await _read_one_page(command_base, progress, known_session_ids)
             if result is not None:
                 return result
@@ -269,6 +270,8 @@ async def advance_schedule_scan(
         return await _run_schedule_pages(
             command_base, progress, active.known_session_ids
         )
+    except DeferredError:
+        return ScheduleAdvance(scan=active.scan)
     except TimeoutError as error:
         warn_probe_failure(LOGGER, "schedule", error)
         return ScheduleAdvance(

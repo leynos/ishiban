@@ -52,6 +52,13 @@ def test_recency_candidates_skip_singletons_and_unchanged_members() -> None:
     """Only multi-session family members with missing or stale recency queue."""
     catalogue = [
         _facts("solo", last_message_at=9_000),
+        CatalogueFacts(
+            session_id="archived-child",
+            parent_session_id="root-live",
+            is_archived=True,
+            last_message_at=9_000,
+            catalogue_idle=False,
+        ),
         _facts("root-live", last_message_at=2_000),
         _facts(
             "child-live",
@@ -77,6 +84,7 @@ def test_recency_candidates_skip_singletons_and_unchanged_members() -> None:
         {"sessionId": "child-live", "lastActivityEventId": 2, **checked},
         {"sessionId": "root-arch", "removed": False, "lastActivityEventId": 1},
         {"sessionId": "child-arch", "removed": False, "lastActivityEventId": 1},
+        {"sessionId": "archived-child", "removed": False, "lastActivityEventId": 1},
     ]
     projections[1]["recencyCheckedMessageAt"] = 2_000.0
     selected = select_recency_candidates(
@@ -84,9 +92,7 @@ def test_recency_candidates_skip_singletons_and_unchanged_members() -> None:
     )
     assert [item.session_id for item in selected] == [
         "child-live",
-        "child-arch",
-        "root-arch",
-    ], "Singletons and checked members skip; unarchived roots sort first."
+    ], "Archived families never trigger autonomous reads."
 
     projections[1]["recencyCheckedMessageAt"] = 1_500.0
     bumped = select_recency_candidates(

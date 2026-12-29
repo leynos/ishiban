@@ -258,6 +258,8 @@ def _recency_candidate(
     """
     if projection is None or projection.is_removed:
         return None
+    if any((member.is_archived, root_archived, projection.is_archived)):
+        return None
     last_msg = finite_timestamp(member.last_message_at)
     if _is_recency_current(projection, last_msg):
         return None
