@@ -1,8 +1,8 @@
 /** @file Preserve independent selection per repository revision. */
-import {useEffect, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
 import type {SavedDraft} from '../issue-studio/roadmap-draft';
-import {useRevisions, type Scope} from './revisions';
+import {RevisionPickers, useRevisions, type Scope} from './revisions';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
 import {indexRoadmap, type Data, type Filter, type Link, type Task} from './model';
@@ -79,8 +79,8 @@ function useControls({data, sessions, memory, scope}: Props) {
   const [mode, choose] = useState<Mode>('Structured Ledger');
   const [query, search] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const {external, pickers} = useRevisions(data, scope);
-  const index = indexRoadmap(data, sessions, external);
+  const {external, ...revisions} = useRevisions(data, scope);
+  const index = useMemo(() => indexRoadmap(data, sessions, external), [data, sessions, external]);
   function jump(n: string) {
     choose('Structured Ledger');
     memory.selected = n;
@@ -92,7 +92,7 @@ function useControls({data, sessions, memory, scope}: Props) {
     requestAnimationFrame(() => reveal(n));
   }
   return {
-    pickers,
+    revisions,
     controls: {index, selected, jump},
     query,
     mode,
@@ -109,14 +109,19 @@ function useControls({data, sessions, memory, scope}: Props) {
  */
 export function Workspace(props: Props) {
   const {data, source, path, renderDraft, memory} = props;
-  const {pickers, controls, mode, choose, ...state} = useControls(props);
+  const {revisions, controls, mode, choose, ...state} = useControls(props);
   usePlace(memory);
   const selectedTask = controls.index.tasks.find((task) => task.number === controls.selected);
   return (
     <>
       <div className="studio-shell">
         <Catalogue {...state} source={source} phases={data.phases} index={controls.index} select={controls.jump} />
-        <Views {...{pickers, data, controls, mode, choose}} filter={state.filter} query={state.query} />
+        <Views
+          pickers={<RevisionPickers {...revisions} />}
+          {...{data, controls, mode, choose}}
+          filter={state.filter}
+          query={state.query}
+        />
         <Inspector {...{controls, path}} />
       </div>
       <footer className="obs-foot">

@@ -4824,10 +4824,12 @@ remote-cache schema version 2.
   the outline and the prerequisite scan, and not a count of characters. Only
   `sourceLines` calls `trackIndentation`.
 - `gist/revisions.tsx` reads external projects for Mapsplice version 4.
-  `useRevisions(data, scope)` returns the revision pickers and one validated
-  snapshot for each external project. `Scope` names the workspace, the current
+  `useRevisions(data, scope)` returns selection data and one validated snapshot
+  for each external project. `Scope` names the workspace, the current
   repository, the linked repositories, and whether the page is a demonstration
-  or must refresh. Each read is cancellable.
+  or must refresh. The hook cancels obsolete reads independently.
+  `revisionState` derives evidence and provenance from matching frames.
+  `RevisionPickers` displays that state without initiating reads.
 - `gist/revision-rules.ts` is pure. It binds a project name to one unique linked
   repository and checks that a response matches the current selection.
 - `gist/external.ts` resolves one requirement against one snapshot. A

@@ -1,7 +1,7 @@
 /** @file Keep dependency revision choices independent across projects and shared across views. */
 import {Schema as S} from 'effect';
-import {useEffect, useState, type Dispatch, type SetStateAction} from 'react';
-import {useRead} from '../use-studio-read';
+import {useEffect, useMemo, useRef, useState} from 'react';
+import {readStudio} from '../../studio-contracts';
 import {ExportSchema, indexRoadmap, type Data} from './model';
 import type {Snapshot} from './external';
 import {binding, matchesFrame} from './revision-rules';
@@ -22,36 +22,130 @@ export interface Scope {
   isDemo: boolean;
   refresh: boolean;
 }
-type Sources = Map<string, Snapshot>;
+type Document = typeof Frame.Type;
+type Results = ReadonlyMap<string, Document | null>;
 interface Request {
   project: string;
   repository: string;
-  revision: string;
   workspace: string;
+  revision: string;
   url: string;
-  publish: Dispatch<SetStateAction<Sources>>;
+  key: string;
 }
 
-/** Isolate cancellation and errors so switching one project preserves its siblings. */
-function Revision({request}: {request: Request}) {
-  const {url, repository, publish} = request;
-  const key = JSON.stringify([request.project, url]);
-  const frame = useRead(url, Frame);
-  const doc = frame?.data;
-  const valid = matchesFrame(doc, request);
+/** Only direct prerequisites can initiate reads. A demo or ambiguous binding has no URL. */
+function requestsFor(data: Data, choices: ReadonlyMap<string, string>, scope?: Scope): Request[] {
+  const projects = new Set(
+    data.phases.flatMap((p) =>
+      p.steps.flatMap((s) => s.tasks.flatMap((t) => t.external_requires?.map((r) => r.project) ?? []))
+    )
+  );
+  const refresh = scope?.refresh ? '&refresh=1' : '';
+  return [...projects].map((project) => {
+    const revision = choices.get(project) ?? 'main';
+    const repository = binding(project, scope);
+    const workspace = scope?.workspace ?? '';
+    const url = repository
+      ? `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`
+      : '';
+    return {project, revision, repository, workspace, url, key: JSON.stringify([project, url])};
+  });
+}
+
+/** Cancel before dropping a result so a late response cannot repopulate it. */
+function retire(reads: Map<string, AbortController>, requests: Request[]) {
+  const wanted = new Set(requests.map((request) => request.key));
+  const obsolete = [...reads.keys()].filter((key) => !wanted.has(key));
+  for (const key of obsolete) {
+    reads.get(key)?.abort();
+    reads.delete(key);
+  }
+  return obsolete;
+}
+
+/** Retire only changed selections so slow siblings keep their original read. */
+function useResults(requests: Request[]) {
+  const [results, setResults] = useState<Results>(new Map());
+  const active = useRef(new Map<string, AbortController>());
   useEffect(() => {
-    if (!valid || !doc) return;
-    const {items, groups} = indexRoadmap(doc.export, new Map());
-    publish((previous) => new Map(previous).set(key, {items, groups}));
-    return () =>
-      publish((previous) => {
+    const reads = active.current;
+    return () => {
+      for (const control of reads.values()) control.abort();
+      reads.clear();
+    };
+  }, []);
+  useEffect(() => {
+    const reads = active.current;
+    const obsolete = retire(reads, requests);
+    if (obsolete.length > 0)
+      setResults((previous) => {
         const next = new Map(previous);
-        next.delete(key);
+        for (const key of obsolete) next.delete(key);
         return next;
       });
-  }, [publish, key, doc, valid]);
+    for (const {key, url} of requests) {
+      if (!url || reads.has(key)) continue;
+      const control = new AbortController();
+      reads.set(key, control);
+      void readStudio(url, Frame, control.signal)
+        .catch(() => null)
+        .then((doc) => {
+          if (!control.signal.aborted) setResults((previous) => new Map(previous).set(key, doc));
+        });
+    }
+  }, [requests]);
+  return results;
+}
+
+/**
+ * Derive both the displayed provenance and dependency evidence from the same selection.
+ * @param requests Current selections, for example a project's main branch.
+ * @param results Decoded responses keyed by project and URL.
+ * @returns Only matching snapshots, with status for each picker.
+ */
+export function revisionState(requests: Request[], results: Results) {
+  const external = new Map<string, Snapshot>();
+  const rows = requests.map((request) => {
+    const result = results.get(request.key);
+    const frame = result ?? undefined;
+    const doc = matchesFrame(frame, request) ? frame : undefined;
+    if (doc) {
+      const {items, groups} = indexRoadmap(doc.export, new Map());
+      external.set(request.project, {items, groups});
+    }
+    return {
+      project: request.project,
+      repository: request.repository,
+      revision: request.revision,
+      doc,
+      pending: result === undefined
+    };
+  });
+  return {external, rows};
+}
+
+/**
+ * Own the current selections and cancel obsolete reads.
+ * @param data Local export.
+ * @param scope Current workspace access.
+ * @returns Validated project snapshots and revision control state.
+ */
+export function useRevisions(data: Data, scope?: Scope) {
+  const [choices, setChoices] = useState(new Map<string, string>());
+  const requests = useMemo(() => requestsFor(data, choices, scope), [data, choices, scope]);
+  const results = useResults(requests);
+  const state = useMemo(() => revisionState(requests, results), [requests, results]);
+  const choose = (project: string, revision: string) =>
+    setChoices((previous) => new Map(previous).set(project, revision));
+  return {...state, choose};
+}
+
+type Row = ReturnType<typeof revisionState>['rows'][number];
+
+/** Make the selected commit inspectable even when multiple projects share a revision name. */
+function Provenance({repository, doc, pending}: Row) {
   if (!repository) return <span>Missing or ambiguous linked repository</span>;
-  if (!valid || !doc) return <span role="status">{frame ? 'Roadmap unavailable' : 'Checking…'}</span>;
+  if (!doc) return <span role="status">{pending ? 'Checking…' : 'Roadmap unavailable'}</span>;
   return (
     <a href={`https://github.com/${repository}/blob/${doc.commitOid}/${doc.path}`}>
       {repository} · {doc.refName} · {doc.commitOid.slice(0, 8)}
@@ -59,46 +153,27 @@ function Revision({request}: {request: Request}) {
   );
 }
 
-/** Collect direct project names only. Upstream documents never initiate further reads.
- * @param data Local export.
- * @param scope Current workspace access.
- * @returns Pickers and validated snapshots.
+/**
+ * Render one independent choice for each direct upstream project.
+ * @param rows Selections and matching provenance.
+ * @param choose Update the selected project revision.
+ * @returns The revision controls shared across roadmap views.
  */
-export function useRevisions(data: Data, scope?: Scope) {
-  const [choices, choose] = useState(new Map<string, string>());
-  const [sources, publish] = useState<Sources>(new Map());
-  const projects = new Set(
-    data.phases.flatMap((p) =>
-      p.steps.flatMap((s) => s.tasks.flatMap((t) => t.external_requires?.map((r) => r.project) ?? []))
-    )
-  );
-  const external: Sources = new Map();
-  const refresh = scope?.refresh ? '&refresh=1' : '';
-  const pickers = [...projects].map((project) => {
-    const revision = choices.get(project) ?? 'main';
-    const repository = binding(project, scope);
-    const workspace = scope?.workspace ?? '';
-    const url = repository
-      ? `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`
-      : '';
-    const source = sources.get(JSON.stringify([project, url]));
-    if (source) external.set(project, source);
-    return (
-      <div className="revision-picker" key={project}>
-        <label>
-          {project} revision{' '}
-          <select
-            value={revision}
-            disabled={!repository}
-            onChange={(event) => choose(new Map(choices).set(project, event.target.value))}
-          >
-            <option value="main">main HEAD</option>
-            <option value="release">Latest release</option>
-          </select>
-        </label>
-        <Revision key={url} request={{project, repository, workspace, url, revision, publish}} />
-      </div>
-    );
-  });
-  return {external, pickers};
+export function RevisionPickers({rows, choose}: Pick<ReturnType<typeof useRevisions>, 'rows' | 'choose'>) {
+  return rows.map((row) => (
+    <div className="revision-picker" key={row.project}>
+      <label>
+        {row.project} revision{' '}
+        <select
+          value={row.revision}
+          disabled={!row.repository}
+          onChange={(event) => choose(row.project, event.target.value)}
+        >
+          <option value="main">main HEAD</option>
+          <option value="release">Latest release</option>
+        </select>
+      </label>
+      <Provenance {...row} />
+    </div>
+  ));
 }
