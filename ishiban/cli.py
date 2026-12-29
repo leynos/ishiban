@@ -37,6 +37,7 @@ from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import collector_lock
 from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
+from ishiban.lody_admission import DeferredError, shared_budget
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
@@ -55,8 +56,7 @@ app = cyclopts.App(help="Read-only Lody engineering observatory.")
 def database_url(directory: pathlib.Path) -> URL:
     """Return an absolute SQLite URL; for example, use the shared state directory.
 
-    Resolve relative overrides against the working directory. A URL object
-    keeps characters such as ``?`` in the decoded path.
+    A URL object keeps characters such as ``?`` in the decoded path.
 
     Returns
     -------
@@ -74,9 +74,6 @@ def default_state_directory(
     home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
 ) -> pathlib.Path:
     """Return the per-user default state directory without filesystem effects.
-
-    Delegates to :func:`ishiban.xdg_paths.default_xdg_directory` with
-    :data:`ishiban.xdg_paths.STATE_SPEC`.
 
     Returns
     -------
@@ -130,8 +127,12 @@ async def collect(
     """
     dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "collect")
-    # Discovery and store start-up can warn, so own the handler before both.
-    with command_diagnostics.owned_stderr_handler():
+    with (
+        command_diagnostics.owned_stderr_handler(),
+        shared_budget(
+            default_state_directory(os.environ, command_chain=("collect",)), workspace
+        ),
+    ):
         gh_transport = None
         companions = ()
         if github:
@@ -179,14 +180,24 @@ async def _discover_workspace(
     Returns
     -------
     tuple
-        For example, an explicit identity allows startup without a page.
+        Matching markers allow restart during a deferred scan.
+
+    Raises
+    ------
+    DeferredError
+        When discovery is deferred without a matching saved identity.
     """
     identity = workspace_identity.saved_collector_identity(
         saved, workspace, explicit, has_peers=has_peers
     )
     if identity:
         return WorkspaceIdentity(identity, workspace), None
-    page = await LodySource(workspace).discover()
+    try:
+        page = await LodySource(workspace).discover()
+    except DeferredError:
+        if saved is None or saved.selector != workspace:
+            raise
+        return saved, None
     return WorkspaceIdentity(page.workspace_id, workspace), page
 
 
@@ -288,8 +299,6 @@ def serve(
         )
         _validation_error(message)
     signing_key = load_signing_key(directory)
-    # The builder resolves an omitted directory, so a missing home fails a
-    # GitHub lookup and not the board.
     github_transport = functools.partial(
         build_github_app_transport, dirs.config_directory, environ=os.environ
     )
@@ -366,7 +375,14 @@ def _serve_board(
 
     For example, keep extracted assets alive until the server stops.
     """
-    with command_diagnostics.owned_stderr_handler():
+    with (
+        command_diagnostics.owned_stderr_handler(),
+        shared_budget(
+            default_state_directory(os.environ, command_chain=("serve",)),
+            config.selector,
+            interactive=True,
+        ),
+    ):
         store = Store(database_url(state_directory), config.workspace_id)
         web = create_app(
             store,

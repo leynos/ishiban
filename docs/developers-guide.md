@@ -5531,3 +5531,22 @@ outlook and page size. A continuation decodes fresh objects without consulting
 Studio. It reflects access and evidence at ranking time. New requests fetch
 current evidence. Keep this cache within the single-workspace API boundary. The
 unpaged contract has no continuation fields.
+
+## Lody command admission
+
+[ADR 0023](adrs/adr-0023-lody-admission.md) supersedes automatic family recency
+in the CLI. Keep new online operations behind `read_json_value`. Only the
+persistent observation pump owns its separate streaming reservation.
+`lody_feedback` reduces wire data to safe facts, `lody_budget` owns transitions
+and `lody_admission` supplies the process-shared file adapter and clock. Reuse
+these only for Lody commands. Ordinary provider doubles do not bind production
+state. Use an isolated `Admission` with an injected clock for contention tests.
+Never exercise refusal recovery against live rooms.
+
+Inspect `ishiban-lody-admission/<selector-digest>/budget.json` under
+`XDG_STATE_HOME` (normally `~/.local/state`), separate from journal overrides.
+`starts` counts reservations, `rooms` counts recognized room warnings,
+`refused` counts workspace refusals and `fresh` holds expiry times in Unix
+seconds. Investigate `disabled` before resuming. After fixing permissions, with
+all workers stopped, an operator can clear that flag while preserving all
+deadlines. Never discard the file to shorten a cooldown.

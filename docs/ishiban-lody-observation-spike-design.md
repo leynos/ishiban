@@ -1223,9 +1223,11 @@ presentation view and leaves journal, API, and cache identities untouched.
 Inspector URLs retain the root route and add `?tab=session:<actual-member-id>`
 for a selected tab.
 
-Visible families receive bounded per-member `latestHistoryAt` reads. Exact
-history time selects activity only when all member reads are available. While
-reads are pending or unavailable, running is the provisional choice under the
+[ADR 0023](adrs/adr-0023-lody-admission.md) applies one durable Lody budget to
+both CLI processes. Only explicit requests can initiate bounded per-member
+`latestHistoryAt` reads in the running application. Exact history time selects
+activity only when all member reads are available. While reads are pending or
+unavailable, running is the provisional choice under the
 one-active-tab-per-logical-family assumption; successful empty history uses
 `createdAt` for comparison. Workspace, member, and execution-watermark checks
 reject late facts. Selection-only recency changes are quiet, while meaningful
@@ -1234,9 +1236,9 @@ runtime changes pulse the family after a quiet startup baseline.
 The shared session-show reader serves recency and inspector agent metadata
 through at most two CLI children, identity and watermark singleflight, bounded
 LRU/TTL caches, and a 45-second queue-inclusive deadline. It is process-local;
-an API restart re-enriches visible families and does not alter durable activity
-facts. Board and resource integration have passed the repository gates and
-local browser acceptance checks; hosted Chromium evidence is not available. The
+an API restart leaves durable activity facts and admission deadlines intact.
+Board and resource integration have passed the repository gates and local
+browser acceptance checks; hosted Chromium evidence is not available. The
 ExecPlan records candidate revisions and the remaining review work.
 
 [adr-003]: adrs/adr-0003-interface-state-and-lazy-activity.md

@@ -232,7 +232,10 @@ def _build(command: Command) -> cuprum.SafeCmd:
     return cuprum.sh.make(command.program, catalogue=ISHIBAN_CATALOGUE)(*command.args)
 
 
-async def _discard(reader: cuprum.ByteStreamReader) -> None:
+type StderrSink = cabc.Callable[[bytes], cabc.Awaitable[None]]
+
+
+async def _discard(reader: cuprum.ByteStreamReader, sink: StderrSink | None) -> None:
     """Drain a child's stderr without retaining any of its content.
 
     For example, a child that writes megabytes of diagnostics can never fill a
@@ -243,14 +246,17 @@ async def _discard(reader: cuprum.ByteStreamReader) -> None:
     ----------
     reader : cuprum.ByteStreamReader
         The live stderr reader Cuprum owns for this child.
+    sink : StderrSink or None
+        Optional bounded classifier for this invocation.
     """
-    async for _chunk in reader:
-        pass
+    async for chunk in reader:
+        if sink is not None:
+            await sink(chunk.data)
 
 
 @contextlib.asynccontextmanager
 async def live_bytes(
-    command: Command, *, stdin: bytes = b""
+    command: Command, *, stdin: bytes = b"", stderr_sink: StderrSink | None = None
 ) -> cabc.AsyncIterator[cuprum.RunningBytesCommand]:
     """Run one child under Cuprum, exposing live stdout and discarding stderr.
 
@@ -268,6 +274,8 @@ async def live_bytes(
         The catalogued invocation to run.
     stdin : bytes, default ``b""``
         The complete request payload, or empty for no input.
+    stderr_sink : StderrSink or None
+        A stream classifier, never a logging callback.
 
     Yields
     ------
@@ -282,7 +290,7 @@ async def live_bytes(
             stdin=cuprum.StdinInput(data=stdin),
             context=execution_context(),
         ) as handle:
-            drainer = asyncio.create_task(_discard(handle.stderr))
+            drainer = asyncio.create_task(_discard(handle.stderr, stderr_sink))
             try:
                 yield handle
             finally:

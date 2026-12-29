@@ -63,6 +63,7 @@ class CataloguePage:
     sessions: list[DiscoveredSession]
     complete: bool = True
     ok: bool = True
+    is_cached: bool = False
 
     def require_workspace(self, workspace_id: str) -> None:
         """Reject a foreign or inconsistent page before any source effects.

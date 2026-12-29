@@ -16,12 +16,15 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban.commands import LODY, Command, live_bytes, stream_failure_guard
+from ishiban.lody_admission import ACTIVE
+from ishiban.lody_budget import Lane
+from ishiban.lody_feedback import Feedback, RoomWarnings
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-__all__ = ["OBSERVER_QUEUE_DEPTH", "observer_lines"]
+__all__ = ["OBSERVER_QUEUE_DEPTH", "ROOM_LINE", "observer_lines"]
 
 # Bounds the records held between the observer publisher and a consumer whose
 # ingestion is temporarily slow (storage retries). With the per-line cap this
@@ -99,6 +102,56 @@ class _LineBuffer:
             raise ProtocolError(message)
 
 
+ROOM_LINE = rb'{"type":"error","error":"Room unavailable ({\"status\":429})"}'
+
+
+def _room_sink(
+    lines: asyncio.Queue[bytes | ProtocolError | None],
+) -> cabc.Callable[[bytes], cabc.Awaitable[None]]:
+    """Translate only exact warnings emitted by the attached child.
+
+    Returns
+    -------
+    Callable
+        A fresh per-child framer, independent of the stdout sequence.
+    """
+    warnings = RoomWarnings()
+
+    async def receive(chunk: bytes) -> None:
+        """Send public health notices without logging session identifiers."""
+        for session, delay in warnings.feed(chunk):
+            if admission := ACTIVE.get():
+                with contextlib.suppress(ProtocolError):
+                    await admission.room(session, delay)
+            await lines.put(ROOM_LINE)
+
+    return receive
+
+
+async def _follow(
+    command: Command,
+    buffer: _LineBuffer,
+    lines: asyncio.Queue[bytes | ProtocolError | None],
+) -> None:
+    """Release the start reservation on first output, without crediting recovery."""
+    admission = ACTIVE.get()
+    lane = Lane("session.follow")
+    if admission:
+        await admission.wait_for_attachment()
+    token = await admission.start(lane) if admission else 0
+    async with live_bytes(command, stderr_sink=_room_sink(lines)) as handle:
+        async for chunk in handle.stdout:
+            if token and admission:
+                await admission.apply(
+                    lambda state, ticket=token: state.finish(
+                        lane, ticket, Feedback("success"), (admission.clock(), 0)
+                    )
+                )
+                token = 0
+            for line in buffer.feed(chunk.data):
+                await lines.put(line)
+
+
 async def _publish_lines(
     executable: str,
     workspace: str,
@@ -127,10 +180,7 @@ async def _publish_lines(
     command = Command(LODY, executable, (*args, "--follow"))
     try:
         with stream_failure_guard("Observer stream failed."):
-            async with live_bytes(command) as handle:
-                async for chunk in handle.stdout:
-                    for line in buffer.feed(chunk.data):
-                        await lines.put(line)
+            await _follow(command, buffer, lines)
         # JSON Lines permits a final record with no trailing newline. Flush it
         # inside the ``try`` so an over-long remainder is translated like any
         # other bound violation, rather than escaping without a marker.

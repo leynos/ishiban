@@ -24,6 +24,7 @@ from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests, unconfigured_transport
 from ishiban.live_background_probe import idle_session_ids
+from ishiban.lody_admission import ACTIVE
 from ishiban.observer_backoff import ObserverBackoff
 from ishiban.observer_diagnostics import (
     UpstreamObserverError,
@@ -325,12 +326,12 @@ class Collector:
         health: SourceHealth,
         scope: GenerationReads | None = None,
     ) -> list[asyncio.Task[None]]:
-        """Start the refresh, the quiet polls and recency for this generation.
+        """Start eligible workers and return their owned tasks.
 
         Returns
         -------
-        list of asyncio.Task
-            Background tasks for the observer to reap.
+        list
+            Tasks reaped on disconnect.
         """
         refresh = self._refresh(initial, start_immediately=True, health=health)
         if health.blocked is not None or not self._observer.has_targeted_reads:
@@ -343,14 +344,13 @@ class Collector:
                 scope=scope,
             )
         )
-        enrich = self.activity_enrichment.run_forever(
-            lambda: self.generation, readers=self._observer.readers, scope=scope
-        )
-        return [
-            asyncio.create_task(refresh),
-            observed_task(polls, "quiet_polls"),
-            observed_task(enrich, "activity_enrichment"),
-        ]
+        tasks = [asyncio.create_task(refresh), observed_task(polls, "quiet_polls")]
+        if ACTIVE.get() is None:
+            enrich = self.activity_enrichment.run_forever(
+                lambda: self.generation, readers=self._observer.readers, scope=scope
+            )
+            tasks.append(observed_task(enrich, "activity_enrichment"))
+        return tasks
 
     async def _follow(self, initial: CataloguePage | None = None) -> None:
         """Drain the attachment and its children before releasing grouped reads."""

@@ -153,3 +153,11 @@ async def observe(task_id):
 
 asyncio.run(observe("replace-with-public-session-id"))
 ```
+
+## Lody availability
+
+Owner-routed activity, history, agent, recency and Studio reads share the
+[CLI admission budget](adrs/adr-0023-lody-admission.md) with the browser. A
+deferred operation retains its existing unavailable or partial-result contract.
+The board resource remains readable from local evidence. See
+[admission tests](../tests/test_lody_admission.py) for refusal and recovery.

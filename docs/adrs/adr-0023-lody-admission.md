@@ -1,0 +1,86 @@
+# Architectural decision record (ADR) 0023: Share the Lody read budget
+
+## Status
+
+Proposed on 2026-12-29. This changes the autonomous recency schedule in
+[ADR 0015](adr-0015-collector-enrichment-and-sse.md).
+
+## Context
+
+The quiet poll queue in [#188](https://github.com/leynos/ishiban/pull/188)
+paces targeted reads. Catalogue refreshes, schedule pages and history metadata
+can still start outside that queue. At 64 candidates per minute, recency alone
+could request 3,840 starts an hour before allowing for runtime. Journal writes
+count successful changes. They cannot measure attempts or transferred bytes.
+The stopped preview's six stale candidates were archived. That sample cannot
+establish what consumed the quota.
+
+[Lody 0.126.0](https://github.com/LodyAI/Lody/blob/c7f03e65c78f2a1f51e5a0eac622f34f4af6a764/apps/cli/src/commands/session.ts#L7109-L7116)
+isolates room retries. Its JSON Lines command redirects console logging to
+standard error. A room warning can arrive without any observation event. A
+session show can synchronize documents and read history even when Ishiban needs
+only the last timestamp. Local output caps protect memory only.
+
+## Decision
+
+Keep the existing priority queue. Apply a second, durable check immediately
+before each online Lody command in the collector and server. The CLI binds a
+shared local directory per user and workspace selector under the default XDG
+state root, alongside the default journal directory. Use one stable selector
+and state root on one host. An advisory file lock serializes decisions and an
+atomic replacement publishes them. No lock spans a child process. A missing
+file starts a budget. An unreadable file defers work. An abandoned start
+reserves 90 seconds, longer than the longest bounded read. The observer
+releases its start reservation on output and keeps following.
+
+- Leave at least ten seconds between starts and after a bounded completion.
+  No unused slots accumulate. Interactive demand also sets aside the next 30
+  seconds for interactive work. A deferred caller receives unavailable.
+- A workspace 429 or rate_limited error starts a five-minute minimum,
+  doubling per strike with zero to 25% additional jitter and a two-hour cap.
+  Valid longer Retry-After and reset hints win, including HTTP dates. Persist
+  wall-clock deadlines across process restarts. After expiry, admit one probe.
+  Space recovery reads by at least a minute. Five consecutive positive
+  responses remove one strike. Observer uptime earns no credit.
+- For a session warning, match only the bounded anchored retry action from
+  the owned observer. Ignore arbitrary error detail. Block that room for at
+  least five minutes and respect the rounded delay plus one second. Pause
+  optional work for five minutes. Keep healthy rooms attached. A future typed
+  upstream diagnostic should replace the compatibility parser.
+- Timeouts, incomplete reads and ordinary negative responses defer the same
+  operation and member for 60 seconds, doubling with the same jitter to one
+  hour. No immediate retry loop runs. A recognized authentication or permission
+  refusal disables new starts pending operator intervention. Limit the file to
+  two MiB and 8,192 negative keys. Retain recent failures for at least a day
+  beyond expiry when pruning. Exhaustion fails closed.
+- Keep the observer and its metadata as the continuous source. Verify a
+  complete online catalogue at most hourly after success. Between checks, allow
+  one local-only scan every five minutes. Require an exact match with the last
+  verified catalogue before treating the cache as complete. Report mismatches
+  as unavailable and preserve earlier associations. Offline reads during an
+  observer refusal retain the existing partial-page rules.
+- Retain automation and schedule results independently. A successful
+  automation read waits 15 minutes. A schedule page waits ten minutes. Admit
+  one page per scan step, preserving the catalogue-bound checkpoint and the
+  existing complete-scan verification. Reconnect can lose in-memory page
+  progress but cannot reset the admission deadline.
+- The CLI collector has no visible-family witness. Start zero autonomous
+  recency reads. Preserve explicit owner-routed reads, revision fences and
+  cached results. A turn can change history without advancing catalogue message
+  time. Keep the execution watermark. Metadata-only changes retain valid
+  evidence, as tested in the collector unknown-fence suite.
+
+## Consequences
+
+The budget file contains admission counts by command class, room warning and
+workspace refusal counts, deadlines, expiry times and opaque lookup keys. These
+are proxies. A reservation can precede a failed launch. The CLI exposes no
+trusted room-open, catch-up or network byte counters here. Actual Streams
+egress remains unmeasured. Internal Lody retries and work inside a single
+command remain under Lody's control. Independent hosts and aliases do not share
+the local file. Clock corrections can change real waiting time.
+
+Family selection can remain provisional. In a busy workspace, low-priority
+checks can be deferred indefinitely. Cached metadata can lag live changes.
+Owner, removal and execution checks still apply. No refusal causes a switch of
+provider, credentials or transport.

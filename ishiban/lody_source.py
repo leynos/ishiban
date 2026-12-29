@@ -17,7 +17,8 @@ import msgspec
 
 from ishiban import observation
 from ishiban.lody import read_catalogue
-from ishiban.lody_observer import observer_lines
+from ishiban.lody_admission import ACTIVE, catalogue_key, observe_feedback
+from ishiban.lody_observer import ROOM_LINE, observer_lines
 from ishiban.observer_diagnostics import observer_error_summary
 from ishiban.protocol import MAX_LINE_BYTES, StreamPosition, decode_event
 
@@ -61,6 +62,9 @@ async def _translated(
     async for line in lines:
         summary = observer_error_summary(line)
         if summary is not None:
+            if line != ROOM_LINE:
+                with contextlib.suppress(observation.ProtocolError):
+                    await observe_feedback(line)
             yield _diagnostic(summary)
             continue
         event = decode_event(line, workspace_id, position)
@@ -108,7 +112,23 @@ class LodySource:
         -------
         CataloguePage
             Successful, validated catalogue metadata.
+
+        Raises
+        ------
+        observation.ProtocolError
+            When local facts differ from the verified membership.
         """
+        admission = ACTIVE.get()
+        if admission is not None:
+            cache = await admission.apply(
+                lambda state: (state.fresh.get("session.list", 0), state.catalogue)
+            )
+            if cache[0] > admission.clock():
+                page = await self.discover_offline()
+                if catalogue_key(page) != cache[1]:
+                    message = "Offline catalogue differs from verified evidence."
+                    raise observation.ProtocolError(message)
+                return dc.replace(page, is_cached=True)
         return await _validated(read_catalogue(self.workspace, self.executable))
 
     async def discover_offline(self) -> CataloguePage:
@@ -119,6 +139,8 @@ class LodySource:
         CataloguePage
             Successful, validated catalogue metadata from the cache.
         """
+        if admission := ACTIVE.get():
+            await admission.offline_slot()
         return await _validated(
             read_catalogue(self.workspace, self.executable, offline=True)
         )
