@@ -104,10 +104,8 @@ async def test_a_listing_without_an_answer_ends_at_its_deadline(
         return await pending
 
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
-    with mock.patch.object(studio_roadmap, "LISTING_SECONDS", 0):
-        assert await studio_roadmap.list_documents(_wait, key) is ListingState.FAILED, (
-            "Give up."
-        )
+    result = await studio_roadmap.list_documents(_wait, key, deadline_seconds=0)
+    assert result is ListingState.FAILED, "Give up."
     message = "Studio document listing unavailable category=deadline"
     assert_warning_contract(caplog, [("ishiban.studio_roadmap", message)])
 
@@ -171,7 +169,9 @@ async def test_missing_directory_is_a_successful_listing(
     assert not decode_documents(missing.body, "a/b"), "No directory means no files."
     github = GitHubRoadmaps(support.scripted_github(missing), store)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
-    listed = await studio_roadmap.list_documents(github.documents, key)
+    listed = await studio_roadmap.list_documents(
+        github.documents, key, deadline_seconds=5
+    )
     assert listed == (), "No retry needed."
     assert_warning_contract(caplog, [])
 
@@ -190,15 +190,15 @@ def test_only_regular_files_are_listed(mode: int) -> None:
 @pytest.mark.asyncio
 async def test_recent_does_not_discover_documents(store: RemoteCacheStore) -> None:
     """Reading a cached listing cannot initiate another directory query."""
-    reader = Roadmaps("w", store, support.ScriptedExporter())
+    reader = support.roadmap_refresher(store)
     github = support.scripted_github(
         support.head_frame(),
         support.roadmap_frame("# Tasks"),
         support.directory_frame("guide.md"),
     )
     await support.read_roadmap(reader, github)
-    with mock.patch.object(studio_roadmap, "list_documents") as discover:
-        cached = await reader.recent("a/b", RoadmapRevision.HEAD)
+    with mock.patch("ishiban.studio_config.list_documents") as discover:
+        cached = await reader.cached.recent("a/b", RoadmapRevision.HEAD)
     discover.assert_not_called()
     assert cached is not None, "Exercise a cache hit."
     assert cached.document["documents"] == ["docs/guide.md"], "Reuse the listing."

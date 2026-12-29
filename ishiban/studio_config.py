@@ -110,7 +110,9 @@ def compose_roadmaps(
                 exporter.export, directory=store.cache_directory / "tmp"
             ),
             publications=SharedPublications(store, now(), revision, pending),
-            discover=functools.partial(list_documents, github.documents)
+            discover=functools.partial(
+                list_documents, github.documents, deadline_seconds=5.0
+            )
             if revision is RoadmapRevision.HEAD
             else None,
         )
