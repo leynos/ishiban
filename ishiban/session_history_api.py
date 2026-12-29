@@ -8,11 +8,10 @@ selection changes, 501 when the owner offers no history and 503 for an outage.
 import typing as typ
 
 import falcon
-import msgspec
 
 from ishiban.inspector_api import requested_session_id
+from ishiban.session_inspection import history_frame
 from ishiban.session_read_results import ReadStatus
-from ishiban.turn_fields import encode_turn_fields
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -79,17 +78,4 @@ class SessionHistoryResource:
             self._reader.forget(session, revision)
         result = await self._conversations.read(session, revision)
         conversation = _published(result)
-        history, evidence = conversation.history, conversation.evidence
-        resp.media = {
-            "workspaceId": self._reader.workspace_id,
-            "sessionId": history.session_id,
-            "revision": revision,
-            "total": history.total,
-            "hasMore": history.has_more,
-            "entries": msgspec.to_builtins(history.entries),
-            "turnEvidence": {
-                turn_id: encode_turn_fields(turn, include_empty_error=True)
-                for turn_id, turn in evidence.facts.items()
-            },
-            "undecoratedTurnIds": evidence.undecorated,
-        }
+        resp.media = history_frame(self._reader.workspace_id, revision, conversation)

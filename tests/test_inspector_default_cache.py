@@ -13,12 +13,12 @@ from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 from ishiban.domain import PullRequest
 from ishiban.github_pr import PullRequestLookupResult
-from ishiban.inspector_api import (
-    _seed_shared_defaults,
-)
 from ishiban.pull_request_details import (
     PullRequestLookup,
     PullRequestTitles,
+)
+from ishiban.session_inspection import (
+    seed_title_defaults,
 )
 
 if typ.TYPE_CHECKING:
@@ -52,8 +52,8 @@ async def test_inspector_seed_failure_emits_a_bounded_category(
     """An unreadable shared store emits one bounded category."""
     reader = PullRequestTitles(default_branches=DefaultBranchCache())
 
-    with caplog.at_level(logging.WARNING, logger="ishiban.inspector_api"):
-        status = await _seed_shared_defaults(
+    with caplog.at_level(logging.WARNING, logger="ishiban.session_inspection"):
+        status = await seed_title_defaults(
             typ.cast("Store", FailingReadStore()), reader
         )
 
@@ -64,7 +64,7 @@ async def test_inspector_seed_failure_emits_a_bounded_category(
         caplog,
         [
             (
-                "ishiban.inspector_api",
+                "ishiban.session_inspection",
                 "PR target defaults unavailable category=storage",
             )
         ],

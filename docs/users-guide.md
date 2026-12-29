@@ -1509,3 +1509,48 @@ Ishiban never observed, and it never reads transcripts. To rebuild a damaged
 index, stop both processes and remove `observatory.sqlite3.log.sqlite3` with its
 `-wal` and `-shm` companions from the state directory. Restart the collector.
 The journal is unaffected.
+
+## Connect a local agent with MCP
+
+Start the collector and run `ishiban serve` as usual. Configure Trel or another
+Model Context Protocol (MCP) client for Streamable HTTP at
+`http://127.0.0.1:8765/mcp`, replacing the port if necessary. The endpoint
+accepts local clients without credentials. Any trusted process on this machine
+can read visible conversations and edit local annotations and prompt files.
+Keep it on loopback. Remote access and browser requests with an Origin header
+are unsupported. The browser continues to use `/api/v1/events`.
+
+For a Codex agent on the same host, run
+`codex mcp add ishiban --url http://127.0.0.1:8765/mcp` in its environment.
+Start a new Codex session and ask for the board snapshot. Use `board_changes`
+with the last cursor and annotation revision to catch up between turns.
+
+Initialize the client and call `tools/list` to discover the
+[capabilities and schemas](mcp-capabilities.md). Treat returned text as data,
+including issue bodies, messages and shell command previews. Copying a command
+does not run it. No operation sends chat, starts a session or edits GitHub.
+
+See the [Python SDK example](mcp-capabilities.md#python-client-example) for a
+full subscribe, read and edit cycle. To search the board, call `board_families`
+with a literal `q` and optional `provider`, `activity` and `includeArchived`
+controls. Use `roadmap_portfolio` with `workspaceId` and `repository` to rank
+work from the selected roadmap and linked evidence. Use `upstreamRevisions` to
+pin upstream projects to main or a release.
+
+A notification on the server-sent events (SSE) stream means that one or more
+changes are available. To replay, call `board_changes` with `workspaceId`,
+`after` set to the last applied journal cursor and `annotationRevision` set to
+the last applied sidecar revision. Apply at most 100 events per page in order.
+Advance only to the last applied event cursor. Replace the entire annotation
+map when returned and save its `revision`. Repeat until no events remain.
+Subscribe again and read a fresh snapshot on reconnect or `resetRequired`. A
+conflict requires a fresh read before deciding on another edit. Refresh the
+prompt bank before retrying a stale profile or template.
+
+Display choices apply to this connection's MCP session. A new session starts
+with overview density and panorama presentation. When reading history, pass the
+exact selected workspace, session and revision. Search matches literal text in
+the bounded visible page. For what-if rankings with `roadmap_unlocks`, supply
+each open task with a qualified ID, its outstanding prerequisites in `waiting`
+and an `isUnverified` flag for incomplete evidence. Choose `Immediate`,
+`Ambitious` or `Ikarean` to include successively more conditional work.

@@ -9,13 +9,13 @@ import typing as typ
 
 import msgspec
 
-from ishiban.activity_resolution import MissingSessionError
-from ishiban.bounded_batch import MAX_FRAME_BYTES as MAX_ACTIVITY_FRAME_BYTES
 from ishiban.bounded_batch import completed_results, prepare_batch, start_results
-from ishiban.domain import StorageUnavailableError
-from ishiban.public_projection import public_session
+from ishiban.session_inspection import (
+    MAX_ACTIVITY_FRAME_BYTES,
+    activity_frame,
+    resolve_activity_member,
+)
 from ishiban.session_read_diagnostics import batch_projection_failure
-from ishiban.storage.session_queries import projection_row
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -25,6 +25,8 @@ if typ.TYPE_CHECKING:
 
     from ishiban.activity_resolution import ActivityResolver
     from ishiban.storage.session_queries import CapturedProjection
+
+__all__ = ["MAX_ACTIVITY_FRAME_BYTES", "BatchSessionActivityResource"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -43,7 +45,7 @@ class BatchSessionActivityResource:
             req,
             resp,
             lambda session_id: len(
-                _oversize_frame(self.resolver.workspace_id, session_id)
+                _encode_frame(self.resolver.workspace_id, session_id, None)
             ),
             error_message="An activity result identity exceeds the frame limit.",
         )
@@ -86,14 +88,7 @@ class BatchSessionActivityResource:
         tuple[str, CapturedProjection or None]
             The input identity and its optional lazy projection.
         """
-        try:
-            outcome = await self.resolver.resolve_and_remember_activity(session_id)
-        except MissingSessionError:
-            return session_id, None
-        except StorageUnavailableError as error:
-            batch_projection_failure(self.resolver.workspace_id, session_id, error)
-            return session_id, None
-        return session_id, outcome.projection
+        return await resolve_activity_member(self.resolver, session_id)
 
 
 def _encode_frame(
@@ -106,34 +101,7 @@ def _encode_frame(
     bytes
         The compact JSON object followed by exactly one newline.
     """
-    frame = (
-        msgspec.json.encode({
-            "workspaceId": workspace_id,
-            "sessionId": session_id,
-            "session": public_session(projection_row(projection))
-            if projection is not None
-            else None,
-        })
-        + b"\n"
-    )
-    if len(frame) <= MAX_ACTIVITY_FRAME_BYTES:
-        return frame
-    return _oversize_frame(workspace_id, session_id)
-
-
-def _oversize_frame(workspace_id: str, session_id: str) -> bytes:
-    """Identify one oversized member without serializing its private facts.
-
-    Returns
-    -------
-    bytes
-        A typed NDJSON marker with no ``session`` field for legacy decoders.
-    """
     return (
-        msgspec.json.encode({
-            "workspaceId": workspace_id,
-            "sessionId": session_id,
-            "outcome": "response_too_large",
-        })
+        msgspec.json.encode(activity_frame(workspace_id, session_id, projection))
         + b"\n"
     )

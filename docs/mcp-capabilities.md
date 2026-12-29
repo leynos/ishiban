@@ -1,0 +1,107 @@
+# Ishiban MCP capability matrix v1
+
+This inventory covers the cumulative stack through pull request (PR) 192. The
+Model Context Protocol (MCP) client discovers exact input schemas with
+`tools/list`. [The contract test](../tests/test_mcp_contract.py) checks the
+inventory against the public routes, client sources and discovered schemas.
+Paths in braces select a public session. See the [users' guide](users-guide.md)
+for connection and recovery examples.
+
+Table 1. Workspace operations, scopes and parity tests under `tests/`.
+
+| Feature                                          | UI or HTTP entry                                                                                  | MCP operation                                                                                                                  | Access and scope                                              | Parity test           |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | --------------------- |
+| Board and collector health                       | `/api/v1/snapshot`                                                                                | `board_snapshot`                                                                                                               | Read public families, provenance and review facts             | test_mcp_network.py   |
+| Board filters                                    | Board search, provider and activity controls                                                      | `board_families`                                                                                                               | Read matching public session families                         | test_mcp_ownership.py |
+| Dashboard download                               | `/.json`                                                                                          | `dashboard_export`                                                                                                             | Read the public export                                        | test_mcp_board.py     |
+| Observation, source, annotation and reset events | `/api/v1/events`                                                                                  | `board_changes`                                                                                                                | Subscribe to `ishiban://board/snapshot` and read replay pages | test_mcp_network.py   |
+| Inspector and directory                          | `/api/v1/sessions/{session_id}`, `/api/v1/session-detail`                                         | `session_detail`, `session_search`                                                                                             | Read one turn page or filter visible metadata                 | test_mcp_board.py     |
+| Activity                                         | `/api/v1/sessions/{session_id}/activity`, `/api/v1/session-activity`, `/api/v1/sessions/activity` | `session_activity`, `session_activity_batch`                                                                                   | Read owner evidence and fill the sidecar                      | test_mcp_sessions.py  |
+| Recency                                          | `/api/v1/sessions/recency`                                                                        | `session_recency_batch`                                                                                                        | Read owner timestamps                                         | test_mcp_sessions.py  |
+| Agent details                                    | `/api/v1/sessions/{session_id}/agent`, `/api/v1/session-agent`                                    | `session_agent`                                                                                                                | Read one selected revision                                    | test_mcp_sessions.py  |
+| Pull requests                                    | `/api/v1/sessions/{session_id}/pull-requests`, `/api/v1/session-pull-requests`                    | `session_pull_requests`, `session_pull_requests_batch`, `refresh_session_pull_requests`, `refresh_session_pull_requests_batch` | Read or refresh titles for selected revisions                 | test_mcp_sessions.py  |
+| Session viewer                                   | `/api/v1/studio/history`                                                                          | `session_history`, `refresh_session_history`                                                                                   | Read, refresh and search one visible conversation             | test_mcp_sessions.py  |
+| Observation log                                  | `/api/v1/event-log`                                                                               | `event_log`                                                                                                                    | Read filtered local pages                                     | test_mcp_board.py     |
+| Worker and database                              | `/health`, `/ready`                                                                               | `health`                                                                                                                       | Read liveness or request readiness                            | test_mcp_board.py     |
+| Notes and status                                 | `/api/v1/task-annotations`                                                                        | `annotations_get`, `annotation_update`                                                                                         | Read and write local state at an observed revision            | test_mcp_network.py   |
+| Density and presentation                         | `/api/v1/interface-state`                                                                         | `interface_get`, `interface_update`                                                                                            | Read and replace session preferences                          | test_mcp_board.py     |
+| Repository picker                                | `/api/v1/studio/repositories`                                                                     | `studio_repositories`                                                                                                          | Read or refresh linked repositories                           | test_mcp_studio.py    |
+| Issues and comments                              | `/api/v1/studio/issues`, `/api/v1/studio/issue`                                                   | `studio_issues`, `studio_issue_detail`                                                                                         | Read or refresh visible GitHub content                        | test_mcp_studio.py    |
+| Lody choices                                     | `/api/v1/studio/lody-catalogues`                                                                  | `studio_lody_catalogues`                                                                                                       | Read or refresh eligible choices                              | test_mcp_studio.py    |
+| GIST, Markdown and plans                         | `/api/v1/studio/roadmap`                                                                          | `studio_roadmap`, `studio_plan`                                                                                                | Read the selected revision or task plan                       | test_mcp_studio.py    |
+| Unlock ranking                                   | GIST outlook selector                                                                             | `roadmap_unlocks`                                                                                                              | Compute from supplied open prerequisites                      | test_mcp_board.py     |
+| Linked portfolio                                 | GIST portfolio and revision selectors                                                             | `roadmap_portfolio`                                                                                                            | Read linked roadmap evidence and rank verified tasks          | test_mcp_portfolio.py |
+| Prompt templates and project profiles            | `/api/v1/roadmap-prompts`                                                                         | `roadmap_prompt_bank`, `roadmap_prompt_preview`, `roadmap_prompt_save`                                                         | Read, preview and conditionally write local files             | test_mcp_studio.py    |
+| Prompt editor and launch preview                 | Issue and roadmap Studio                                                                          | `studio.compose_issue_prompt`, `studio.compose_roadmap_prompt`, `studio.render_lody_command`                                   | Render supplied text and validate local parent selection      | test_mcp_composer.py  |
+
+## Presentation and client responsibilities
+
+Layout, scrolling, focus, animation, icons, tooltips, graph geometry, clipboard
+access and editor selection are presentation-only. Their underlying facts,
+links and copyable text travel in the corresponding results. Local search,
+selection of upstream revisions and the optional inclusion of archived sessions
+do not grant access to any other workspace. Use `roadmap_portfolio` to rank the
+visible linked projects from Studio evidence. For a what-if calculation,
+`roadmap_unlocks` uses the outstanding dependencies supplied by the client.
+Demo fixtures belong to the browser and never join the live workspace.
+
+Version 1 uses object arguments and structured results. Add optional fields
+compatibly. Keep old names, required inputs, revision meanings and subscription
+URIs stable until a documented replacement, migration example and removal
+window have been reviewed. A breaking change needs a new matrix version and
+tests for the transition. Clients should rediscover tools after reconnecting.
+
+## Session ownership
+
+Use the durable public session ID even when two providers report the same
+upstream ID. The application resolves the original owner for activity, recency,
+agent labels and bounded history. Retired owners keep their last projection and
+cannot fall back to a different reader. Successful batch members survive
+independently. Removal and rediscovery invalidate the old selection. Snapshot,
+replay and export use the same public family links and navigation destinations.
+The [ownership tests](../tests/test_mcp_ownership.py) exercise these cases
+through the network client.
+
+A GitHub quota refusal ends upstream work for that PR refresh batch. Earlier
+results and the partial response survive. Remaining members report
+`rate_limited` with status 429. Cached reads remain available.
+
+## Python client example
+
+For example, use the Python SDK from the project environment to read the board,
+subscribe to changes and set a note on a deliberately chosen task. Replace the
+example ID with a public session ID from the board.
+
+```python
+import asyncio
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from pydantic import AnyUrl
+
+
+async def observe(task_id):
+    changed = asyncio.Event()
+
+    async def notify(message):
+        if getattr(getattr(message, "root", None), "method", "") == "notifications/resources/updated":
+            changed.set()
+
+    async with streamable_http_client("http://127.0.0.1:8765/mcp") as (read, write, _):
+        async with ClientSession(read, write, message_handler=notify) as client:
+            await client.initialize()
+            board = AnyUrl("ishiban://board/snapshot")
+            await client.subscribe_resource(board)
+            state = (await client.call_tool("board_snapshot", {})).structuredContent
+            edit = {"workspaceId": state["workspaceId"], "taskId": task_id, "note": "Ready for review",
+                    "expectedRevision": state["taskAnnotationRevision"]}
+            result = await client.call_tool("annotation_update", edit)
+            if result.isError:
+                print(result.content)
+                return
+            await asyncio.wait_for(changed.wait(), timeout=10)
+            print((await client.read_resource(board)).contents)
+            await client.unsubscribe_resource(board)
+
+
+asyncio.run(observe("replace-with-public-session-id"))
+```

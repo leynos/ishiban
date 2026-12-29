@@ -163,7 +163,8 @@ async def test_storage_failure_is_recorded_without_the_path(
 ) -> None:
     """An unreadable root returns 500 and names only the category."""
     with mock.patch(
-        "ishiban.roadmap_prompt_api.read_bank", side_effect=PermissionError(_PRIVATE)
+        "ishiban.roadmap_prompt_service.read_bank",
+        side_effect=PermissionError(_PRIVATE),
     ):
         result = await client.get(_URL)
     assert result.status_code == 500, "Report a local storage failure."

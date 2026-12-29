@@ -11,7 +11,6 @@ import os
 import typing as typ
 
 import falcon
-import msgspec
 from falcon import asgi
 
 from ishiban.activity_api import mount_activity
@@ -32,11 +31,11 @@ from ishiban.board_api import (
 )
 from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
+from ishiban.board_views import ReplayUnavailableError, replay
 from ishiban.detail_pagination import parse_event_id
 from ishiban.event_log_api import EventLogResource
 from ishiban.github_app_lookup import AppPullRequestLookup
 from ishiban.health_api import HealthResource
-from ishiban.health_projection import board_health
 from ishiban.inspector_api import (
     AgentDetailsResource,
     PullRequestDetailsResource,
@@ -45,6 +44,9 @@ from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResourc
 from ishiban.lazy_activity import LazyActivity
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.lody_links import is_native_linkable
+from ishiban.mcp_portfolio import portfolio_tool
+from ishiban.mcp_sessions import SessionBindings, session_tools
+from ishiban.mcp_studio import studio_tools
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_prompt_api import RoadmapPrompts
@@ -59,12 +61,14 @@ from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.session_queries import session_queries
 from ishiban.studio_api import mount_studio
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
+from ishiban.workspace_protocol import WorkspaceApp
 from ishiban.xdg_paths import resolve_config_path
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.mcp_contract import Tool
     from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
 
@@ -237,10 +241,7 @@ class EventsResource:
         )
 
     async def _current_views(self, cursor: int) -> list[dict[str, object]]:
-        """Overlay sidecar activity on one committed replay batch.
-
-        For example, a restored failure changes the emitted view, not the
-        journal row or its durable cursor.
+        """Overlay current activity on one committed replay batch.
 
         Returns
         -------
@@ -249,34 +250,27 @@ class EventsResource:
 
         Raises
         ------
-        StorageUnavailableError
+        ReplayUnavailableError
             If the registry cannot resolve the batch before delivery.
         """
-        rows = await self.store.events(cursor, limit=100)
-        session_rows = [row for row in rows if "sessionId" in row]
-        projections = [
-            msgspec.convert(row["projection"], type=dict[str, object])
-            for row in session_rows
-        ]
-        views = await self.store.restore_activity(projections)
         try:
-            public = await self.board.sessions(views)
-        except StorageUnavailableError:
-            report_owner_failure(self.store.workspace_id, len(views), surface="events")
+            return await replay(self.store, self.board, cursor)
+        except ReplayUnavailableError as error:
+            report_owner_failure(self.store.workspace_id, error.size, surface="events")
             raise
-        for row, view in zip(session_rows, public, strict=True):
-            row["projection"] = view
-        for row in rows:
-            if row["source"] == "collector":
-                row["projection"] = board_health(
-                    typ.cast("dict[str, object]", row["projection"])
-                )
-        return rows
 
 
-def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
-    """Share each owner-routed read between its path and query aliases."""
-    mount_activity(app, store, readers)
+def _mount_reads(
+    app: asgi.App, store: Store, readers: SessionReads, titles: PullRequestTitles
+) -> list[Tool]:
+    """Share each owner-routed read between its path and query aliases.
+
+    Returns
+    -------
+    list
+        Session operations bound to the same caches.
+    """
+    resolver = mount_activity(app, store, readers)
     app.add_route("/api/v1/sessions/recency", SessionRecencyResource(readers))
     agent_resource = AgentDetailsResource(readers)
     app.add_route("/api/v1/sessions/{session_id}/agent", agent_resource)
@@ -288,25 +282,32 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     app.add_route(
         "/api/v1/studio/history", SessionHistoryResource(history, conversations)
     )
-
-
-def _mount_pull_requests(
-    app: asgi.App, store: Store, lookup: AppPullRequestLookup
-) -> None:
-    """Serve pull-request titles by path and by query from one shared cache."""
-    resource = PullRequestDetailsResource(store, PullRequestTitles(lookup=lookup))
+    resource = PullRequestDetailsResource(store, titles)
     app.add_route("/api/v1/sessions/{session_id}/pull-requests", resource)
     app.add_route("/api/v1/session-pull-requests", resource)
 
+    return session_tools(
+        SessionBindings(readers, store, resolver, history, conversations, titles)
+    )
 
-def _mount_prompts(app: asgi.App, cfg: AppConfig, workspace_id: str) -> None:
-    """Serve portable prompt files from the operator's configuration root."""
+
+def _mount_prompts(
+    app: asgi.App, cfg: AppConfig, workspace_id: str
+) -> BankFiles | None:
+    """Serve portable prompt files from the operator's configuration root.
+
+    Returns
+    -------
+    BankFiles or None
+        The shared local bank when configured.
+    """
     try:
         bank = BankFiles(resolve_config_path(cfg.config_directory, environ=os.environ))
     except ValueError:
         # Prompt requests report the missing directory. The board needs none.
         bank = None
     app.add_route("/api/v1/roadmap-prompts", RoadmapPrompts(bank, workspace_id))
+    return bank
 
 
 def _mount_board(
@@ -328,7 +329,7 @@ def create_app(
     *,
     sources: ApiReaders | None = None,
     cookie_secret: bytes | None = None,
-) -> asgi.App:
+) -> WorkspaceApp:
     """Build the read-only ASGI application and optional same-origin static UI.
 
     For example, ``create_app(store, Path('dist'))`` serves a Bun-built board.
@@ -352,7 +353,7 @@ def create_app(
     github = AppPullRequestLookup(cfg.github_transport)
     studio = cfg.studio_service or build_default_studio_service(store, cfg)
     annotations = AnnotationStream()
-    app: asgi.App = asgi.App(
+    app = WorkspaceApp(
         middleware=[Lifecycle(store, (activity, show_reader, github, studio))]
     )
     _mount_board(app, store, board, cfg)
@@ -360,23 +361,33 @@ def create_app(
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
-    _mount_reads(
-        app,
+    app.bind_protocol(
         store,
-        sources.bind(
-            session_queries(store),
-            ReadCapabilities(
-                activity=activity.read,
-                agent=SessionAgentDetails(
-                    store.workspace_id, slug, show_reader=show_reader
-                ).read,
-                recency=show_reader.read,
-                history=LodyHistoryReader(store.workspace_id, slug).read,
+        board,
+        annotations,
+        [
+            portfolio_tool(studio),
+            *_mount_reads(
+                app,
+                store,
+                sources.bind(
+                    session_queries(store),
+                    ReadCapabilities(
+                        activity=activity.read,
+                        agent=SessionAgentDetails(
+                            store.workspace_id, slug, show_reader=show_reader
+                        ).read,
+                        recency=show_reader.read,
+                        history=LodyHistoryReader(store.workspace_id, slug).read,
+                    ),
+                ),
+                PullRequestTitles(lookup=github),
             ),
-        ),
+            *studio_tools(
+                studio, _mount_prompts(app, cfg, store.workspace_id), store.workspace_id
+            ),
+        ],
     )
-    _mount_pull_requests(app, store, github)
-    _mount_prompts(app, cfg, store.workspace_id)
     mount_studio(app, studio)
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())

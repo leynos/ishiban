@@ -1,0 +1,28 @@
+"""Shared display choices for independently owned clients."""
+
+import typing as typ
+
+import msgspec
+
+DENSITIES = frozenset({"overview", "compact", "balanced", "roomy", "comfortable"})
+PRESENTATIONS = frozenset({"panorama", "matrix", "list"})
+type Density = typ.Literal["overview", "compact", "balanced", "roomy", "comfortable"]
+type Presentation = typ.Literal["panorama", "matrix", "list"]
+
+
+class InterfaceState(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
+    """Validated display controls; defaults to overview panorama."""
+
+    density: Density = "overview"
+    presentation: Presentation = "panorama"
+
+    def __post_init__(self) -> None:
+        """Reject invalid direct construction as well as decoded values.
+
+        Raises
+        ------
+        ValueError
+            If either field is outside the declared interface-state enums.
+        """
+        if self.density not in DENSITIES or self.presentation not in PRESENTATIONS:
+            raise ValueError

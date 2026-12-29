@@ -1245,3 +1245,10 @@ ExecPlan records candidate revisions and the remaining review work.
 [adr-007]: adrs/adr-0007-session-tab-families.md
 [adr-008]: adrs/adr-0008-runtime-evidence-policy.md
 [adr-010]: adrs/adr-0010-domain-serialization-boundary.md
+
+## Local agent interface
+
+The [MCP adapter decision](adrs/adr-0022-local-mcp.md) keeps the observer
+read-only. An agent reads the same public projections as the browser through a
+sibling adapter. The [capability matrix](mcp-capabilities.md) distinguishes
+local editing from provider reads and text-only command previews.

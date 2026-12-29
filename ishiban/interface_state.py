@@ -16,6 +16,11 @@ import msgspec
 from falcon import asgi
 from itsdangerous import BadData, URLSafeTimedSerializer
 
+from ishiban.display_choices import DENSITIES as DENSITIES
+from ishiban.display_choices import PRESENTATIONS as PRESENTATIONS
+from ishiban.display_choices import Density as Density
+from ishiban.display_choices import InterfaceState as InterfaceState
+from ishiban.display_choices import Presentation as Presentation
 from ishiban.request_body import read_bounded_body
 
 COOKIE_NAME = "ishiban_interface_state"
@@ -26,28 +31,6 @@ MAX_REQUEST_ERROR = "Interface state request exceeds 1,024 bytes."
 SIGNING_KEY_FILENAME = "interface-state.key"
 SIGNING_KEY_BYTES = 32
 SIGNING_KEY_MODE = 0o600
-DENSITIES = frozenset({"overview", "compact", "balanced", "roomy", "comfortable"})
-PRESENTATIONS = frozenset({"panorama", "matrix", "list"})
-type Density = typ.Literal["overview", "compact", "balanced", "roomy", "comfortable"]
-type Presentation = typ.Literal["panorama", "matrix", "list"]
-
-
-class InterfaceState(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
-    """Validated display controls; defaults to overview panorama."""
-
-    density: Density = "overview"
-    presentation: Presentation = "panorama"
-
-    def __post_init__(self) -> None:
-        """Reject invalid direct construction as well as decoded values.
-
-        Raises
-        ------
-        ValueError
-            If either field is outside the declared interface-state enums.
-        """
-        if self.density not in DENSITIES or self.presentation not in PRESENTATIONS:
-            raise ValueError
 
 
 class _MessagePackAdapter:

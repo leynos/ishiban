@@ -1,13 +1,12 @@
 """Serve snapshots, dashboard exports and inspector detail through Falcon."""
 
-import datetime as dt
 import typing as typ
 
 import falcon
 import msgspec
 
 from ishiban import diagnostics
-from ishiban.dashboard_dump import build_dashboard_dump
+from ishiban.board_views import dashboard_export, session_detail
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.diagnostics import ReadOutcome, identity_tag, record_read_outcome
 from ishiban.inspector_api import requested_session_id
@@ -125,16 +124,13 @@ class SessionResource:
             )
         except ValueError as exc:
             raise falcon.HTTPBadRequest(description="Invalid turn cursor.") from exc
-        detail = await self.store.detail(session_id, after)
-        if detail is None:
-            raise falcon.HTTPNotFound
-        projection = msgspec.convert(detail["session"], type=dict[str, object])
-        restored = (await self.store.restore_activity([projection]))[0]
         try:
-            detail["session"] = (await self.board.sessions([restored]))[0]
+            detail = await session_detail(self.store, self.board, session_id, after)
         except StorageUnavailableError:
             report_owner_failure(self.store.workspace_id, 1, surface="session")
             raise falcon.HTTPServiceUnavailable from None
+        if detail is None:
+            raise falcon.HTTPNotFound
         resp.media = detail
 
 
@@ -155,15 +151,4 @@ class DashboardDumpResource:
         """
         snapshot = await _board_snapshot(self.store, self.board, surface="export")
         annotations = await self.store.annotations.list_all()
-        generated_at = (
-            dt.datetime
-            .fromtimestamp(self.store.wall_clock(), dt.UTC)
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
-        resp.media = build_dashboard_dump(
-            snapshot,
-            annotations,
-            generated_at=generated_at,
-            workspace_slug=typ.cast("str | None", snapshot.get("workspaceSlug")),
-        )
+        resp.media = dashboard_export(self.store, snapshot, annotations)
