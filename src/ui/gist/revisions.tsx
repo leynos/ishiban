@@ -34,21 +34,27 @@ interface Request {
   key: string;
 }
 
+/** Name each upstream project that a task requires. */
+function externalProjects(data: Data): string[] {
+  const tasks = data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks));
+  const requirements = tasks.flatMap((task) => task.external_requires ?? []);
+  return [...new Set(requirements.map((requirement) => requirement.project))];
+}
+
+/** Address one linked roadmap, or nothing when the project has no unique repository. */
+function revisionUrl(repository: string, revision: string, scope?: Scope): string {
+  if (!repository) return '';
+  const refresh = scope?.refresh ? '&refresh=1' : '';
+  return `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`;
+}
+
 /** Only direct prerequisites can initiate reads. A demo or ambiguous binding has no URL. */
 function requestsFor(data: Data, choices: readonly string[], scope?: Scope): Request[] {
-  const projects = new Set(
-    data.phases.flatMap((p) =>
-      p.steps.flatMap((s) => s.tasks.flatMap((t) => t.external_requires?.map((r) => r.project) ?? []))
-    )
-  );
-  const refresh = scope?.refresh ? '&refresh=1' : '';
-  return [...projects].map((project) => {
+  return externalProjects(data).map((project) => {
     const repository = binding(project, scope);
     const revision = choices.includes(repository) ? 'release' : 'main';
     const workspace = scope?.workspace ?? '';
-    const url = repository
-      ? `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`
-      : '';
+    const url = revisionUrl(repository, revision, scope);
     return {project, revision, repository, workspace, url, key: JSON.stringify([project, url])};
   });
 }
