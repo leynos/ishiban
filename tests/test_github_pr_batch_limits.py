@@ -125,3 +125,35 @@ async def test_other_forbidden_bodies_remain_auth_failures(content: bytes) -> No
     result = await read_pull_requests(urls, transport=make_mock_app_reader(handler))
     assert result.failure == "auth", "Retain the redacted authorization category."
     assert handler.call_count == 2, "An ordinary refusal does not stop the lookup."
+
+
+@pytest.mark.asyncio
+async def test_partial_defaults_survive_and_the_next_lookup_can_read() -> None:
+    """A rate limit ends one lookup and leaves its observed default usable."""
+    urls = [f"https://github.com/example/project/pull/{n}" for n in range(1, 42)]
+    repo = {
+        "defaultBranchRef": {"name": "trunk"},
+        "pullRequest": {"title": "Kept", "state": "OPEN", "isDraft": False},
+    }
+    handler = mock.Mock(
+        side_effect=[
+            httpx2.Response(
+                200, json={"data": {"p0": repo}, "errors": [{"type": "RATE_LIMITED"}]}
+            ),
+            httpx2.Response(200, json={"data": {"p0": repo}}),
+        ]
+    )
+    reader = make_mock_app_reader(handler)
+    first = await read_pull_requests(urls, transport=reader)
+    handler.assert_called_once()
+    assert first.default_branches == {"example/project": "trunk"}, (
+        "Keep the repository default from the partially refused response."
+    )
+    assert first.records[urls[0]].default_branch_name == "trunk", (
+        "Keep the same default on the accessible PR."
+    )
+
+    later = await read_pull_requests([urls[-1]], transport=reader)
+    assert list(later.records) == [urls[-1]], "A new lookup can fetch the skipped PR."
+    assert not later.is_partial, "The earlier rate limit must not leak into this call."
+    assert handler.call_count == 2, "Only the new lookup starts a second request."
