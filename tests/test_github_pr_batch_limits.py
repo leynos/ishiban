@@ -22,7 +22,7 @@ if typ.TYPE_CHECKING:
 async def test_only_a_rate_limit_stops_later_pr_batches(signal: str) -> None:
     """A quota refusal stops the lookup without discarding usable aliases."""
     urls = [f"https://github.com/example/project/pull/{n}" for n in range(1, 82)]
-    transport = scripted_batches(3, 1, signal)
+    transport = scripted_batches(["success", signal, "success"])
     result = await read_pull_requests(urls, transport=transport)
     expected = {
         "refused": [urls[0]],
