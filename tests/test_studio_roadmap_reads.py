@@ -95,7 +95,7 @@ async def test_shared_copy_expires_after_fifteen_minutes(
     """The injected clock alone decides when a commit check is due again."""
     reader, clock = timed
     clock.return_value = now
-    recent = await reader.recent("a/b")
+    recent = await reader.recent("a/b", RoadmapRevision.HEAD)
     assert (recent is not None) is is_recent, "Reuse a check for fifteen minutes."
     if recent is not None:
         assert recent.document["freshness"] == "cached", "Name the shared copy."
@@ -112,7 +112,9 @@ async def test_a_recent_answer_writes_nothing(
     with contextlib.closing(sqlite3.connect(path)) as witness:
         # SQLite changes this number when another connection commits.
         before = witness.execute("PRAGMA data_version").fetchone()
-        assert await reader.recent("a/b") is not None, "Answer from the cache."
+        assert await reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
+            "Answer from the cache."
+        )
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."
         await support.link_repository(store, "c/d")
@@ -131,7 +133,9 @@ async def test_unchanged_commit_restarts_the_reuse_period(
     again = await support.read_roadmap(reader, unchanged)
     assert again.document["freshness"] == "revalidated", "Reuse the stored export."
     clock.return_value = "2026-12-15T10:30:00.0Z"
-    assert await reader.recent("a/b") is not None, "Count from the latest check."
+    assert await reader.recent("a/b", RoadmapRevision.HEAD) is not None, (
+        "Count from the latest check."
+    )
 
 
 @pytest.mark.asyncio
@@ -143,8 +147,12 @@ async def test_replaced_exporter_is_not_answered_by_the_old_copy(
     reader = Roadmaps("w", store, exporter)
     await support.read_roadmap(reader, _docs())
     exporter.digest = "b" * 64
-    assert await reader.recent("a/b") is None, "The copy names another binary."
-    assert await reader.recent("other/name") is None, "Report a miss."
+    assert await reader.recent("a/b", RoadmapRevision.HEAD) is None, (
+        "The copy names another binary."
+    )
+    assert await reader.recent("other/name", RoadmapRevision.HEAD) is None, (
+        "Report a miss."
+    )
 
 
 @pytest.mark.asyncio
@@ -183,7 +191,9 @@ async def test_transient_refresh_retires_the_recent_copy(
     )
     newer = await support.read_roadmap(reader, moved, refresh=True)
     assert newer.document["markdown"] == "# New", "Serve the new text at once."
-    assert await reader.recent("a/b") is None, "Forget the superseded document."
+    assert await reader.recent("a/b", RoadmapRevision.HEAD) is None, (
+        "Forget the superseded document."
+    )
 
 
 @pytest.mark.asyncio
@@ -210,7 +220,8 @@ async def test_concurrent_cold_reads_share_one_refresh(
     """A second unforced read reuses the copy that the first one made."""
     reader = Roadmaps("w", store, support.ScriptedExporter())
     commands = [
-        reader.refresh(github, "a/b", is_forced=False) for github in (_docs(), _docs())
+        reader.refresh(github, "a/b", is_forced=False, revision=RoadmapRevision.HEAD)
+        for github in (_docs(), _docs())
     ]
     first, second = await asyncio.gather(*commands)
     assert first.document["freshness"] == "refreshed", "The first read does the work."

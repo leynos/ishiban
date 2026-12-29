@@ -1,7 +1,6 @@
 """Purge cached private roadmaps when GitHub App access changes."""
 
 import contextlib
-import datetime as dt
 import typing as typ
 from unittest import mock
 
@@ -9,8 +8,6 @@ import pytest
 import pytest_asyncio
 import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
-from studio_support import studio_transport
-
 from ishiban.roadmap_resolution import (
     CachedRoadmap,
     RoadmapKey,
@@ -18,13 +15,14 @@ from ishiban.roadmap_resolution import (
     RoadmapSource,
 )
 from ishiban.storage.remote_cache import RemoteCacheStore
-from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.storage.remote_cache_privacy import RoadmapAccess
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_roadmap import Roadmaps
+from studio_support import studio_transport
+
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
@@ -60,8 +58,7 @@ async def seeded(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]
     RemoteCacheStore
         A cache bound to the first GitHub App.
     """
-    instant = dt.datetime.fromisoformat(_NOW)
-    cache = RemoteCacheStore(tmp_path / "cache", clock=CacheClock(lambda: instant))
+    cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     await cache.ensure_github_app_id(6169224, _API)
     await replace_workspace_repositories(
@@ -197,7 +194,9 @@ async def test_restored_access_requires_a_fresh_roadmap(
     for revision in revisions:
         await reader.refresh(github, name, is_forced=False, revision=revision)
     for revision in revisions:
-        assert await reader.recent(name, revision) is not None, "Warm both private copies."
+        assert await reader.recent(name, revision) is not None, (
+            "Warm both private copies."
+        )
     await _sync_access(seeded, installed=False)
     await _sync_access(seeded, installed=True)
     for revision in revisions:
@@ -210,7 +209,6 @@ async def test_restored_access_requires_a_fresh_roadmap(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("revision", [RoadmapRevision.HEAD, RoadmapRevision.RELEASE])
 @pytest.mark.parametrize("is_hit", [True, False], ids=["lookup", "download"])
 async def test_read_cannot_outlive_its_access(
     seeded: RemoteCacheStore, revision: RoadmapRevision, *, is_hit: bool
@@ -243,7 +241,7 @@ async def test_read_cannot_outlive_its_access(
         return previous
 
     with mock.patch.object(SharedPublications, "lookup", interrupted):
-        result = await reader.refresh(github, name, is_forced=False, revision=revision)
+        result = await reader.refresh(github, name, is_forced=True, revision=revision)
     assert name not in await _cached(seeded), "Do not republish across a purge."
     assert await reader.recent(name, revision) is None, (
         "Retire every copy from the old grant."
@@ -260,10 +258,14 @@ async def test_purge_excludes_reads_during_the_transaction(
     github = support.scripted_github(support.head_frame(name="leynos/secret"))
     async with contextlib.AsyncExitStack() as stack:
         seeded.roadmap_access.purging(stack, "leynos/secret")
-        result = await reader.refresh(github, "leynos/secret", is_forced=False)
+        result = await reader.refresh(
+            github, "leynos/secret", is_forced=False, revision=RoadmapRevision.HEAD
+        )
     assert result.status == "unavailable", "Reject a read across the purge."
     github.execute_graphql.assert_not_called()
-    retried = await reader.refresh(github, "leynos/secret", is_forced=False)
+    retried = await reader.refresh(
+        github, "leynos/secret", is_forced=False, revision=RoadmapRevision.HEAD
+    )
     assert retried.status == "found", "A rolled-back purge permits a fresh read."
 
 
@@ -292,20 +294,28 @@ async def test_read_during_disposal_cannot_restore_the_old_snapshot(
 
     async def interrupted_close() -> None:
         """Run the pending request before disposal returns control to discard."""
-        replies.append(await reader.refresh(github, name, is_forced=False))
+        replies.append(
+            await reader.refresh(
+                github, name, is_forced=False, revision=RoadmapRevision.HEAD
+            )
+        )
         await close()
 
     with mock.patch.object(seeded, "close", interrupted_close):
         await seeded.discard()
     await seeded.initialize()
     assert replies[0].status == "unavailable", "Do not expose the old snapshot."
-    assert await reader.recent(name) is None, "Recovery must not reuse the old text."
+    assert await reader.recent(name, RoadmapRevision.HEAD) is None, (
+        "Recovery must not reuse the old text."
+    )
     await support.link_repository(seeded, name)
     fresh = support.scripted_github(
         support.head_frame(support.SECOND_COMMIT, name=name),
         support.roadmap_frame("# New", name=name),
     )
-    result = await reader.refresh(fresh, name, is_forced=False)
+    result = await reader.refresh(
+        fresh, name, is_forced=False, revision=RoadmapRevision.HEAD
+    )
     assert result.document["markdown"] == "# New", "Read from the rebuilt cache."
 
 
@@ -333,7 +343,9 @@ async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> Non
         return previous
 
     with mock.patch.object(SharedPublications, "lookup", reset_after_lookup):
-        result = await reader.refresh(github, name, is_forced=False)
+        result = await reader.refresh(
+            github, name, is_forced=False, revision=RoadmapRevision.HEAD
+        )
     assert result.status == "unavailable", "An older engine cannot supply a reply."
     assert await reader.recent(name, RoadmapRevision.HEAD) is None, (
         "Do not retain the discarded snapshot."

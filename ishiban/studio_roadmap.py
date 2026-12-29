@@ -90,7 +90,7 @@ class Roadmaps:
         self._lock = asyncio.Lock()
 
     async def recent(
-        self, repository: str, revision: RoadmapRevision = RoadmapRevision.HEAD
+        self, repository: str, revision: RoadmapRevision
     ) -> RoadmapRead | None:
         """Return a result checked within fifteen minutes, without calling GitHub.
 
@@ -130,7 +130,7 @@ class Roadmaps:
         repository: str,
         *,
         is_forced: bool,
-        revision: RoadmapRevision = RoadmapRevision.HEAD,
+        revision: RoadmapRevision,
     ) -> RoadmapRead:
         """Check GitHub for a new commit, for example after selecting a/b.
 
