@@ -4,8 +4,10 @@
 ``RoadmapRefresher.refresh`` asks GitHub for the commit behind a branch or release,
 then lets ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. The collector
-calls ``RoadmapRefresher.collect`` to keep the shared cache warm. This module owns
-only reuse, locking and logging. It receives its adapters from
+calls ``RoadmapRefresher.collect`` to keep the shared cache warm. This module
+bounds document discovery and maps listing failures to retryable results.
+The cached reader applies the same filename policy to both fresh and stored
+sources when shaping the browser response. It receives its adapters from
 ``studio_config.compose_roadmaps``, and ``studio_roadmap_results`` shapes the
 outcome.
 """
@@ -41,7 +43,6 @@ if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
-LISTING_SECONDS = 5.0
 
 _READ_ERRORS = (
     GitHubAppError,
@@ -56,6 +57,8 @@ _READ_ERRORS = (
 async def list_documents(
     read: cabc.Callable[[RoadmapKey], cabc.Awaitable[tuple[str, ...]]],
     key: RoadmapKey,
+    *,
+    deadline_seconds: float,
 ) -> tuple[str, ...] | typ.Literal[ListingState.FAILED]:
     """Keep a failed document listing from failing its roadmap.
 
@@ -68,7 +71,7 @@ async def list_documents(
         A damaged cache raises instead, so that the caller can rebuild it.
     """
     try:
-        async with asyncio.timeout(LISTING_SECONDS):
+        async with asyncio.timeout(deadline_seconds):
             names = await read(key)
     except _READ_ERRORS as error:
         if is_cache_damage(error):

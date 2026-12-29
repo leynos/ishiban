@@ -12,12 +12,13 @@ import sqlalchemy as sa
 from ishiban import roadmap_resolution as resolution
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
+
+    from ishiban.studio_roadmap import RoadmapRead, RoadmapRefresher
 
 
 _CHECKED_AT = "2026-12-29T12:00:00Z"
@@ -27,7 +28,9 @@ _KEY = resolution.RoadmapKey("a/b", support.FIRST_COMMIT, "a" * 64)
 @contextlib.asynccontextmanager
 async def _malformed_cache(
     directory: pathlib.Path,
-) -> cabc.AsyncIterator[tuple[RemoteCacheStore, Roadmaps, support.ScriptedExporter]]:
+) -> cabc.AsyncIterator[
+    tuple[RemoteCacheStore, RoadmapRefresher, support.ScriptedExporter]
+]:
     """Build a cached roadmap and corrupt its optional listing JSON.
 
     Yields
@@ -38,7 +41,7 @@ async def _malformed_cache(
     cache = RemoteCacheStore(directory / "cache")
     await cache.initialize()
     exporter = support.ScriptedExporter()
-    reader = Roadmaps("w", cache, exporter)
+    reader = support.roadmap_refresher(cache, exporter)
     try:
         await support.link_repository(cache)
         initial = await support.read_roadmap(
@@ -64,7 +67,7 @@ async def _malformed_cache(
 
 
 async def _observe_malformed_cache(
-    cache: RemoteCacheStore, reader: Roadmaps
+    cache: RemoteCacheStore, reader: RoadmapRefresher
 ) -> tuple[
     resolution.CachedRoadmap | None, resolution.CachedRoadmap | None, RoadmapRead, bool
 ]:
@@ -83,7 +86,7 @@ async def _observe_malformed_cache(
         miss = await SharedPublications(cache, _CHECKED_AT).lookup(
             resolution.RoadmapKey("a/b", "b" * 40, _KEY.exporter_sha256)
         )
-        recent = await reader.recent("a/b", resolution.RoadmapRevision.HEAD)
+        recent = await reader.cached.recent("a/b", resolution.RoadmapRevision.HEAD)
         after = witness.execute("PRAGMA data_version").fetchone()
     assert recent is not None, "Return a roadmap result for the valid cache row."
     return hit, miss, recent, before == after
@@ -152,9 +155,9 @@ async def test_a_saved_empty_listing_stays_distinct_from_not_listed(
         )
         assert await publications.save(_KEY, source), "Store the completed listing."
         cached = await publications.lookup(_KEY)
-        reader = Roadmaps("w", cache, support.ScriptedExporter())
+        reader = support.roadmap_refresher(cache)
         github = support.scripted_github(support.head_frame())
-        with mock.patch("ishiban.studio_roadmap.list_documents") as discover:
+        with mock.patch("ishiban.studio_config.list_documents") as discover:
             refreshed = await support.read_roadmap(reader, github, refresh=True)
         discover.assert_not_called()
     finally:
