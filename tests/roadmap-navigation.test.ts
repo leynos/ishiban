@@ -1,5 +1,5 @@
 /** @file Keep browser history tied to the project on screen, whatever the case of its name. */
-import {afterEach, expect, it, spyOn} from 'bun:test';
+import {afterEach, expect, it, mock, spyOn} from 'bun:test';
 import {act, cleanup, renderHook} from '@testing-library/react';
 import fc from 'fast-check';
 import {useNavigation} from '../src/ui/gist/navigation';
@@ -29,7 +29,9 @@ const rows = [row('other/repo', '3/4 (75%)'), row('acme/tools')];
 /** Open the page at a fragment and return the hook's live result. */
 function openAt(hash: string) {
   globalThis.history.replaceState(null, '', hash);
-  return renderHook(() => useNavigation({isDemo: false, rows, sessions: [], workspace: 'ws'})).result;
+  return renderHook(() =>
+    useNavigation({history: globalThis.history, isDemo: false, rows, sessions: [], workspace: 'ws'})
+  ).result;
 }
 
 it.each([
@@ -88,7 +90,7 @@ it('pins the project on screen after any sequence of links and visits', () => {
       for (const {link, previous, next} of steps) {
         const [hash, shown] = link;
         globalThis.history.replaceState(null, '', hash);
-        act(() => navigation.current.pin(previous));
+        act(() => navigation.current.replaceAddressForLeave(previous));
         expect(globalThis.location.hash.toLowerCase()).toBe(`#other/repo/${shown || previous}`);
         act(() => navigation.current.visit(next, previous));
         expect(globalThis.location.hash).toBe(`#other/repo/${next}`);
@@ -98,4 +100,14 @@ it('pins the project on screen after any sequence of links and visits', () => {
     }),
     {numRuns: 40}
   );
+});
+
+it('replaces a foreign address without pushing a new entry before a native link leaves', () => {
+  globalThis.history.replaceState(null, '', '#team/removed/2.0.1');
+  const history = {state: {scroll: 12}, replaceState: mock(() => {}), pushState: mock(() => {})};
+  const {result} = renderHook(() => useNavigation({history, isDemo: false, rows, sessions: [], workspace: 'ws'}));
+  act(() => result.current.replaceAddressForLeave('1.1.1'));
+  expect(history.replaceState).toHaveBeenCalledTimes(1);
+  expect(history.replaceState).toHaveBeenCalledWith(history.state, '', '#other/repo/1.1.1');
+  expect(history.pushState).not.toHaveBeenCalled();
 });

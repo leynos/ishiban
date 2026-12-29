@@ -18,7 +18,7 @@ from ishiban.roadmap_summary import (
     RoadmapNode,
     RoadmapStanding,
     RoadmapVertex,
-    roadmap_standing,
+    summarize_roadmap,
 )
 
 _GATE = {"project": "Weaver", "start": "2.1"}
@@ -83,9 +83,11 @@ def test_a_standing_needs_no_export_or_browser_format() -> None:
         ),
     )
     ready = ("1.1.1", "1.1.2")
-    assert roadmap_standing(Publication((phase,))) == RoadmapStanding(
-        done=1, total=5, ready=ready, is_unverified=True, graph=graph
-    ), "Only unblocked local tasks are ready, and the graph keeps unmet needs."
+    standing, dependencies = summarize_roadmap(Publication((phase,)))
+    assert dependencies == graph, "Keep unmet prerequisites in source order."
+    assert standing == RoadmapStanding(
+        done=1, total=5, ready=ready, is_unverified=True
+    ), "Only unblocked local tasks are ready."
 
 
 def test_external_requirements_reach_the_graph_and_withhold_readiness() -> None:

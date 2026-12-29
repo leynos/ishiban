@@ -61,15 +61,30 @@ Then('the picker shows cached progress without scanning the other projects', (st
   return state;
 });
 
-Given('a task link to the second entry with a running session', () => {
+/** Open one linked task against either the structured or Markdown source. */
+function linkedTask(markdownOnly: boolean) {
   cleanup();
   globalThis.localStorage.clear();
   const reads: string[] = [];
-  globalThis.history.replaceState(null, '', '#org/busy/2.0.2');
-  const read = async (input: RequestInfo | URL) => appResponse(new URL(String(input), 'http://localhost'), reads);
+  globalThis.history.replaceState(null, '', '/studio/roadmap#org/busy/2.0.2');
+  const read = async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    const response = appResponse(url, reads);
+    if (!markdownOnly) return response;
+    if (!url.pathname.endsWith('/roadmap') || url.searchParams.has('plan')) return response;
+    const body = await response.json();
+    return Response.json({
+      ...body,
+      markdown: '- [ ] 2.0.1 First task\n- [x] 2.0.2 Ship changes',
+      export: null
+    });
+  };
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   return {reads};
-});
+}
+
+Given('a task link to the second entry with a running session', () => linkedTask(false));
+
 When('the operator opens a linked task menu', async (state) => {
   render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
@@ -329,5 +344,20 @@ Then('the Ikarean inspector distinguishes later tasks from shared blockers', (st
     expect(link.getAttribute('href')).toBe(`#${id}`);
     expect(link.textContent).toBe(id + credit);
   }
+  return state;
+});
+
+Given('a Markdown-only link to a completed task', () => linkedTask(true));
+When('the operator opens that roadmap', (state) => {
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  return state;
+});
+Then('the completed task is selected despite the default filter', async (state) => {
+  expect(await screen.findByRole('button', {name: /Ship changes/, pressed: true})).toBeTruthy();
+  return state;
+});
+Then('selecting the open task updates the fragment', async (state) => {
+  fireEvent.click(screen.getByRole('button', {name: /First task/}));
+  await waitFor(() => expect(globalThis.location.hash).toBe('#org/busy/2.0.1'));
   return state;
 });

@@ -97,7 +97,6 @@ class RoadmapStanding:
     total: int
     ready: tuple[str, ...]
     is_unverified: bool
-    graph: RoadmapGraph
 
 
 def _completed(node: RoadmapNode) -> cabc.Iterator[str]:
@@ -203,13 +202,14 @@ def _graph(
     )
 
 
-def roadmap_standing(publication: Publication) -> RoadmapStanding:
+def summarize_roadmap(publication: Publication) -> tuple[RoadmapStanding, RoadmapGraph]:
     """Judge one publication without requesting remote data.
 
     Returns
     -------
-    RoadmapStanding
-        For example, one independent open task is ready.
+    tuple[RoadmapStanding, RoadmapGraph]
+        Progress and the dependency graph share one completion calculation.
+        For example, an independent open task is ready and has no graph edges.
     """
     sections = _sections(publication.phases)
     tasks = [task for phase in publication.phases for task in _step_tasks(phase.steps)]
@@ -217,10 +217,10 @@ def roadmap_standing(publication: Publication) -> RoadmapStanding:
     candidates = [
         t for t in tasks if t.state == "open" and complete.issuperset(t.requires)
     ]
-    return RoadmapStanding(
+    standing = RoadmapStanding(
         done=sum(task.state == "done" for task in tasks),
         total=len(tasks),
         ready=_numbers(t for t in candidates if not t.external_requires),
         is_unverified=any(t.external_requires for t in candidates),
-        graph=_graph(tasks, sections, complete),
     )
+    return standing, _graph(tasks, sections, complete)

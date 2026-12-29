@@ -22,7 +22,7 @@ interface Props {
     portfolio?: Portfolio;
     anchor?: string;
     visit?: (number: string, previous: string) => void;
-    pin?: (previous: string) => void;
+    replaceAddressForLeave?: (previous: string) => void;
   };
   data: Data;
   sessions: Map<string, Link>;
@@ -90,7 +90,7 @@ function scrollToAnchor(selector: string) {
 }
 /** Report the task on screen to the page, which owns browser history. */
 function leaving(scope: Props['scope'], selected: string) {
-  return () => scope?.pin?.(selected);
+  return () => scope?.replaceAddressForLeave?.(selected);
 }
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory, scope}: Props) {

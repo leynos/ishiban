@@ -20,7 +20,7 @@ export interface Props {
   states?: ReadonlyMap<string, Category | undefined>;
   anchor?: string;
   visit?: (number: string, previous: string) => void;
-  pin?: (previous: string) => void;
+  replaceAddressForLeave?: (previous: string) => void;
   workspaceSlug?: string;
   repository: string;
   workspace: string;

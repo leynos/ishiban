@@ -64,3 +64,9 @@ Feature: Roadmap progress from the collector
     Given a task link to the second entry with a running session
     When the operator turns on Unlock potential
     Then the Ikarean inspector distinguishes later tasks from shared blockers
+
+  Scenario: Follow a completed task in a Markdown-only roadmap
+    Given a Markdown-only link to a completed task
+    When the operator opens that roadmap
+    Then the completed task is selected despite the default filter
+    And selecting the open task updates the fragment

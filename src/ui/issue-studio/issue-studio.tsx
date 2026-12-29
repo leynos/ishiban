@@ -207,6 +207,7 @@ function RoadmapWorkspace({
   const {repos, snapshot, catalogue, id} = data;
   const workspace = id ?? workspaceSlug;
   const navigation = useNavigation({
+    history: globalThis.history,
     isDemo,
     rows: repos.data?.repositories ?? [],
     sessions: data.sessions,
