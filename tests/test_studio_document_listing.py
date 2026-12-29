@@ -98,17 +98,15 @@ async def test_a_listing_without_an_answer_ends_at_its_deadline(
         Returns
         -------
         tuple
-            Nothing, because the event is never set.
+            Nothing, because the listing never completes.
         """
-        await asyncio.Event().wait()
-        return ()
+        pending: asyncio.Future[tuple[str, ...]] = asyncio.Future()
+        return await pending
 
     github = mock.Mock(documents=_wait)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
-    with mock.patch.object(studio_roadmap, "LISTING_SECONDS", 0):
-        assert (
-            await studio_roadmap.list_documents(github, key) is ListingState.FAILED
-        ), "Give up."
+    result = await studio_roadmap.list_documents(github, key, deadline_seconds=0)
+    assert result is ListingState.FAILED, "Give up."
     message = "Studio document listing unavailable category=deadline"
     assert_warning_contract(caplog, [("ishiban.studio_roadmap", message)])
 
@@ -155,7 +153,9 @@ async def test_other_revisions_list_no_documents(
     result = await Roadmaps("w", store, support.ScriptedExporter()).refresh(
         github, "a/b", is_forced=False, revision=revision
     )
-    assert result.document["documents"] is None, "Offer no listing."
+    assert "documents" not in result.document, (
+        "An unattempted listing is not a failure."
+    )
     assert support.requested_expressions(github) == [f"{commit}:docs/roadmap.md"], (
         "Read only the roadmap."
     )
@@ -170,7 +170,9 @@ async def test_missing_directory_is_a_successful_listing(
     assert not decode_documents(missing.body, "a/b"), "No directory means no files."
     github = GitHubRoadmaps(support.scripted_github(missing), store)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
-    assert await studio_roadmap.list_documents(github, key) == (), "No retry needed."
+    assert await studio_roadmap.list_documents(github, key, deadline_seconds=5) == (), (
+        "No retry needed."
+    )
     assert_warning_contract(caplog, [])
 
 
@@ -183,3 +185,20 @@ def test_only_regular_files_are_listed(mode: int) -> None:
     assert decode_documents(msgspec.json.encode(payload), "a/b") == ("guide.md",), (
         "Keep the file and reject both decoys."
     )
+
+
+@pytest.mark.asyncio
+async def test_recent_does_not_discover_documents(store: RemoteCacheStore) -> None:
+    """Reading a cached listing cannot initiate another directory query."""
+    reader = Roadmaps("w", store, support.ScriptedExporter())
+    github = support.scripted_github(
+        support.head_frame(),
+        support.roadmap_frame("# Tasks"),
+        support.directory_frame("guide.md"),
+    )
+    await support.read_roadmap(reader, github)
+    with mock.patch.object(studio_roadmap, "list_documents") as discover:
+        cached = await reader.recent("a/b", RoadmapRevision.HEAD)
+    discover.assert_not_called()
+    assert cached is not None, "Exercise a cache hit."
+    assert cached.document["documents"] == ["docs/guide.md"], "Reuse the listing."

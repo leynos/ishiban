@@ -3,6 +3,8 @@ import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {PromptBank} from '../src/ui/issue-studio/prompt-bank';
+import {Document} from '../src/ui/gist/sources';
+import {Schema} from 'effect';
 import {scope, task} from './roadmap-draft-support';
 
 const original = globalThis.fetch;
@@ -11,7 +13,8 @@ afterEach(() => {
   globalThis.fetch = original;
 });
 /** Mount a fresh editor for the same source revision. */
-function mount(suggestions: readonly string[] | null = ['docs/discovered.md']) {
+function mount(...args: [] | [readonly string[] | null | undefined]) {
+  const suggestions = args.length === 0 ? ['docs/discovered.md'] : args[0];
   return render(
     <PromptBank
       suggestions={suggestions}
@@ -127,6 +130,7 @@ it.each([
 
 it.each([
   {suggestions: null, documents: undecided, isInheriting: true, status: true},
+  {suggestions: undefined, documents: undecided, isInheriting: true, status: false},
   {suggestions: null, documents: saidNone, isInheriting: false, status: true},
   {suggestions: null, documents: inheriting, isInheriting: true, status: false},
   {suggestions: [], documents: undecided, isInheriting: true, status: false},
@@ -146,4 +150,19 @@ it.each([
   expect(field.value).toBe('');
   expect(!!screen.queryByText(/Document discovery unavailable/)).toBe(status);
   await waitFor(() => expect(document.querySelector('output')?.textContent).toBe(isInheriting ? 'null' : '[]'));
+});
+
+it('keeps an unattempted source listing distinct from a failed HEAD listing', () => {
+  const frame = {
+    repository: scope.repository,
+    workspaceId: 'ws',
+    path: 'docs/roadmap.md',
+    oid: 'commit',
+    markdown: '# Roadmap',
+    freshness: 'cached'
+  };
+  const unattempted = Schema.decodeUnknownSync(Document)(frame);
+  const failed = Schema.decodeUnknownSync(Document)({...frame, documents: null});
+  expect(unattempted.documents).toBeUndefined();
+  expect(failed.documents).toBeNull();
 });

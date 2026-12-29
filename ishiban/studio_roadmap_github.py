@@ -210,7 +210,7 @@ def decode_documents(body: bytes, repository: str) -> tuple[str, ...]:
         return ()
     return tuple(
         item.name
-        for item in directory.entries
+        for item in directory.entries or ()
         if item.type == "blob" and item.mode in {0o100644, 0o100755}
     )
 

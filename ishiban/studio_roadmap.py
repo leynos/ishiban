@@ -4,8 +4,12 @@
 ``Roadmaps.refresh`` asks GitHub for the commit behind a branch or release, then lets
 ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. The collector
-calls ``Roadmaps.collect`` to keep the shared cache warm. This module owns only
-reuse, locking and logging. ``studio_roadmap_github`` reads GitHub and
+calls ``Roadmaps.collect`` to keep the shared cache warm.
+The same reader owns reuse, locking, logging and
+the deadline for discovering documents at the verified commit. It maps a
+failed listing to ListingState.FAILED so the roadmap remains readable. Both
+cached and refreshed browser documents use the same filename policy.
+``studio_roadmap_github`` reads GitHub and
 ``studio_roadmap_results`` shapes the outcome.
 """
 
@@ -58,7 +62,7 @@ _READ_ERRORS = (
 
 
 async def list_documents(
-    github: GitHubRoadmaps, key: RoadmapKey
+    github: GitHubRoadmaps, key: RoadmapKey, *, deadline_seconds: float
 ) -> tuple[str, ...] | typ.Literal[ListingState.FAILED]:
     """Keep a failed document listing from failing its roadmap.
 
@@ -69,7 +73,7 @@ async def list_documents(
         A damaged cache raises instead, so that the caller can rebuild it.
     """
     try:
-        async with asyncio.timeout(LISTING_SECONDS):
+        async with asyncio.timeout(deadline_seconds):
             names = await github.documents(key)
     except _READ_ERRORS as error:
         if is_cache_damage(error):
@@ -245,16 +249,17 @@ class Roadmaps:
             resolved.freshness,
             revision.value,
         )
-        names = resolved.source.documents
-        paths = default_documents(names) if isinstance(names, tuple) else None
-        document = browser_document(
-            self._workspace, repository, resolved.source, paths
-        ) | {
+        document = browser_document(self._workspace, repository, resolved.source) | {
             "revision": revision.value,
             "refName": resolved.ref.name,
             "commitOid": resolved.ref.oid,
             "freshness": resolved.freshness,
         }
+        if revision is RoadmapRevision.HEAD:
+            names = resolved.source.documents
+            document["documents"] = (
+                default_documents(names) if isinstance(names, tuple) else None
+            )
         return RoadmapRead("found", document)
 
     def _ports(
@@ -279,7 +284,9 @@ class Roadmaps:
                 self._exporter.export, directory=self._store.cache_directory / "tmp"
             ),
             publications=self._publications(revision, pending),
-            discover=functools.partial(list_documents, github)
+            discover=functools.partial(
+                list_documents, github, deadline_seconds=LISTING_SECONDS
+            )
             if revision is RoadmapRevision.HEAD
             else None,
         )
