@@ -1,4 +1,11 @@
-"""Recognize GitHub rate limits in bounded error envelopes."""
+"""Recognize GitHub rate limits in bounded error envelopes.
+
+The App HTTP and batch adapters use ``has_rate_limit_error`` to identify
+explicit refusals and ``pr_quota_refused`` to stop PR requests on quota
+exhaustion. Both classify decoded input without I/O. The Studio GitHub and
+ExecPlan readers call ``raise_for_graphql_limit``, which raises the App
+configuration module's ``GitHubRateLimitError`` with the available reset delay.
+"""
 
 import json
 import typing as typ
@@ -29,7 +36,7 @@ def _reports_limit(error: object) -> bool:
     return isinstance(message, str) and "secondary rate limit" in message.casefold()
 
 
-def has_rate_limit_error(body: bytes) -> bool:
+def has_rate_limit_error(payload: object) -> bool:
     """Inspect a bounded HTTP or GraphQL error envelope.
 
     Returns
@@ -37,14 +44,15 @@ def has_rate_limit_error(body: bytes) -> bool:
     bool
         For example, a PR title containing "secondary rate limit" is ignored.
     """
-    payload = json.loads(body)
     if _reports_limit(payload):
         return True
     errors = payload.get("errors") if isinstance(payload, dict) else None
     return isinstance(errors, list) and any(map(_reports_limit, errors))
 
 
-def pr_quota_refused(body: bytes, *, has_errors: bool, remaining: int | None) -> bool:
+def pr_quota_refused(
+    payload: object, *, has_errors: bool, remaining: int | None
+) -> bool:
     """Classify a PR response that has errors or no data.
 
     Returns
@@ -54,7 +62,7 @@ def pr_quota_refused(body: bytes, *, has_errors: bool, remaining: int | None) ->
     """
     if has_errors and remaining == 0:
         return True
-    return has_rate_limit_error(body)
+    return has_rate_limit_error(payload)
 
 
 def raise_for_graphql_limit(response: GitHubGraphQLResponse, now: dt.datetime) -> None:
@@ -68,7 +76,7 @@ def raise_for_graphql_limit(response: GitHubGraphQLResponse, now: dt.datetime) -
     GitHubRateLimitError
         With the seconds until GitHub resets the quota, when it says.
     """
-    if not has_rate_limit_error(response.body):
+    if not has_rate_limit_error(json.loads(response.body)):
         return
     reset = response.rate_limit.reset_at or ""
     delay = int(reset) - int(now.timestamp()) if reset.isdecimal() else None

@@ -22,7 +22,9 @@ from ishiban.github_app_auth import (
 from ishiban.github_app_config import (
     GitHubAppAuthError,
     GitHubAppConfig,
+    GitHubAppError,
     GitHubNotInstalledError,
+    GitHubRateLimitError,
 )
 
 _SHARED_PUB = RSAKey.import_key(TEST_RSA_KEY.as_pem(private=False))
@@ -56,6 +58,73 @@ def test_build_app_jwt_rejects_public_key() -> None:
     """Passing a public RSAKey fails closed with GitHubAppAuthError."""
     with pytest.raises(GitHubAppAuthError):
         build_app_jwt(6169224, _SHARED_PUB, now=1_700_000_000)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "error_type", "category"),
+    [
+        (
+            404,
+            {"message": "Not Found"},
+            GitHubNotInstalledError,
+            "not_installed",
+        ),
+        (
+            403,
+            {"message": "You have exceeded a secondary rate limit."},
+            GitHubRateLimitError,
+            "rate_limited",
+        ),
+        (
+            403,
+            {"message": "Resource not accessible by integration"},
+            GitHubAppAuthError,
+            "auth",
+        ),
+    ],
+    ids=["missing-installation", "secondary-rate-limit", "permission-denied"],
+)
+async def test_token_mint_maps_rejected_responses(
+    status: int,
+    body: dict[str, str],
+    error_type: type[GitHubAppError],
+    category: str,
+) -> None:
+    """A rejected token mint keeps its exact GitHub failure category."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        """Reject only the token endpoint for the requested installation.
+
+        Returns
+        -------
+        httpx2.Response
+            The configured non-success response.
+        """
+        assert request.method == "POST", "Minting must use a POST request."
+        assert request.url.path == "/app/installations/42/access_tokens", (
+            "The manager must request the target installation token."
+        )
+        return httpx2.Response(status, json=body)
+
+    async with httpx2.AsyncClient(
+        base_url="https://api.github.com",
+        transport=httpx2.MockTransport(handler),
+    ) as client:
+        manager = InstallationTokenManager(
+            GitHubAppConfig(app_id=6169224),
+            TEST_RSA_KEY,
+            client=client,
+        )
+        with pytest.raises(error_type) as raised:
+            await manager.get_token(42)
+
+    assert type(raised.value) is error_type, "Preserve the mapped exception type."
+    assert raised.value.category == category, "Preserve the mapped failure category."
+    if category == "auth":
+        assert not isinstance(raised.value, GitHubRateLimitError), (
+            "A permission failure must not be classified as a rate limit."
+        )
 
 
 @pytest.mark.asyncio

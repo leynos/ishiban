@@ -1,14 +1,20 @@
 """Prove that GitHub refusals stop a lookup across URL batch boundaries."""
 
+import asyncio
+import typing as typ
 from unittest import mock
 
 import httpx2
 import pytest
+from github_lookup_support import scripted_batches
 from test_github_pr_support import make_mock_app_reader
 
-from ishiban.github_app_config import GitHubRateLimitError
-from ishiban.github_app_http import GitHubPR, GitHubRepository, GitHubResult
+from ishiban.github_app_config import GitHubAppAuthError, GitHubRateLimitError
+from ishiban.github_app_http import raise_for_status
 from ishiban.github_pr import read_pull_requests
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 @pytest.mark.asyncio
@@ -16,14 +22,7 @@ from ishiban.github_pr import read_pull_requests
 async def test_only_a_rate_limit_stops_later_pr_batches(signal: str) -> None:
     """A quota refusal stops the lookup without discarding usable aliases."""
     urls = [f"https://github.com/example/project/pull/{n}" for n in range(1, 82)]
-    item = GitHubRepository(pull_request=GitHubPR("Kept", "OPEN", is_draft=False))
-    success = (GitHubResult(data={"p0": item}), 0)
-    middle = {
-        "refused": GitHubRateLimitError("limited", retry_after_seconds=300),
-        "partial": (GitHubResult(data={"p0": item}, partial_failure="rate_limited"), 1),
-        "ordinary": TimeoutError("deadline"),
-    }
-    transport = mock.AsyncMock(side_effect=[success, middle[signal], success])
+    transport = scripted_batches(3, 1, signal)
     result = await read_pull_requests(urls, transport=transport)
     expected = {
         "refused": [urls[0]],
@@ -157,3 +156,90 @@ async def test_partial_defaults_survive_and_the_next_lookup_can_read() -> None:
     assert list(later.records) == [urls[-1]], "A new lookup can fetch the skipped PR."
     assert not later.is_partial, "The earlier rate limit must not leak into this call."
     assert handler.call_count == 2, "Only the new lookup starts a second request."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", [False, True], ids=["read-error", "cancelled"])
+async def test_a_broken_forbidden_stream_preserves_the_denial(
+    *, cancelled: bool
+) -> None:
+    """A missing explanation does not change the received HTTP status."""
+
+    class BrokenBody(httpx2.AsyncByteStream):
+        """Fail before the optional explanation finishes."""
+
+        async def __aiter__(self) -> cabc.AsyncIterator[bytes]:
+            """Start the error envelope and simulate a dropped connection.
+
+            Yields
+            ------
+            bytes
+                The start of an error.
+
+            Raises
+            ------
+            httpx2.ReadError
+                When the client asks for the remainder.
+            asyncio.CancelledError
+                When the request is cancelled during the body read.
+            """
+            yield b'{"message":'
+            if cancelled:
+                raise asyncio.CancelledError
+            raise httpx2.ReadError("disconnected")
+
+        async def aclose(self) -> None:
+            """Release the mock stream without further reads."""
+
+    reader = make_mock_app_reader(lambda _: httpx2.Response(403, stream=BrokenBody()))
+    urls = ["https://github.com/example/project/pull/1"]
+    if cancelled:
+        with pytest.raises(asyncio.CancelledError):
+            await reader(urls)
+        return
+    with pytest.raises(GitHubAppAuthError) as raised:
+        await reader(urls)
+    assert isinstance(raised.value.__cause__, httpx2.ReadError), (
+        "Retain the cause without exposing its message in the auth failure."
+    )
+    assert "disconnected" not in str(raised.value), "Redact the transport detail."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("remaining", [7, None], ids=["quota-left", "no-header"])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"data": None, "errors": [{"type": "RATE_LIMITED"}]},
+        {"errors": [{"message": "You have exceeded a secondary rate limit."}]},
+    ],
+    ids=["typed", "message"],
+)
+async def test_graphql_refusal_without_data_stops_the_lookup(
+    remaining: int | None, payload: dict[str, object]
+) -> None:
+    """A partial response needs no usable aliases to stop later requests."""
+    headers = {} if remaining is None else {"X-RateLimit-Remaining": str(remaining)}
+    handler = mock.Mock(
+        return_value=httpx2.Response(200, headers=headers, json=payload)
+    )
+    urls = [f"https://github.com/example/project/pull/{n}" for n in range(1, 82)]
+    result = await read_pull_requests(urls, transport=make_mock_app_reader(handler))
+    handler.assert_called_once()
+    assert result.failure == "rate_limited", "Preserve an explicit refusal."
+    assert not result.records, "An empty refusal supplies no PR facts."
+    assert result.is_partial, "The remaining URLs have not been checked."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "headers", [{"Retry-After": "9"}, {"X-RateLimit-Remaining": "0"}]
+)
+async def test_conclusive_headers_leave_the_forbidden_stream_unread(
+    headers: dict[str, str],
+) -> None:
+    """No optional explanation is necessary after an explicit quota signal."""
+    response = httpx2.Response(403, headers=headers, stream=httpx2.ByteStream(b"{}"))
+    with pytest.raises(GitHubRateLimitError):
+        await raise_for_status(response)
+    assert not response.is_stream_consumed, "Classify the headers before reading."

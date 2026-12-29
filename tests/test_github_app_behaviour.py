@@ -28,6 +28,8 @@ class _ScenarioContext:
     requests_seen: list[tuple[int, set[str]]]
     tokens_issued: list[str]
     lookup: PullRequestLookupResult | None = None
+    request_statuses: list[int] = dc.field(default_factory=list)
+    rate_limit_after_requests: int | None = None
 
 
 def _run_scenario_lookup(ctx: _ScenarioContext) -> PullRequestLookupResult:
@@ -53,11 +55,16 @@ def _run_scenario_lookup(ctx: _ScenarioContext) -> PullRequestLookupResult:
         finally:
             await transport.close()
 
-    with simulated_app(ctx.directory, ctx.owners) as endpoint:
+    with simulated_app(
+        ctx.directory,
+        ctx.owners,
+        rate_limit_after_requests=ctx.rate_limit_after_requests,
+    ) as endpoint:
         lookup = asyncio.run(_execute())
         with httpx2.Client(base_url=endpoint, trust_env=False) as client:
             calls = client.get("/_simulation/calls").json()
         ctx.requests_seen = [(row["installation"], set(row["owners"])) for row in calls]
+        ctx.request_statuses = [row["status"] for row in calls]
         ctx.tokens_issued = [
             f"ghs_bdd_secret_{number}" for number in ctx.owners.values()
         ]
@@ -96,6 +103,23 @@ def _given_one_installation(scenario_ctx: _ScenarioContext, owner: str) -> None:
     scenario_ctx.owners = {owner.lower(): 101}
 
 
+@given(parsers.parse('{count:d} pull requests exist for owner "{owner}"'))
+def _given_many_prs_for_owner(
+    scenario_ctx: _ScenarioContext, count: int, owner: str
+) -> None:
+    """Populate enough PR URLs to span multiple GraphQL request batches."""
+    scenario_ctx.urls = [
+        f"https://github.com/{owner}/project/pull/{number}"
+        for number in range(1, count + 1)
+    ]
+
+
+@given("the simulator rate limits after one successful PR batch")
+def _given_rate_limit_after_first_batch(scenario_ctx: _ScenarioContext) -> None:
+    """Configure the loopback API to refuse its second PR batch."""
+    scenario_ctx.rate_limit_after_requests = 1
+
+
 @given("pull requests exist across both installations")
 def _given_prs_across_both(scenario_ctx: _ScenarioContext) -> None:
     """Populate PR URLs spanning both configured owners."""
@@ -132,6 +156,12 @@ def _when_read_mixed(
         f"https://github.com/{installed}/ishiban/pull/10",
         f"https://github.com/{missing}/other/pull/99",
     ]
+    scenario_ctx.lookup = _run_scenario_lookup(scenario_ctx)
+
+
+@when("Ishiban reads pull-request metadata for these requests")
+def _when_read_many(scenario_ctx: _ScenarioContext) -> None:
+    """Execute the batched lookup through the loopback GitHub App."""
     scenario_ctx.lookup = _run_scenario_lookup(scenario_ctx)
 
 
@@ -181,6 +211,38 @@ def _then_lookup_partial(scenario_ctx: _ScenarioContext) -> None:
     lookup = scenario_ctx.lookup
     assert lookup is not None, "Lookup result must be populated."
     assert lookup.is_partial is True, "Uninstalled owner must mark lookup as partial."
+
+
+@then("pull-request facts from the first batch are returned")
+def _then_first_batch_is_returned(scenario_ctx: _ScenarioContext) -> None:
+    """Retain all 40 facts fetched before the refusal."""
+    lookup = scenario_ctx.lookup
+    assert lookup is not None, "Lookup result must be populated."
+    first_batch = scenario_ctx.urls[:40]
+    assert len(first_batch) == 40, "The first query must reach the batch limit."
+    assert set(first_batch) <= set(lookup.records), (
+        "Facts from the successful batch must survive the rate limit."
+    )
+    assert len(lookup.records) == 40, "The refused batch must add no PR facts."
+
+
+@then(parsers.parse('the lookup is partial with failure "{failure}"'))
+def _then_partial_failure(scenario_ctx: _ScenarioContext, failure: str) -> None:
+    """Assert a rate-limited lookup keeps its fixed failure category."""
+    lookup = scenario_ctx.lookup
+    assert lookup is not None, "Lookup result must be populated."
+    assert lookup.is_partial is True, "The lookup must remain explicitly partial."
+    assert lookup.failure == failure, "The failure category must be preserved."
+
+
+@then("the simulator records one successful request and one rate-limit refusal")
+def _then_only_requests_through_refusal_are_seen(
+    scenario_ctx: _ScenarioContext,
+) -> None:
+    """Show there is no third GraphQL request after the refused batch."""
+    assert scenario_ctx.request_statuses == [200, 429], (
+        "Only the successful first and refused second batch may reach GitHub."
+    )
 
 
 @then("no diagnostic warning contains tokens, keys, or repository URLs")
