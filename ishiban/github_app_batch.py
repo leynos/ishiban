@@ -25,7 +25,7 @@ from ishiban.github_app_config import (
 )
 from ishiban.github_app_diagnostics import failure_category, log_rate_limit
 from ishiban.github_app_http import GitHubResult
-from ishiban.github_app_limits import has_graphql_limit
+from ishiban.github_app_limits import pr_quota_refused
 from ishiban.github_query import pr_owner
 from ishiban.protocol import ProtocolError
 
@@ -164,9 +164,9 @@ def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
         If quota is exhausted and the response returned no accessible data.
     """
     decoded = msgspec.json.decode(body, type=GitHubResult)
-    if not decoded.errors:
+    if decoded.data and not decoded.errors:
         return decoded
-    if remaining != 0 and not has_graphql_limit(body):
+    if not pr_quota_refused(body, has_errors=bool(decoded.errors), remaining=remaining):
         return decoded
     log_rate_limit(retry_after_seconds=None, remaining=remaining)
     if not decoded.data:

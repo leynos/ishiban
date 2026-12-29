@@ -269,7 +269,7 @@ class InstallationTokenManager:
             async with self._client.stream(
                 method, path, headers=self._app_headers()
             ) as response:
-                raise_for_status(response, not_found_is_uninstalled=True)
+                await raise_for_status(response, not_found_is_uninstalled=True)
                 return await read_bounded_body(response, limit=MAX_AUTH_RESPONSE_BYTES)
         except httpx2.TimeoutException as error:
             message = "GitHub App auth request timed out."

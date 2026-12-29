@@ -210,7 +210,7 @@ class GitHubAppTransport:
             ) as response:
                 if response.status_code == HTTP_UNAUTHORIZED and retry_unauthorized:
                     return None
-                raise_for_status(response, allow_not_modified=True)
+                await raise_for_status(response, allow_not_modified=True)
                 body = await read_bounded_body(response, limit=MAX_GITHUB_BYTES)
                 return response.status_code, body, response.headers
         except httpx2.TimeoutException as error:

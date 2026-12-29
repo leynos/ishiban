@@ -69,3 +69,59 @@ async def test_a_refused_lookup_stops_at_the_first_http_request(status: int) -> 
     assert list(result.records) == ([urls[1]] if status == 200 else []), (
         "Only an accessible GraphQL alias may supply PR facts."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [200, 403])
+async def test_secondary_limit_message_stops_both_loops(
+    status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With quota left, a secondary limit still rules out groups and batches."""
+    urls = [f"https://github.com/example/project/pull/{n}" for n in range(1, 42)]
+    urls[1] = "https://github.com/leynos/other/pull/2"
+    error = {"message": "You have exceeded a secondary rate limit. Private marker."}
+    payload = {
+        "data": {
+            "p0": {"pullRequest": {"title": "Kept", "state": "OPEN", "isDraft": False}}
+        },
+        "errors": [error],
+    }
+    handler = mock.Mock(
+        return_value=httpx2.Response(
+            status,
+            headers={"X-RateLimit-Remaining": "7"},
+            json=error if status == 403 else payload,
+        )
+    )
+    result = await read_pull_requests(urls, transport=make_mock_app_reader(handler))
+    handler.assert_called_once()
+    assert result.failure == "rate_limited", "Stop even with primary quota remaining."
+    assert list(result.records) == ([urls[0]] if status == 200 else []), (
+        "Keep accessible data from the partially refused GraphQL response."
+    )
+    assert "Private marker" not in caplog.text, "Response messages stay private."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"message":"Resource not accessible by integration"}',
+        b'{"message":"Resource denied","data":"secondary rate limit"}',
+        b"not JSON",
+        b"x" * 270_000,
+    ],
+    ids=["permission", "unrelated", "malformed", "oversized"],
+)
+async def test_other_forbidden_bodies_remain_auth_failures(content: bytes) -> None:
+    """A 403 without a recognized quota signal still allows the next batch."""
+    urls = [f"https://github.com/example/project/pull/{n}" for n in range(1, 42)]
+    handler = mock.Mock(
+        side_effect=[
+            httpx2.Response(403, content=content),
+            httpx2.Response(403, content=content),
+        ]
+    )
+    result = await read_pull_requests(urls, transport=make_mock_app_reader(handler))
+    assert result.failure == "auth", "Retain the redacted authorization category."
+    assert handler.call_count == 2, "An ordinary refusal does not stop the lookup."
