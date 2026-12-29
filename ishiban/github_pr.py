@@ -38,6 +38,14 @@ __all__ = [
 ]
 
 LOGGER = diagnostics.get_logger(__name__)
+_RECOVERABLE_FAILURES = frozenset({
+    "auth",
+    "not_installed",
+    "http",
+    "deadline",
+    "protocol",
+    "cli",
+})
 
 
 class PullRequestLookupResult(msgspec.Struct):
@@ -84,7 +92,8 @@ async def read_pull_requests(
 
     For example, inaccessible PRs are omitted so callers preserve an explicit
     unknown classification rather than inventing a title or draft status. A
-    partial result retains facts from successful fields and batches. When
+    partial result retains facts from successful fields and batches. A rate
+    limit stops this lookup after the current batch. When
     ``default_branches`` is supplied, cached repositories omit
     ``defaultBranchRef`` from subsequent queries until their entry expires.
 
@@ -116,23 +125,20 @@ async def read_pull_requests(
             msgspec.DecodeError,
             GitHubAppError,
         ) as error:
-            category = failure_category(error)
-            failure_categories.add(category)
-            failure = failure or category
-            is_partial = True
-            continue
+            lookup = PullRequestLookupResult(
+                records={}, is_partial=True, failure=failure_category(error)
+            )
         results.update(lookup.records)
         stack.update(lookup.stack or {})
         discovered_defaults.update(lookup.default_branches or {})
         is_partial |= lookup.is_partial
-        if lookup.failure in {
-            "auth",
-            "not_installed",
-            "rate_limited",
-            "http",
-            "deadline",
-            "protocol",
-        }:
+        if lookup.failure == "rate_limited":
+            # Preserve aliases from the refused response before stopping.
+            failure_categories.add(lookup.failure)
+            failure = lookup.failure
+            is_partial = True
+            break
+        if lookup.failure in _RECOVERABLE_FAILURES:
             failure_categories.add(lookup.failure)
             failure = failure or lookup.failure
     _log_lookup_outcome(failure_categories, is_partial=is_partial)

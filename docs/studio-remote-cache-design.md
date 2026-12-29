@@ -1348,6 +1348,10 @@ network transport rules:
     the frozen GitHub App ExecPlan D2, which describes a partial `auth` result
     for unconfigured startup. Runtime lookup failures after successful startup
     remain partial with fixed categories and preserve accessible PR siblings.
+    An HTTP or GraphQL rate limit stops further installation groups and URL
+    batches for that lookup, even when the response includes usable PRs.
+    The collector and inspector keep those PRs and leave missing facts for
+    a later refresh.
   - **`mapsplice` missing or parse error:** If the host `mapsplice` binary
     lacks `export` or is absent, Ishiban stores `parse_status =
     'tool_unavailable'` and retains `raw_markdown` so the UI shows raw roadmap

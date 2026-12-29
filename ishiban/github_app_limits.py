@@ -13,14 +13,15 @@ if typ.TYPE_CHECKING:
 _LIMIT_TYPES = frozenset({"RATE_LIMITED", "RATE_LIMIT"})
 
 
-def _is_refused(payload: object) -> bool:
-    """Look for a rate-limit error in a decoded GraphQL response.
+def has_graphql_limit(body: bytes) -> bool:
+    """Check a validated GraphQL body for an explicit refusal.
 
     Returns
     -------
     bool
         For example, ``False`` when only another error type is present.
     """
+    payload = json.loads(body)
     errors = payload.get("errors") if isinstance(payload, dict) else None
     if not isinstance(errors, list):
         return False
@@ -39,7 +40,7 @@ def raise_for_graphql_limit(response: GitHubGraphQLResponse, now: dt.datetime) -
     GitHubRateLimitError
         With the seconds until GitHub resets the quota, when it says.
     """
-    if not _is_refused(json.loads(response.body)):
+    if not has_graphql_limit(response.body):
         return
     reset = response.rate_limit.reset_at or ""
     delay = int(reset) - int(now.timestamp()) if reset.isdecimal() else None
