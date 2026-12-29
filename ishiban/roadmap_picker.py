@@ -8,7 +8,7 @@ from ishiban.roadmap_summary import (
     Publication,
     RoadmapGraph,
     RoadmapStanding,
-    roadmap_standing,
+    summarize_roadmap,
 )
 
 
@@ -77,9 +77,9 @@ def picker_fields(
     """
     if publication is None:
         return {"roadmapProgress": fallback, "roadmapReady": []}
-    standing = roadmap_standing(publication)
+    standing, graph = summarize_roadmap(publication)
     return {
-        "roadmapGraph": _graph_fields(standing.graph),
+        "roadmapGraph": _graph_fields(graph),
         "roadmapProgress": _progress(standing),
         "roadmapReady": list(standing.ready),
         "roadmapUnverified": standing.is_unverified,

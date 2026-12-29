@@ -7,6 +7,7 @@ import type {Repositories} from '../../studio-contracts';
 import {samples, sessionAnchors} from './model';
 
 type Row = (typeof Repositories.Type)['repositories'][number];
+type AddressHistory = Pick<History, 'state' | 'replaceState' | 'pushState'>;
 export const categories = ['Unavailable', 'Blocked', 'Ready', 'In flight', 'Complete'] as const;
 export type Category = (typeof categories)[number];
 
@@ -110,12 +111,13 @@ function selectRepository(requested: string, available: readonly Row[], isDemo: 
  * @returns Scoped selection, summaries and fragment target.
  */
 export function useNavigation(input: {
+  history: AddressHistory;
   isDemo: boolean;
   rows: readonly Row[];
   sessions: readonly Session[];
   workspace: string;
 }) {
-  const {isDemo, rows, sessions, workspace} = input;
+  const {isDemo, rows, sessions, workspace, history} = input;
   const saved = useMemo(() => readChoice({isDemo, workspace}, 'project', S.String, ''), [workspace, isDemo]);
   const [target, setTarget] = useFragment();
   const available = rows.filter((row) => row.accessStatus === 'accessible');
@@ -126,9 +128,9 @@ export function useNavigation(input: {
   const anchor = fragmentAnchor(target, repository);
   function navigate(name: string, number: string, previous = '') {
     const next = address(name, number);
-    pinSelection(repository, previous);
+    replaceSelection(history, repository, previous);
     // A fragment that differs only in the case of its repository names the same place, so it adds no history entry.
-    if (repositoryKey(globalThis.location.hash) !== repositoryKey(next)) globalThis.history.pushState(null, '', next);
+    if (repositoryKey(globalThis.location.hash) !== repositoryKey(next)) history.pushState(null, '', next);
 
     setTarget({repository: name, anchor: number});
   }
@@ -139,18 +141,26 @@ export function useNavigation(input: {
     navigate(repository, number, previous);
   }
   /** Let a native link leave without losing the task on screen. */
-  function pin(previous: string) {
-    pinSelection(repository, previous);
+  function replaceAddressForLeave(previous: string) {
+    replaceSelection(history, repository, previous);
   }
-  return {options, repository, ...summaries(available, sessions), anchor, visit, pin, setChoice: pick};
+  return {
+    options,
+    repository,
+    ...summaries(available, sessions),
+    anchor,
+    visit,
+    replaceAddressForLeave,
+    setChoice: pick
+  };
 }
 
 /** Replace an address that does not name the task on screen, such as a link to another project. */
-function pinSelection(repository: string, previous: string) {
+function replaceSelection(history: AddressHistory, repository: string, previous: string) {
   const target = fragment();
   const anchor = fragmentAnchor(target, repository);
   if (!target.repository || !anchor) {
-    globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
+    history.replaceState(history.state, '', address(repository, anchor || previous));
   }
 }
 
