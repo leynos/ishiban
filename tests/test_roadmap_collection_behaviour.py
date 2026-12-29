@@ -21,6 +21,7 @@ from studio_roadmap_support import (
 from ishiban.github_app_auth import InstallationTokenManager
 from ishiban.roadmap_collection import RoadmapCollection
 from ishiban.roadmap_events import RepositoryEvents
+from ishiban.roadmap_resolution import RoadmapRevision
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_roadmap import Roadmaps
 
@@ -104,7 +105,11 @@ async def _first_page(endpoint: str, directory: pathlib.Path) -> dict[str, objec
         finally:
             await github.close()
         api = Roadmaps("w", cache, exporter)
-        return (await api.refresh(github, "a/b", is_forced=False)).document
+        return (
+            await api.refresh(
+                github, "a/b", is_forced=False, revision=RoadmapRevision.HEAD
+            )
+        ).document
     finally:
         await cache.close()
 
