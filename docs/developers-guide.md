@@ -5475,9 +5475,16 @@ writes. Refer to the applicable test file in the matrix.
 The ordinary pytest suite in continuous integration (CI) runs
 `tests/test_mcp_contract.py`. It compares registered paths and discovered tools
 with the matrix, calls every tool with invalid input and checks schema, write
-classification and source snapshots. Even a browser-only edit may need review.
-Run the test first without updating snapshots. Inspect the changed sources and
-mappings, then run the following after adding behaviour coverage.
+classification and source snapshots. These cover browser actions, HTTP routes,
+MCP adapters, shared projections and response builders. The network test also
+checks a populated HTTP and MCP response against the
+[versioned field inventory](mcp-board-response-v1.json). Review changed fields,
+including nullability, update the inventory and matrix, and exercise their
+meaning in a parity test. A negative control injects a new field into both
+interfaces and verifies that the inventory rejects it. Updating source
+snapshots alone cannot approve that change. Run the test first without updating
+snapshots. Inspect the changed sources and mappings, then run the following
+after adding behaviour coverage.
 
 ```sh
 uv run pytest tests/test_mcp_contract.py --snapshot-update

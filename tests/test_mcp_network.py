@@ -11,9 +11,9 @@ from mcp.client.streamable_http import streamable_http_client
 
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
-from ishiban.mcp_transport import BOARD
+from ishiban.mcp_transport import BOARD, LocalMcp
 from tests.loopback_support import served
-from tests.mcp_support import client_at
+from tests.mcp_support import BlockBoardInvalidation, client_at
 from tests.storage_support import ingest_creations, opened_store
 
 if typ.TYPE_CHECKING:
@@ -135,6 +135,149 @@ async def test_disconnect_without_delete(tmp_path: pathlib.Path) -> None:
             await asyncio.wait({watcher}, timeout=3)
             assert watcher.cancelled(), "Disconnect must cancel the watcher."
             assert not app.active, "Release admission slots after disconnect."
+
+
+@pytest.mark.asyncio
+async def test_slow_subscription_recovers_from_saved_watermarks(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Recover a blocked invalidation with cursor replay and a fresh subscription."""
+    async with opened_store(tmp_path) as store:
+        await ingest_creations(store, await store.begin_generation(), 1)
+        app = create_app(store).with_mcp()
+        stalled = BlockBoardInvalidation(app)
+        async with served(typ.cast("LocalMcp", stalled)) as origin:
+            saved = await _expire_slow_subscription(app, stalled, origin)
+            await _replay_and_resubscribe(origin, saved)
+        assert not app.active, "The recovered subscription releases its stream."
+
+
+async def _expire_slow_subscription(
+    app: LocalMcp, stalled: BlockBoardInvalidation, origin: str
+) -> tuple[str, int, int]:
+    """Save watermarks, stall a notification, and join its timed-out watcher.
+
+    Returns
+    -------
+    tuple[str, int, int]
+        The workspace ID, journal cursor and annotation revision before the edit.
+    """
+    async with client_at(origin, asyncio.Event()) as slow:
+        await slow.subscribe_resource(BOARD)
+        workspace_id, cursor_after, revision = await _saved_watermarks(slow)
+        first_edit = await _update_annotation(
+            slow, workspace_id, revision, "saved before the slow client timed out"
+        )
+        assert not first_edit.isError, (
+            "A blocked notification must not roll back its committed edit."
+        )
+        await asyncio.wait_for(stalled.entered.wait(), timeout=3)
+        (slow_client,) = app.clients.values()
+        watcher = slow_client.watcher
+        assert watcher, "The established subscriber owns a live watcher."
+
+        async with client_at(origin, asyncio.Event()) as independent:
+            snapshot = await independent.call_tool("board_snapshot", {})
+            assert snapshot.structuredContent, (
+                "One blocked subscriber must not block another client."
+            )
+
+        await asyncio.wait_for(stalled.cancelled.wait(), timeout=7)
+        await asyncio.wait({watcher}, timeout=2)
+        assert watcher.done(), "The timed-out watcher finishes its cleanup."
+        assert watcher.cancelled(), (
+            "A send timeout must cancel and join the subscriber watcher."
+        )
+        assert not app.active, "A timed-out SSE send releases admission slots."
+        return workspace_id, cursor_after, revision
+
+
+async def _saved_watermarks(client: ClientSession) -> tuple[str, int, int]:
+    """Read the public board's journal cursor and annotation revision.
+
+    Returns
+    -------
+    tuple[str, int, int]
+        The workspace ID, current journal cursor and annotation revision.
+    """
+    result = await client.call_tool("board_snapshot", {})
+    assert result.structuredContent, "Save a board baseline before the slow write."
+    snapshot = result.structuredContent
+    return (
+        snapshot["workspaceId"],
+        snapshot["cursor"],
+        snapshot["taskAnnotationRevision"],
+    )
+
+
+async def _replay_and_resubscribe(origin: str, saved: tuple[str, int, int]) -> None:
+    """Replay the missed annotation, then receive a change after resubscribing."""
+    workspace_id, cursor_after, annotation_revision = saved
+    cursor = {
+        "workspaceId": workspace_id,
+        "after": cursor_after,
+        "annotationRevision": annotation_revision,
+    }
+    changed = asyncio.Event()
+    async with client_at(origin, changed) as returning:
+        replay = await returning.call_tool("board_changes", cursor)
+        assert replay.structuredContent, (
+            "A reconnect can replay changes from its saved watermarks."
+        )
+        replayed = replay.structuredContent
+        assert replayed["events"] == [], (
+            "Annotation-only replay does not advance the saved journal cursor."
+        )
+        assert not replayed["resetRequired"], (
+            "A valid saved journal cursor does not require a fresh snapshot."
+        )
+        assert replayed["revision"] == annotation_revision + 1, (
+            "Replay reports the annotation revision missed by the slow client."
+        )
+        assert replayed["annotations"]["0"]["note"] == (
+            "saved before the slow client timed out"
+        ), "Replay returns the committed annotation value."
+
+        await returning.subscribe_resource(BOARD)
+        next_edit = await _update_annotation(
+            returning,
+            workspace_id,
+            replayed["revision"],
+            "received after resubscription",
+        )
+        assert not next_edit.isError, (
+            "The replacement subscriber can edit at the replayed revision."
+        )
+        await asyncio.wait_for(changed.wait(), timeout=6)
+        resource = (await returning.read_resource(BOARD)).contents[0]
+        assert isinstance(resource, types.TextResourceContents), (
+            "The replacement subscriber can read the board resource."
+        )
+        assert json.loads(resource.text)["taskAnnotations"]["0"]["note"] == (
+            "received after resubscription"
+        ), "A replacement subscription receives subsequent board changes."
+        await returning.unsubscribe_resource(BOARD)
+
+
+async def _update_annotation(
+    client: ClientSession, workspace_id: str, revision: int, note: str
+) -> types.CallToolResult:
+    """Save one task note against the caller's observed annotation revision.
+
+    Returns
+    -------
+    types.CallToolResult
+        The server's success or conflict result for the guarded edit.
+    """
+    return await client.call_tool(
+        "annotation_update",
+        {
+            "workspaceId": workspace_id,
+            "taskId": "0",
+            "note": note,
+            "expectedRevision": revision,
+        },
+    )
 
 
 @pytest.mark.asyncio

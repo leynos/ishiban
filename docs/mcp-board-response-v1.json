@@ -1,0 +1,70 @@
+{
+  "collector": {
+    "aggregateState": "string",
+    "connectivity": "string",
+    "generation": "integer",
+    "lastError": "null",
+    "lastReceivedAt": "string",
+    "providerInstance": "string",
+    "sourceFreshness": "string",
+    "state": "string"
+  },
+  "cursor": "integer",
+  "interfaceState": {
+    "density": "string",
+    "presentation": "string"
+  },
+  "sessions": [
+    {
+      "activeTurnCount": "integer",
+      "activeTurns": [],
+      "activeTurnsRevision": "string",
+      "activeTurnsTruncated": "boolean",
+      "archived": "boolean",
+      "backgroundTaskSources": [],
+      "branchName": "null",
+      "createdAt": "null",
+      "freshness": "string",
+      "hasBackgroundTask": "boolean",
+      "hasCodeRabbitReview": "boolean",
+      "hasNonDefaultPrTarget": "boolean",
+      "isPrimarySource": "boolean",
+      "lastEventId": "integer",
+      "lastEvidenceGeneration": "null",
+      "lastMessageAt": "null",
+      "lastMetadataGeneration": "integer",
+      "lastObservedAt": "null",
+      "latestHistoryAt": "null",
+      "latestTurn": "null",
+      "machineId": "string",
+      "navigation": {
+        "externalId": "string",
+        "kind": "string",
+        "workspace": "string"
+      },
+      "parentSessionId": "null",
+      "primaryPrBaseRef": "null",
+      "primaryPrDefaultBranch": "null",
+      "primaryPrUrl": "null",
+      "providerInstance": "string",
+      "pullRequests": [],
+      "recencyActivityEventId": "integer",
+      "recencyChecked": "boolean",
+      "recencyCheckedMessageAt": "null",
+      "recencyState": "string",
+      "removed": "boolean",
+      "repoFullName": "null",
+      "sessionId": "string",
+      "source": "string",
+      "stage": "string",
+      "stageReason": "string",
+      "state": "string",
+      "supportedActions": ["string", "string", "string", "string", "string"],
+      "title": "string"
+    }
+  ],
+  "taskAnnotationRevision": "integer",
+  "taskAnnotations": {},
+  "version": "integer",
+  "workspaceId": "string"
+}
