@@ -64,8 +64,9 @@ receive public projections from the API and cannot call board queries.
 groups. Put a rule over plain values in the matching facts group, such as
 `roadmap_facts`. Decode a provider response in `github_decoding` or
 `lody_decoding`, and return facts. Write SQL only in `ishiban/storage/`.
-Convert a cached record to JSON in `studio_payloads.py`. Only `studio_http` can
-import Falcon, and only the prompt modules can import Jinja or YAML.
+Convert a cached record to JSON in `studio_payloads.py`. Within Issue Studio,
+keep Falcon imports in `studio_http` and Jinja or YAML imports in the prompt
+modules.
 
 These modules exchange cached GitHub data. All SQL for it stays in
 `ishiban/storage/remote_cache*`:
