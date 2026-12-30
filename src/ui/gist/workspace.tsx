@@ -3,20 +3,23 @@ import {Schema as S} from 'effect';
 import {useHeatmap} from './use-heatmap';
 import type {Portfolio} from './unlocks';
 import {useChoice} from './preferences';
-import {useEffect, useMemo, useState, type ReactNode} from 'react';
+import {useEffect, useMemo, useRef, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
 import type {SavedDraft} from '../issue-studio/roadmap-draft';
 import {RevisionPickers, useRevisions, type Scope} from './revisions';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
-import type {Data, Task} from './format';
+import type {Data, Step, Task} from './format';
 import {indexRoadmap, filters, type Link} from './model';
 import {Views, modes} from './views';
+import {isAnchorShown} from './search-text';
+import {openAnchorStep, toggleStep} from './step-disclosure';
 
 export interface PageState {
   selected: string;
   drafts: Map<string, SavedDraft>;
   scroll: number;
+  expandedSteps?: Map<string, boolean>;
 }
 interface Props {
   scope?: Scope & {
@@ -96,35 +99,57 @@ function leaving(scope: Props['scope'], selected: string) {
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory, scope}: Props) {
   const [selected, select] = useState(memory.selected);
+  const localHeadingJump = useRef<string | null>(null);
+  const [expandedSteps, setExpandedSteps] = useState(() => memory.expandedSteps ?? new Map<string, boolean>());
   const [mode, choose] = useChoice(scope, 'view', S.Literals(modes), 'Structured Ledger');
   const [query, search] = useState('');
   const [filter, setFilter, revealAll] = useChoice(scope, 'filter', S.Literals(filters), 'all');
   const {external, releases, ...revisions} = useRevisions(data, scope);
   const index = useMemo(() => indexRoadmap(data, sessions, external), [data, sessions, external]);
   const heatmap = useHeatmap(scope, index, releases);
-  function jump(n: string) {
+  function chooseStep(step: Step) {
+    const next = toggleStep(index, expandedSteps, step);
+    memory.expandedSteps = next;
+    setExpandedSteps(next);
+  }
+  function jump(n: string, shouldExpandStep = true) {
+    localHeadingJump.current = shouldExpandStep ? null : n;
     scope?.visit?.(n, memory.selected);
     choose('Structured Ledger');
-    reveal(n, true);
+    reveal(n, true, shouldExpandStep);
     requestAnimationFrame(() => focusIfLost(n));
   }
-  function reveal(n: string, ledger = mode === 'Structured Ledger') {
+  function reveal(n: string, ledger = mode === 'Structured Ledger', shouldExpandStep = true) {
     memory.selected = n;
     select(n);
+    const next = openAnchorStep(data, index, expandedSteps, {
+      anchor: n,
+      isLedger: ledger,
+      shouldExpand: shouldExpandStep
+    });
+    memory.expandedSteps = next;
+    setExpandedSteps(next);
     const destination = anchorSelector(n, ledger);
-    if (ledger && !document.querySelector(destination)) {
-      search('');
-      revealAll('all');
+    if (ledger) {
+      const isShown = document.querySelector(destination) || isAnchorShown(data, index, {query, filter}, n);
+      if (!isShown) {
+        search('');
+        revealAll('all');
+      }
     }
     scrollToAnchor(destination);
   }
   const anchor = scope?.anchor;
   useEffect(() => {
-    if (anchor && index.nodes.has(anchor)) reveal(anchor);
+    if (anchor && index.nodes.has(anchor)) {
+      const shouldExpandStep = localHeadingJump.current !== anchor;
+      localHeadingJump.current = null;
+      reveal(anchor, mode === 'Structured Ledger', shouldExpandStep);
+    }
   }, [anchor]);
   return {
     revisions,
-    controls: {index, selected, jump, heatmap, leave: leaving(scope, selected)},
+    controls: {index, selected, jump, heatmap, expandedSteps, toggleStep: chooseStep, leave: leaving(scope, selected)},
     query,
     mode,
     choose,

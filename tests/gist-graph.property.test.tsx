@@ -37,7 +37,13 @@ function positions(data: Data) {
   const view = render(
     <Views
       data={data}
-      controls={{index: indexRoadmap(data, new Map()), selected: '', jump: () => {}}}
+      controls={{
+        index: indexRoadmap(data, new Map()),
+        selected: '',
+        jump: () => {},
+        expandedSteps: new Map(),
+        toggleStep: () => {}
+      }}
       mode="Dependency Graph (DAG)"
       choose={() => {}}
       query=""

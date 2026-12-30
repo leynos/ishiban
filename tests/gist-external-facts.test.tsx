@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import {Inspector} from '../src/ui/gist/inspector';
 import {Ledger} from '../src/ui/gist/ledger';
+import type {Step} from '../src/ui/gist/format';
 import {indexRoadmap} from '../src/ui/gist/model';
 import {roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
@@ -21,7 +22,13 @@ const data = withExternalRequires(roadmapWithTasks([task], '2.1'), () => [{proje
 function controls(states?: readonly ('open' | 'done')[]) {
   const tasks = upstream.map((item, i) => ({...item, state: states?.[i] ?? item.state}));
   const external = new Map(states && [['Tools', indexRoadmap(roadmapWithTasks(tasks, '3.1'), new Map())]]);
-  return {index: indexRoadmap(data, new Map(), external), selected: task.number, jump: mock((_anchor: string) => {})};
+  return {
+    index: indexRoadmap(data, new Map(), external),
+    selected: task.number,
+    jump: mock((_anchor: string) => {}),
+    expandedSteps: new Map<string, boolean>(),
+    toggleStep: mock((_step: Step) => {})
+  };
 }
 
 it.each<[string, readonly ('open' | 'done')[] | undefined, string, string[]]>([

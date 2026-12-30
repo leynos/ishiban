@@ -93,6 +93,11 @@ quota and update local state. Clients should request consent accordingly. These
 calls cannot change remote issues, repositories or sessions. Demo fixtures
 belong to the browser and never join the live workspace.
 
+Roadmap step disclosure is also presentation-only. The browser starts a step
+collapsed when its full task count is nonzero and every task is complete;
+`studio_roadmap` supplies those task states to MCP clients regardless of the
+browser's open or closed choice.
+
 Version 1 uses object arguments and structured results. Add optional fields
 compatibly. Keep old names, required inputs, revision meanings and subscription
 URIs stable until a documented replacement, migration example and removal
