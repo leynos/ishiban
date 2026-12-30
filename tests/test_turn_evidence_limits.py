@@ -39,6 +39,7 @@ class RetainedTurn:
     assistant: str | None
     session: str
     event: int
+    workspace: str = "w1"
 
     @property
     def ids(self) -> set[str]:
@@ -48,7 +49,11 @@ class RetainedTurn:
     @property
     def is_in_scope(self) -> bool:
         """Whether the lookup for ``SCOPE`` may read this row."""
-        return self.session == SCOPE.session_id and self.event <= SCOPE.revision
+        return (
+            self.workspace == SCOPE.workspace_id
+            and self.session == SCOPE.session_id
+            and self.event <= SCOPE.revision
+        )
 
 
 def _empty_connection() -> mock.Mock:
@@ -118,7 +123,7 @@ async def _store_turns(connection: AsyncConnection, rows: list[RetainedTurn]) ->
             sa.insert(turns),
             [
                 {
-                    "workspace_id": "w1",
+                    "workspace_id": row.workspace,
                     "session_id": row.session,
                     "user_turn_id": row.user,
                     "assistant_turn_id": row.assistant,
@@ -157,18 +162,23 @@ def _expected_owners(
     return unique, sorted(key for key, users in owners.items() if len(users) > 1)
 
 
+@example(
+    rows=[RetainedTurn("a", "b", "s1", 1, "w2"), RetainedTurn("a", "c", "s1", 1)],
+    wanted=frozenset({"a", "b", "c"}),
+)
 @settings(max_examples=60, deadline=None)
 @given(
     rows=st.lists(
         st.builds(
             RetainedTurn,
+            workspace=st.sampled_from(["w1", "w2"]),
             user=_IDS,
             assistant=st.none() | _IDS,
             session=st.sampled_from(["s1", "s1", "other"]),
             event=st.integers(min_value=1, max_value=6),
         ),
         max_size=8,
-        unique_by=lambda row: (row.session, row.user),
+        unique_by=lambda row: (row.workspace, row.session, row.user),
     ),
     wanted=st.frozensets(_IDS, min_size=1),
 )
@@ -285,3 +295,11 @@ def test_incomplete_turn_selection_blocks_every_id() -> None:
     assert evidence.limit == "incomplete", "Five rows exceed the two-ID limit."
     assert evidence.undecorated == ["0", "shared"], "Block both requested IDs."
     assert not evidence.facts, "No attribution is safe after a partial lookup."
+
+
+@pytest.mark.parametrize("field", ["state", "user_turn_id"])
+def test_turn_facts_are_immutable(field: str) -> None:
+    """A caller cannot change the facts shared by two matching turn IDs."""
+    turn = Turn("a", "completed")
+    with pytest.raises(AttributeError):
+        setattr(turn, field, "changed")

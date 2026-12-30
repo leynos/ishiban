@@ -1,5 +1,5 @@
 /** @file Validated public session and collector projections shared by the UI. */
-import {Schema} from 'effect';
+import {Option, Schema, SchemaGetter} from 'effect';
 
 export const CursorSchema = Schema.Number.check(
   Schema.isInt(),
@@ -7,11 +7,22 @@ export const CursorSchema = Schema.Number.check(
   Schema.isLessThanOrEqualTo(Number.MAX_SAFE_INTEGER)
 );
 
+// Legacy journal rows can contain integers outside the JavaScript range.
+// Drop just that optional fact and keep the rest of the projection readable.
+const StoredDuration = Schema.Number.check(Schema.makeFilter(Number.isInteger)).pipe(
+  Schema.decodeTo(CursorSchema, {
+    decode: SchemaGetter.transformOptional((value) =>
+      Option.filter((n: number) => Number.isSafeInteger(n) && n >= 0)(value)
+    ),
+    encode: SchemaGetter.passthrough()
+  })
+);
+
 export const TurnSchema = Schema.Struct({
   userTurnId: Schema.String,
   assistantTurnId: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.String,
-  durationMs: Schema.optional(CursorSchema),
+  durationMs: Schema.optional(StoredDuration),
   error: Schema.optional(Schema.NullOr(Schema.String))
 });
 export const PullRequestSchema = Schema.Struct({

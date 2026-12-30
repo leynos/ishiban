@@ -14,6 +14,7 @@ import {
   type RepositorySessions,
   type WorkflowStage
 } from './board-model';
+import {useDisplayedSession} from './pull-request-titles';
 import {taskTooltipFacts} from './task-tooltip-facts';
 import {isDemoRepository, RepositoryLinks} from './repository-links';
 import {
@@ -91,7 +92,8 @@ function SessionMark({
   const {annotation} = annotationForFamily(session, taskAnnotations.annotations);
   const facts = markFacts(repository, session, currentGeneration, annotation);
   const {activity, evidence: provenance, condition, hasCodeRabbitReview, label} = facts;
-  const tooltipFacts = taskTooltipFacts(session, repository, currentGeneration);
+  const context = useDisplayedSession(session.context);
+  const tooltipFacts = taskTooltipFacts({...session, context}, repository, currentGeneration, context.inspectorStack);
   return (
     <TaskContextMenu
       annotation={annotation}

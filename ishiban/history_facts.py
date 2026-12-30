@@ -14,6 +14,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban import domain
 
+MAX_HISTORY_BYTES = 4 * 1024 * 1024
 MAX_HISTORY_ENTRIES = 250
 MAX_TURN_EVIDENCE_IDS = MAX_HISTORY_ENTRIES
 MAX_TURN_EVIDENCE_ID_BYTES = 2 * 1024 * 1024
@@ -75,15 +76,41 @@ def is_valid_history(history: SessionHistory, external_id: str) -> bool:
     bool
         For example, a reply for another upstream session is never valid.
     """
-    if history.session_id != external_id:
+    if history.session_id != external_id or len(external_id) > MAX_HISTORY_BYTES:
         return False
     if len(history.entries) > MAX_HISTORY_ENTRIES:
         return False
     if history.total is not None and len(history.entries) > history.total:
         return False
-    return all(
-        len(entry.text.encode()) <= MAX_HISTORY_TEXT_BYTES for entry in history.entries
-    )
+    return _fits_history_budget(history)
+
+
+def _fits_history_budget(history: SessionHistory) -> bool:
+    """Bound a provider reply before it enters the worker cache.
+
+    Returns
+    -------
+    bool
+        False when escaped text or metadata exceeds the encoded budget.
+    """
+    # Count the envelope once and each escaped entry separately. A provider
+    # cannot force allocation of an oversized encoded conversation.
+    empty = msgspec.structs.replace(history, entries=())
+    remaining = MAX_HISTORY_BYTES - len(msgspec.json.encode(empty))
+    for index, entry in enumerate(history.entries):
+        author = entry.author
+        identity = (author.name, author.turn_id) if author else ()
+        fields = (entry.id, entry.timestamp, *identity)
+        if any(isinstance(value, str) and len(value) > remaining for value in fields):
+            return False
+        if len(entry.text) > MAX_HISTORY_TEXT_BYTES or (
+            len(entry.text.encode()) > MAX_HISTORY_TEXT_BYTES
+        ):
+            return False
+        remaining -= len(msgspec.json.encode(entry)) + int(index > 0)
+        if remaining < 0:
+            return False
+    return remaining >= 0
 
 
 def check_turn_scope(wanted: set[str]) -> TurnEvidence | None:

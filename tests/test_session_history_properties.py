@@ -11,7 +11,12 @@ from hypothesis import strategies as st
 from session_history_support import FakeTime
 
 from ishiban.history_cache import HistoryCache, HistoryKey
-from ishiban.history_facts import HistoryMessage, SessionHistory
+from ishiban.history_facts import (
+    HistoryAuthor,
+    HistoryMessage,
+    SessionHistory,
+    is_valid_history,
+)
 from ishiban.lody_history import HistoryResponse, history_facts
 from ishiban.protocol import ProtocolError
 from ishiban.session_read_results import ReadResult, ReadStatus
@@ -255,3 +260,24 @@ def test_history_cache_capacity_lru_and_expiry(
     time_source.now += 16
     time_source.fire()
     assert not cache.keys(), "All cached prose must expire after fifteen seconds."
+
+
+@pytest.mark.parametrize("field", ["id", "name", "turn_id", "timestamp", "aggregate"])
+def test_provider_history_byte_budget(field: str) -> None:
+    """A provider cannot evade the reply bound through metadata or escaping."""
+    huge = "x" * (4 * 1024 * 1024)
+    entry = HistoryMessage(
+        1,
+        huge if field == "id" else "id",
+        "user",
+        "\x00" * (256 * 1024) if field == "aggregate" else "hello",
+        huge if field == "timestamp" else None,
+        HistoryAuthor(
+            huge if field == "name" else None,
+            huge if field == "turn_id" else None,
+        ),
+    )
+    entries = (entry,) * (3 if field == "aggregate" else 1)
+    assert not is_valid_history(SessionHistory("s", None, entries), "s"), (
+        "Reject oversized provider history before caching."
+    )

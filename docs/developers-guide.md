@@ -1818,6 +1818,11 @@ same stylesheet applies the desktop `data-bank-count` grid tracks to every
 density, including Comfortable. Its 64rem minimum bank width stays in the
 horizontal scrollport when two or three banks exceed the viewport.
 
+On desktop, `board-inspector.css` sizes the board route's root grid to the
+dynamic viewport. The shared header takes its intrinsic height. The board fills
+the remaining row and gives its main pane and docked inspector one shared
+flexible row, so the table scrolls within the available height.
+
 `src/ui/panorama-banks.ts` owns panorama bank partitioning.
 `repositoryTileRows(repository)` returns the greatest workflow-stage tile-row
 count. Each stage wraps five marks per row, and every repository needs at least
@@ -3365,7 +3370,7 @@ constants name an absent value, and a task with several PRs shows the primary
 number and how many more there are.
 
 Tooltip facts are pure.
-`taskTooltipFacts(family, repositoryName, currentGeneration)` in
+`taskTooltipFacts(family, repositoryName, currentGeneration, stack)` in
 `src/ui/task-tooltip-facts.ts` reads the family's root context for the title
 and workflow stage and its selected tab for activity, condition and evidence.
 Workflow stage, activity, condition and evidence provenance stay independent
@@ -3852,17 +3857,20 @@ that same fallback. GitHub can retarget dependent branches after prerequisites
 merge, so lifecycle priority is a fallback rather than proof of dependency. The
 inspector prefers the session's persisted `primaryPrUrl` while that PR remains
 associated, then falls back to the stack-top selector. `primaryPullRequest` in
-the same module is the one implementation of that choice: the inspector passes
-the stack facts it has read, and the board tooltip passes none, so both name
-the same PR whenever they can. Selection precedes title lookup, preventing a
-late prerequisite title from replacing the chosen PR. The exact title becomes
-the linked heading, followed on its line by the grey PR number, with the
-session title below it. `pullRequestNumber` parses PR numbers from URLs for the
-heading, the PR list and the tooltip. `src/ui/inspector-pull-requests.tsx`
-renders the inspector heading and PR list. The selector's local
-`hasLocalStackFacts` predicate narrows both PRs' facts to an explicit non-fork
-observation before either branch identity is used. It belongs only to stack
-selection; unknown or missing fork evidence cannot prove a dependency.
+the same module implements that choice for both views. `BoardLayout` runs
+`usePullRequestTitles` for the open inspector and shares its validated
+projection through `InspectorDetails`. Only the heading and the matching root
+mark use `useDisplayedSession` to read it. Closing the inspector cancels the
+lookup and returns marks to catalogue evidence. Opening a tooltip starts no
+request. Selection precedes title lookup, preventing a late prerequisite title
+from replacing the chosen PR. The exact title becomes the linked heading,
+followed on its line by the grey PR number, with the session title below it.
+`pullRequestNumber` parses PR numbers from URLs for the heading, the PR list
+and the tooltip. `src/ui/inspector-pull-requests.tsx` renders the inspector
+heading and PR list. The selector's local `hasLocalStackFacts` predicate
+narrows both PRs' facts to an explicit non-fork observation before either
+branch identity is used. It belongs only to stack selection; unknown or missing
+fork evidence cannot prove a dependency.
 
 The shared bounded JSON-object reader belongs only to read-only CLI adapters.
 Catalogue, activity and metadata readers supply their own limits and perform
@@ -4406,6 +4414,10 @@ Lody adapter decodes wire messages straight into `HistoryMessage` and
 `HistoryAuthor`, the reader replaces the session ID with
 `msgspec.structs.replace`, and the route encodes entries with
 `msgspec.to_builtins`. A second set of types would only copy these fields.
+Every provider must fit the four-mebibyte history budget before caching. The
+check counts the encoded envelope and each escaped entry, including identities
+and author metadata. It also caps each message at 256 KiB of UTF-8. The adapter
+applies the same four-mebibyte ceiling to the raw CLI reply.
 
 `SessionHistoryReader` allows two concurrent reads, separate from the budget of
 other live reads. One 30-second deadline covers both the wait for a slot and
@@ -4445,14 +4457,16 @@ matches remaining rows by exact user or assistant turn ID. It never infers
 outcomes from message text. This query serves only the selected session viewer
 and does not mutate the journal. `turn_fields.encode_turn_fields` is the only
 encoder of the public turn shape. It omits a duration that JavaScript cannot
-represent, bounds failed errors and, on request, preserves an empty stored
-error. The projection writer stores its output, which snapshots, replay and
-session detail serve unchanged, and the history route calls it to render
-retained turns. It performs no database access; do not write a second turn
-encoder. `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for
-these exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
-`store.enrichment`, so the history reader has its own boundary without adding
-a public method to `Store`. The module function `read_turn_evidence` takes an
+represent. For existing projections, the browser omits unsafe integer durations
+during decoding without changing the journal. The encoder also bounds failed
+errors and, on request, preserves an empty stored error. The projection writer
+stores its output, which snapshots, replay and session detail serve unchanged,
+and the history route calls it to render retained turns. It performs no
+database access; do not write a second turn encoder.
+`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
+exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding a
+public method to `Store`. The module function `read_turn_evidence` takes an
 open connection and decodes scoped rows. For these lookups, `history_facts.py`
 owns the ID and byte limits in `check_turn_scope`, the query's row allowance in
 `turn_row_budget` and the ambiguity and completeness rules in
@@ -4490,7 +4504,11 @@ work as follows:
   Demo sends no history request.
 
 The page tabs, including **Sessions**, belong to the shared header in
-`application.tsx`, whose styles are in `src/ui/app-header.css`.
+`application.tsx`, whose styles are in `src/ui/app-header.css`. The inspector
+hook and board tooltip tests share the refresh and details responses in
+`tests/inspector-fetch-fixture.ts`. Keep other fetch protocols in their own
+fixtures.
+
 `tests/session_history_support.py` is the test seam for history reads. It binds
 a scripted provider to the original or a peer owner and drives the cache's
 clock and timers together with `FakeTime`. Use it instead of patching the

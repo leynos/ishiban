@@ -426,8 +426,10 @@ tooltip headlines the primary pull request's title when the collector has
 supplied one, and otherwise the session title. It lists the repository, branch,
 pull-request number, workflow stage, current-tab activity, failure or blocked
 condition, and evidence provenance as separate, labelled rows. The number names
-the same primary PR the inspector would choose, adds how many further PRs the
-task carries, and reads "No pull request" when there is none. An empty
+the recorded primary PR and adds how many further PRs the task carries. If no
+primary is recorded, the tooltip uses the available PR statuses and URLs. While
+the inspector is open, both views also use any stack evidence it loads to
+identify the top PR. A task with no PR reads "No pull request". An empty
 condition reads as "None reported", and activity the collector has not resolved
 reads "unknown" rather than a guessed state. When the selected tab is still
 provisional, the tooltip says so rather than implying a settled choice. Select
@@ -1285,9 +1287,11 @@ observed activity, workflow stage, and any available pull requests, latest
 turn, and every retained family task annotation, labelled by its original
 session. A message with a matching observed turn ID also shows its known state,
 duration and failure detail, including older retained turns when available.
-Other messages keep their text without inferred turn status. When more than one
-turn shares an ID, its messages show no turn outcome. Visible Lody system
-completion entries appear as literal text. Demo conversations are synthetic.
+Older records with a duration outside the browser’s safe integer range omit
+that duration. Other messages keep their text without inferred turn status.
+When more than one turn shares an ID, its messages show no turn outcome.
+Visible Lody system completion entries appear as literal text. Demo
+conversations are synthetic.
 
 **Reload messages** requests another read for the current selection. **Refresh
 sessions** clears the selection and loads a new snapshot. Use it if the session

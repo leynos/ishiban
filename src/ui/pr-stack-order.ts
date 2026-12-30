@@ -94,8 +94,8 @@ export function selectStackTop(prs: readonly Pr[], facts: Readonly<Record<string
 
 /**
  * Prefer the collector's persisted primary identity, then the proven stack top.
- * The board tooltip passes no stack facts, so it falls back to lifecycle order;
- * the inspector passes the facts it has read, so both agree whenever they can.
+ * The inspected mark shares the heading’s stack facts. Other marks have only
+ * catalogue evidence and use lifecycle order when the primary is absent.
  * @param session Session whose PR associations and primary identity are read.
  * @param facts Optional inspector-only branch and merge facts keyed by PR URL.
  * @returns The heading PR, or undefined when the session has none.

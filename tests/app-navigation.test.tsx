@@ -110,9 +110,12 @@ it('requires a selection and searches visible session text in Demo', async () =>
   render(<Application feeds={demoFeeds} initialMode="demo" />);
   await user.click(screen.getByRole('link', {name: 'Sessions'}));
   expect(screen.queryAllByRole('article')).toHaveLength(0);
-  const [first] = screen.getAllByRole('button', {name: /^demo\/repository-\d+ · /});
-  if (!first) throw new TypeError('Expected a session button');
-  await user.click(first);
+  const [, second] = screen.getAllByRole('button', {name: /^demo\/repository-\d+ · /});
+  const selected = demo.sessions.find((item) => second?.textContent.endsWith(item.title));
+  if (!second || !selected) throw new TypeError('Expected a second session');
+  expect(second.textContent).toContain(selected.title);
+  await user.click(second);
+  expect(screen.getAllByRole('article')[0]?.textContent).toContain(`“${selected.title}” on ${selected.branchName}`);
   expect(screen.getAllByRole('article')).toHaveLength(2);
   await user.type(screen.getByRole('searchbox', {name: 'Search messages'}), 'verification');
   expect(screen.getAllByRole('article')).toHaveLength(1);

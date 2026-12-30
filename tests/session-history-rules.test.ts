@@ -1,6 +1,7 @@
 /** @file Check which turn and which notice belong to a conversation. */
 import {expect, it} from 'bun:test';
-import type {Session} from '../src/contracts';
+import {Schema} from 'effect';
+import {SnapshotSchema, type Session} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {historyNotice, matchingTurn} from '../src/ui/session-viewer/history-rules';
 
@@ -47,4 +48,16 @@ it.each([
   const text = historyNotice({...session, providerInstance, supportedActions});
   if (notice) expect(text).toContain(notice);
   else expect(text).toBeUndefined();
+});
+
+it('keeps a legacy snapshot readable without exposing unsafe durations', () => {
+  const snapshot = createDemoSnapshot();
+  const old = {...latest, durationMs: Number.MAX_SAFE_INTEGER + 1};
+  const decoded = Schema.decodeUnknownSync(SnapshotSchema)({
+    ...snapshot,
+    sessions: [{...session, latestTurn: old, activeTurns: [old]}]
+  });
+  expect(decoded.sessions[0]?.latestTurn?.userTurnId).toBe('u1');
+  expect(decoded.sessions[0]?.latestTurn?.durationMs).toBeUndefined();
+  expect(decoded.sessions[0]?.activeTurns[0]?.durationMs).toBeUndefined();
 });

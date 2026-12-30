@@ -4,7 +4,7 @@ import type {Session, TaskAnnotation} from '../contracts';
 import type {GenerationScope} from '../source-health';
 import type {SessionFamily} from '../session-families';
 import {SelectedAgent} from './agent-details';
-import {usePullRequestTitles} from './pull-request-titles';
+import {useDisplayedSession} from './pull-request-titles';
 import {InspectorTitle, PullRequestDetails} from './inspector-pull-requests';
 import {
   ACTIVITY_LABELS,
@@ -243,7 +243,7 @@ function InspectorAnnotationEditors({
  */
 export function SessionInspector(props: SessionInspectorProps): ReactElement {
   const {currentGeneration, onClose} = props;
-  const session = usePullRequestTitles(props.session, props.workspaceId);
+  const session = useDisplayedSession(props.session);
   const activitySession = props.activitySession ?? props.session;
   const recencyNotice = provisionalSelectionNotice({
     recencyIncomplete: props.recencyIncomplete ?? false,
