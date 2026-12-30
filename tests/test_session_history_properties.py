@@ -281,3 +281,19 @@ def test_provider_history_byte_budget(field: str) -> None:
     assert not is_valid_history(SessionHistory("s", None, entries), "s"), (
         "Reject oversized provider history before caching."
     )
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_encoded_history_boundary(extra: int) -> None:
+    """Accept a full multi-message budget and reject one additional byte."""
+    entries = tuple(
+        HistoryMessage(i, str(i), "user", "x" * (256 * 1024)) for i in range(15)
+    )
+    last = HistoryMessage(15, "15", "assistant", "")
+    empty_tail = SessionHistory("s", 16, (*entries, last))
+    limit = 4 * 1024 * 1024
+    padding = limit - len(msgspec.json.encode(empty_tail)) + extra
+    filled = msgspec.structs.replace(last, text="y" * padding)
+    history = SessionHistory("s", 16, (*entries, filled))
+    assert len(msgspec.json.encode(history)) == limit + extra, "Hit the wire boundary."
+    assert is_valid_history(history, "s") is (extra == 0), "Use an inclusive limit."
