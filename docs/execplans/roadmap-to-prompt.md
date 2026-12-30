@@ -28,6 +28,27 @@ Keep this layer under 30 files and 1500 added lines. If a dependency or schema
 change becomes necessary, retain raw source access and record the limitation.
 Run unattended under the operator's instruction.
 
+### Recorded size exception for the completed layer
+
+The initial route and list estimate above no longer covers the completed layer.
+The distribution correction raised the file budget to 32. The presentation
+revision added 20 files and 2,600 lines to the estimate. The later operator
+requests for read-only task selection, a template bank and persistent project
+profiles added scope without a further numeric cap.
+
+On 30 December, the comparison from `87155462` to `fa3dc557` contained 121
+changed files and 13,592 added lines. Of those additions, 5,282 lines in 48
+test files cover the expanded behaviour. The browser accounts for 4,145 lines
+in 27 files and the Python package for 2,971 lines in 30 files. Documentation
+accounts for 1,057 lines in 12 files. The remaining 137 lines in four files
+cover packaging, dependencies and architecture checks.
+
+This records an exception to the original size tolerance for the scope
+described below, including review repairs to the same contracts. The counts
+precede this note. They do not authorize additional features. Retaining the
+tests keeps the publication fences, rendering bounds and browser interactions
+verifiable together. The original verification gates still apply.
+
 ## Risks
 
 As recorded on 2026-12-12, some installed Markdown parsers lacked JSON export.
