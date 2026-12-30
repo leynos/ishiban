@@ -172,3 +172,19 @@ it('keeps three pages while continuing into older history', async () => {
   fireEvent.click(screen.getByText('Apply filters'));
   expect(await screen.findByText('Event 400')).toBeTruthy();
 });
+
+it('distinguishes first indexing, an empty index and a filter miss, then restores rows', async () => {
+  const pages = [0, 42, 42].map((indexedThrough) => ({...page, indexedThrough, entries: [], next: null}));
+  const read = mock(() => Promise.resolve(Response.json(pages.shift() ?? page)));
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  render(<EventLog isDemo={false} workspace="one" />);
+  await screen.findByText(/No journal entries indexed yet for one/);
+  fireEvent.click(screen.getByText('Apply filters'));
+  await screen.findByText(/No events recorded for one through journal entry 42/);
+  fireEvent.change(screen.getByLabelText('Search events'), {target: {value: 'missing'}});
+  fireEvent.click(screen.getByText('Apply filters'));
+  await screen.findByText(/No matching events/);
+  fireEvent.click(screen.getByText('Clear'));
+  expect(await screen.findByText('Session 0')).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(4);
+});
