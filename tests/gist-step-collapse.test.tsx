@@ -33,7 +33,21 @@ function roadmap() {
     tasks: [],
     trailing: [{key: null, value: 'Notes only', entries: []}]
   };
-  return {...base, phases: [{...phase, steps: [finished, open, empty]}]};
+  return {
+    ...base,
+    phases: [
+      {
+        ...phase,
+        steps: [
+          finished,
+          open,
+          empty,
+          {...empty, number: '2.4', title: 'Heading alone', trailing: []},
+          {...empty, number: '2.5', title: 'Question alone', question: 'What next?', trailing: []}
+        ]
+      }
+    ]
+  };
 }
 
 /** Mount an isolated roadmap, reusing page memory only when requested. */
@@ -167,4 +181,29 @@ it('does not toggle on a context menu or reopen a heading closed during navigati
   await user.click(open);
   await user.click(finished);
   expect(finished.getAttribute('aria-expanded')).toBe('false');
+});
+
+it('keeps taskless steps visible without introductory or trailing notes', () => {
+  mount();
+  for (const name of [/2.4 Heading alone 0\/0 tasks/, /2.5 Question alone 0\/0 tasks/]) {
+    expect(screen.getByRole('button', {name}).getAttribute('aria-expanded')).toBe('true');
+  }
+});
+
+it.each(['Dependency Graph (DAG)', 'Canonical JSON'])('reveals a linked task when returning from %s', async (mode) => {
+  const {view, user, memory} = mount();
+  await user.click(screen.getByRole('button', {name: mode}));
+  view.rerender(
+    <Workspace
+      data={roadmap()}
+      sessions={new Map()}
+      source={null}
+      path="roadmap.md"
+      memory={memory}
+      scope={{workspace: 'ws', repository: 'team/project', options: [], isDemo: true, refresh: false, anchor: '2.1.1'}}
+      renderDraft={() => null}
+    />
+  );
+  await user.click(screen.getByRole('button', {name: 'Structured Ledger'}));
+  expect(screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/}).getAttribute('aria-expanded')).toBe('true');
 });

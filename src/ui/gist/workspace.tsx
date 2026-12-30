@@ -146,7 +146,7 @@ function useControls({data, sessions, memory, scope}: Props) {
       localHeadingJump.current = null;
       reveal(anchor, mode === 'Structured Ledger', shouldExpandStep);
     }
-  }, [anchor]);
+  }, [anchor, mode]);
   return {
     revisions,
     controls: {index, selected, jump, heatmap, expandedSteps, toggleStep: chooseStep, leave: leaving(scope, selected)},

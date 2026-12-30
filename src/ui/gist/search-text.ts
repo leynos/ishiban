@@ -104,8 +104,8 @@ export function showsNotes(section: Step | Phase, texts: readonly string[], {fil
 export function visibleSteps(phase: Phase, index: Index, filters: Filters): readonly VisibleStep[] {
   return phase.steps.flatMap((step) => {
     const tasks = step.tasks.filter((task) => matches(task, {step, phase}, index, filters));
-    const isShown =
-      step.tasks.length > 0 ? tasks.length > 0 : showsNotes(step, [...phaseText(phase), ...stepText(step)], filters);
+    if (step.tasks.length > 0) return tasks.length > 0 ? [{step, tasks}] : [];
+    const isShown = filters.filter === 'all' && showsText([...phaseText(phase), ...stepText(step)], filters.query);
     return isShown ? [{step, tasks}] : [];
   });
 }
