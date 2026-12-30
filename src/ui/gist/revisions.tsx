@@ -11,7 +11,7 @@ const Frame = S.Struct({
   repository: S.String,
   revision: S.Literals(['main', 'release']),
   refName: S.String.check(S.isPattern(/\S/)),
-  commitOid: S.String.check(S.isPattern(/^[0-9a-f]{40}$/)),
+  commitOid: S.String.check(S.isPattern(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/)),
   path: S.Literals(['docs/roadmap.md', 'roadmap.md']),
   export: ExportSchema
 });
