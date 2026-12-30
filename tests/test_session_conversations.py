@@ -1,5 +1,6 @@
 """Prove the publication fence around the history and turn-evidence join."""
 
+import asyncio
 import typing as typ
 from unittest import mock
 
@@ -161,3 +162,38 @@ async def test_change_during_the_join_reaches_no_response(
             )
     assert response.status_code == 409, f"Report the changed {reason}."
     assert "Old prose" not in response.text, "Publish no superseded prose."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["evidence", "confirmation"])
+async def test_deadline_covers_the_publication_fence(stage: str) -> None:
+    """Never publish the loaded history if either remaining operation stalls."""
+    history = ReadResult(ReadStatus.AVAILABLE, 7, HISTORY)
+    reader = mock.Mock(
+        workspace_id="w1",
+        deadline_seconds=0,
+        read=mock.AsyncMock(return_value=history),
+        confirm=mock.AsyncMock(return_value=history),
+    )
+    turns = mock.Mock(read=mock.AsyncMock(return_value=EVIDENCE))
+
+    async def stall(*_args: object) -> None:
+        """Yield to the zero deadline at exactly the selected operation."""
+        await asyncio.Event().wait()
+
+    blocked = mock.AsyncMock(side_effect=stall)
+    if stage == "evidence":
+        turns.read = blocked
+    else:
+        reader.confirm = blocked
+    report = mock.Mock()
+    service = SessionConversations(
+        reader, turns, events=ReadEvents(history_failure=report)
+    )
+    async with asyncio.timeout(1):
+        result = await service.read("child", 7)
+    blocked.assert_awaited_once()
+    assert result == ReadResult(ReadStatus.UNAVAILABLE, 7, reason="deadline"), (
+        "Discard the conversation and retain the requested revision."
+    )
+    report.assert_called_once_with("w1", "child", mock.ANY)

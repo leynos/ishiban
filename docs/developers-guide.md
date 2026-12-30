@@ -4480,7 +4480,10 @@ read. Reuse it only for the session history reader. Its
 `history_facts.TurnEvidence` result carries typed `domain.Turn` facts by turn
 ID, the IDs to leave undecorated and the limit met, if any. It logs nothing
 itself. `session_conversations.TurnEvidenceReader` is the port that the service
-depends on, so a test can supply another source of retained turns.
+depends on, so a test can supply another source of retained turns. The
+conversation uses the reader’s `deadline_seconds` as one budget for the whole
+operation, including the evidence join and final confirmation. Timeout returns
+an unavailable result without any conversation text.
 
 The browser side lives in `src/ui/session-viewer/`. `application.tsx` mounts
 `SessionViewer` from `viewer.tsx` at `/studio/sessions`. The page reads one
