@@ -38,6 +38,12 @@ checks ship with this decision.
   snapshots and server-sent events (SSE) at the transport boundary. Board
   policy groups families and rejects foreign or stale results. Demo sessions
   never initiate live reads.
+- The board's idle automation stripe is presentation over the selected
+  family's activity member. Its private mark helpers combine effective idle
+  activity with that member's explicit `backgroundTaskSources` and evidence
+  age. They are shared by table and list marks only; they do not alter source
+  reads, journal records, workflow stage or the MCP family projection. A
+  running member retains the solid running treatment.
 - Each use case owns the narrow contracts it consumes. Composition roots
   choose implementations. Adapters exchange facts through application code.
   Future placement, dispatch and control require a separate authority decision.

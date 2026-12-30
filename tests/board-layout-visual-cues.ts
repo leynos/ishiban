@@ -59,11 +59,13 @@ export async function verifyMarkVisualCues(session: BrowserSession): Promise<voi
 
   const styles = await browserJson(AWAITING_BACKGROUND_PROBE, BackgroundStyleSchema);
   expect(styles).toEqual({
-    sameBg: true,
+    runningBackground: 'rgb(23, 63, 53)',
+    runningImage: 'none',
+    idleStriped: true,
     sameBorder: true,
-    color: 'rgb(255, 255, 255)',
+    color: 'rgb(241, 238, 229)',
     runningGlyph: '↗',
-    awaitingGlyph: '○'
+    awaitingGlyph: 'A'
   });
 
   await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');

@@ -337,7 +337,7 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   it('hides compact evidence without hiding the activity glyph or accessible evidence', verifyCompactEvidence, 240_000);
 
   it(
-    'renders compact+ PR target cut-outs and dark-green empty-circle awaiting-background tiles',
+    'renders compact+ PR target cut-outs and striped idle automation beside solid running tiles',
     () => verifyMarkVisualCues(browserSession),
     240_000
   );
