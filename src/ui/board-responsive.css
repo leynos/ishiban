@@ -133,7 +133,7 @@
 [data-density="overview"] .session-mark :is(span, small) {
   display: none;
 }
-[data-density="overview"] .session-mark.activity-idle > .session-mark__glyph {
+[data-density="overview"] .session-mark:is(.activity-idle, [data-idle-automation="true"]) > .session-mark__glyph {
   display: inline;
 }
 /* Failed, non-blocked tiles use oxide, so the rabbit needs a light treatment. */
