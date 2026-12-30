@@ -173,18 +173,31 @@ it('keeps three pages while continuing into older history', async () => {
   expect(await screen.findByText('Event 400')).toBeTruthy();
 });
 
-it('distinguishes first indexing, an empty index and a filter miss, then restores rows', async () => {
-  const pages = [0, 42, 42].map((indexedThrough) => ({...page, indexedThrough, entries: [], next: null}));
+it('does not infer pending indexing from a zero checkpoint', async () => {
+  const empty = {...page, indexedThrough: 0, entries: [], next: null};
+  globalThis.fetch = Object.assign(
+    mock(() => Promise.resolve(Response.json(empty))),
+    {preconnect: () => null}
+  );
+  render(<EventLog isDemo={false} workspace="one" />);
+  await screen.findByText(
+    'No journal entries indexed for one. Checkpoint 0 cannot distinguish an empty journal from pending indexing.'
+  );
+});
+
+it('names the workspace and checkpoint on an empty page and a filter miss, then restores rows', async () => {
+  const empty = {...page, indexedThrough: 42, entries: [], next: null};
+  const pages = [empty, {...empty, indexedThrough: 43}];
   const read = mock(() => Promise.resolve(Response.json(pages.shift() ?? page)));
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   render(<EventLog isDemo={false} workspace="one" />);
-  await screen.findByText(/No journal entries indexed yet for one/);
-  fireEvent.click(screen.getByText('Apply filters'));
   await screen.findByText(/No events recorded for one through journal entry 42/);
   fireEvent.change(screen.getByLabelText('Search events'), {target: {value: 'missing'}});
   fireEvent.click(screen.getByText('Apply filters'));
-  await screen.findByText(/No matching events/);
+  await screen.findByText(
+    'No matching events for one through journal entry 43. Clear filters to see all recorded events.'
+  );
   fireEvent.click(screen.getByText('Clear'));
   expect(await screen.findByText('Session 0')).toBeTruthy();
-  expect(read).toHaveBeenCalledTimes(4);
+  expect(read).toHaveBeenCalledTimes(3);
 });
