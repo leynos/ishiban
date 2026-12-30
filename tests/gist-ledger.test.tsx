@@ -89,7 +89,21 @@ it('renders and searches trailing phase and step entries', async () => {
       {
         ...phase,
         trailing: [entry('phase trailing marker')],
-        steps: phase.steps.map((step) => ({...step, trailing: [entry('step trailing marker')]}))
+        steps: phase.steps.map((step) => ({
+          ...step,
+          trailing: [entry('step trailing marker')],
+          tasks: step.tasks.map((task) => ({
+            ...task,
+            details: ['2.1.1', null].map((number) => ({
+              number,
+              title: 'Check evidence',
+              state: 'open' as const,
+              requires: [],
+              entries: [entry(number ? 'Numbered note' : 'Unnumbered note')],
+              details: []
+            }))
+          }))
+        }))
       }
     ]
   };
@@ -105,8 +119,12 @@ it('renders and searches trailing phase and step entries', async () => {
   );
   const user = userEvent.setup();
 
-  expect(screen.getByText('phase trailing marker')).toBeTruthy();
-  expect(screen.getByText('step trailing marker')).toBeTruthy();
+  const ledger = screen.getByText('phase trailing marker').closest('.ledger-body');
+  expect(ledger?.textContent).toMatch(/Tracked task.*step trailing marker.*phase trailing marker/s);
+  expect(Array.from(ledger?.querySelectorAll('.detail-item .entry-line') ?? [], (note) => note.textContent)).toEqual([
+    'Numbered note',
+    'Unnumbered note'
+  ]);
 
   const field = screen.getByRole('searchbox', {name: 'Filter roadmap items'});
   await user.type(field, 'phase trailing marker');

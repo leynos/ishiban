@@ -1173,16 +1173,17 @@ so a finished detail satisfies a prerequisite even while its parent task
 remains open.
 
 Choose a phase or step to jump to it. The structured ledger keeps the question,
-success criteria and subtasks together. Search for a title, number or
-hypothesis. Filter by readiness to find work. Select a task to inspect what it
-requires and what depends on it. **Dependency Graph (DAG)** places dependent
-tasks in later columns. Solid arrows mark satisfied prerequisites; dashed
-arrows mark unmet ones. Its legend identifies task states, and the selected
-task and connected arrows are emphasized. A task that requires itself shows a
-loop beside its box. Select a graph box with a pointer or keyboard to inspect
-it in the ledger. Referenced phases, steps and numbered details also appear as
-graph boxes and can be inspected from their ledger anchors. **Canonical JSON
-(v2)** shows the original export.
+success criteria and subtasks together. Each checkbox keeps its notes, even
+without a number. Closing notes follow the tasks or steps they describe. Search
+for a title, number or hypothesis. Filter by readiness to find work. Select a
+task to inspect what it requires and what depends on it. **Dependency Graph
+(DAG)** places dependent tasks in later columns. Solid arrows mark satisfied
+prerequisites; dashed arrows mark unmet ones. Its legend identifies task
+states, and the selected task and connected arrows are emphasized. A task that
+requires itself shows a loop beside its box. Select a graph box with a pointer
+or keyboard to inspect it in the ledger. Referenced phases, steps and numbered
+details also appear as graph boxes and can be inspected from their ledger
+anchors. **Canonical JSON (v2)** shows the original export.
 
 When a session in the selected repository uses a generated branch beginning
 with a task number, the ledger links it to that task even if the session title

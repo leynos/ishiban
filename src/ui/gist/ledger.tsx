@@ -75,6 +75,7 @@ function Details({items, controls}: {items: readonly Detail[]; controls: Control
                 {item.title}
               </button>
             )}
+            {item.entries.length > 0 && <Entries entries={item.entries} />}
             <Requirements node={item} controls={controls} />
             <Details items={item.details} controls={controls} />
           </li>
@@ -167,17 +168,16 @@ function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[];
           </span>
         </span>
         {step.question && <em className="step-question">Question: {step.question}</em>}
-        {(step.entries.length > 0 || step.trailing.length > 0) && (
-          <Entries entries={[...step.entries, ...step.trailing]} />
-        )}
+        {step.entries.length > 0 && <Entries entries={step.entries} />}
       </button>
       {tasks.map((task) => (
         <Row key={task.number} {...{task, controls}} />
       ))}
+      {step.trailing.length > 0 && <Entries entries={step.trailing} />}
     </section>
   );
 }
-/** Keep phase-level evidence above the matching step groups. */
+/** Keep introductory and concluding notes around the matching steps. */
 function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Controls; filters: Filters}) {
   const {done, total} = controls.index.counts(phase.number);
   const steps = phase.steps
@@ -195,7 +195,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
         <span>
           <b className="eyebrow eyebrow--pine">Phase {phase.number}</b>
           <span className="phase-card__title">{phase.title}</span>
-          <Entries entries={[...phase.entries, ...phase.trailing]} />
+          <Entries entries={phase.entries} />
         </span>
         <span className="mono whitespace-nowrap">
           {done}/{total} complete
@@ -205,6 +205,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
       {steps.map(({step, tasks}) => (
         <StepBlock key={step.number} {...{step, tasks, controls}} />
       ))}
+      {phase.trailing.length > 0 && <Entries entries={phase.trailing} />}
     </section>
   );
 }
