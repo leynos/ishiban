@@ -6,6 +6,7 @@ value exists only after that recheck passes, so a caller cannot publish an
 unconfirmed one. The HTTP adapter maps the outcome to a response.
 """
 
+import asyncio
 import dataclasses as dc
 import typing as typ
 
@@ -101,6 +102,21 @@ class SessionConversations:
             A value only when the revision and connection still match after
             the turn facts were joined. For example, unreadable retained
             turns make the read unavailable.
+        """
+        try:
+            async with asyncio.timeout(self._reader.deadline_seconds):
+                return await self._joined(session_id, revision)
+        except TimeoutError as error:
+            self._events.history_failure(self._reader.workspace_id, session_id, error)
+            return ReadResult(ReadStatus.UNAVAILABLE, revision, reason="deadline")
+
+    async def _joined(self, session_id: str, revision: int) -> ReadResult[Conversation]:
+        """Withhold visible history until the final selection check succeeds.
+
+        Returns
+        -------
+        ReadResult[Conversation]
+            Confirmed evidence or a rejection without a partial value.
         """
         result = await self._reader.read(session_id, revision)
         if result.value is None:

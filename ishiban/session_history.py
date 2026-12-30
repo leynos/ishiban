@@ -55,7 +55,7 @@ class SessionHistoryReader:
         releases it when no read asks again, and the deadline bounds one read
         including its wait for a slot.
         """
-        self._deadline_seconds = deadline_seconds
+        self.deadline_seconds = deadline_seconds
         self._events = reads.events
         self.workspace_id = reads.queries.workspace_id
         self._queries = reads.queries
@@ -91,7 +91,7 @@ class SessionHistoryReader:
             never reaches the default provider.
         """
         try:
-            async with asyncio.timeout(self._deadline_seconds):
+            async with asyncio.timeout(self.deadline_seconds):
                 known = await self._lookup(session_id, revision)
                 if isinstance(known, ReadResult):
                     return known
