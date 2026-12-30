@@ -1,13 +1,15 @@
 /** @file Verify step disclosure without changing roadmap task evidence. */
-import {afterEach, expect, it} from 'bun:test';
+import {afterEach, expect, it, mock, spyOn} from 'bun:test';
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import {saveChoice} from '../src/ui/gist/preferences';
 import {Workspace, type PageState} from '../src/ui/gist/workspace';
+import {TaskActions} from '../src/ui/gist/task-actions';
 import {roadmapDetail, roadmapWithTasks} from './gist-roadmap-fixtures';
 
 afterEach(() => {
+  mock.restore();
   cleanup();
   globalThis.localStorage.clear();
 });
@@ -250,4 +252,83 @@ it.each(otherViews)('reveals a directly linked detail without graph edges after 
   expect(screen.getByRole('button', {name: mode, pressed: true})).toBeTruthy();
   await user.click(screen.getByRole('button', {name: 'Structured Ledger'}));
   expect(screen.getByRole('button', {name: /Detail 2\.1\.1\.1/, pressed: true})).toBeTruthy();
+});
+
+it('copies the selected source step from a collapsed heading without changing disclosure', async () => {
+  const markdown = [
+    '## 2. Delivery',
+    'Phase introduction.',
+    '### 2.1. Finished',
+    '- [x] 2.1.1 Finished work',
+    '  - [ ] Nested criterion',
+    '### 2.2. Open',
+    '- [ ] 2.2.1 Open work'
+  ].join('\n');
+  const memory: PageState = {selected: '2.2.1', drafts: new Map(), scroll: 0};
+  render(
+    <TaskActions
+      source={{
+        scope: {workspace: 'ws', repository: 'team/project', parents: [], isDemo: false},
+        path: 'roadmap.md',
+        revision: 'a'.repeat(40),
+        tasks: new Map(),
+        markdown
+      }}
+    >
+      <Workspace
+        data={roadmap()}
+        sessions={new Map()}
+        source={null}
+        path="roadmap.md"
+        memory={memory}
+        renderDraft={() => null}
+      />
+    </TaskActions>
+  );
+  const heading = screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/});
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.contextMenu(heading);
+  fireEvent.click(await screen.findByRole('menuitem', {name: 'Copy full step with context'}));
+  await screen.findByText('Step 2.1 copied');
+  expect(await navigator.clipboard.readText()).toBe(
+    [
+      '## 2. Delivery',
+      'Phase introduction.',
+      '',
+      '### 2.1. Finished',
+      '- [x] 2.1.1 Finished work',
+      '  - [ ] Nested criterion'
+    ].join('\n')
+  );
+  expect(heading.getAttribute('aria-expanded')).toBe('false');
+  expect(memory.selected).toBe('2.2.1');
+});
+
+it('offers manual step text after clipboard refusal through the keyboard menu', async () => {
+  const markdown = '## 2. Delivery\nIntro\n### 2.1. Finished\n- [x] 2.1.1 Finished work';
+  render(
+    <TaskActions
+      source={{
+        scope: {workspace: 'ws', repository: 'team/project', parents: [], isDemo: false},
+        path: 'roadmap.md',
+        revision: 'a'.repeat(40),
+        tasks: new Map(),
+        markdown
+      }}
+    >
+      <Workspace
+        data={roadmap()}
+        sessions={new Map()}
+        source={null}
+        path="roadmap.md"
+        memory={{selected: '2.2.1', drafts: new Map(), scroll: 0}}
+        renderDraft={() => null}
+      />
+    </TaskActions>
+  );
+  spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Denied'));
+  fireEvent.keyDown(screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/}), {key: 'F10', shiftKey: true});
+  fireEvent.click(await screen.findByRole('menuitem', {name: 'Copy full step with context'}));
+  await screen.findByText('Could not copy step 2.1. Check clipboard permissions.');
+  expect(screen.getByRole('textbox', {name: 'Copy manually'}).getAttribute('readonly')).not.toBeNull();
 });

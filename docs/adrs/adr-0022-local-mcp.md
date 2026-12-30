@@ -48,3 +48,12 @@ sessions after five minutes. Local application limits still apply.
 The [capability matrix](../mcp-capabilities.md) tracks both entry points.
 Clients maintain display choices per session. The protocol never reads or
 issues browser cookies, starts a Lody session, or mutates a GitHub resource.
+
+The roadmap step copy action reads the displayed revision's original Markdown.
+The browser's pure excerpt selector and MCP's pure selector use the same source
+boundary: one numbered phase introduction and one full numbered step, ending
+before its next sibling. These selectors do not fetch data or infer hidden
+content. MCP obtains the source through the shared Studio service, so
+visibility and revision resolution stay in that application boundary. The
+selectors are scoped to these two adapters; they do not replace task prompt
+extraction.

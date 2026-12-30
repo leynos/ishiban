@@ -127,7 +127,7 @@
   height: auto;
   font-size: 12px;
 }
-.gist .step-head[aria-pressed="true"],
+.gist .step-head__toggle[aria-pressed="true"],
 .gist .phase-card__head[aria-pressed="true"] {
   box-shadow: inset 4px 0 0 var(--oxide);
 }

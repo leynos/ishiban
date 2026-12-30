@@ -8,6 +8,7 @@ import * as Menu from '@radix-ui/react-context-menu';
 import {TaskMenuTrigger, openContextMenu} from '../context-menu-trigger';
 import * as Toast from '@radix-ui/react-toast';
 import type {Task} from '../issue-studio/roadmap';
+import {stepExcerpt} from './step-excerpt';
 
 interface Scope {
   repository: string;
@@ -25,6 +26,7 @@ interface Source {
   path: string;
   revision: string;
   tasks: ReadonlyMap<string, Task>;
+  markdown?: string;
 }
 const Actions = createContext<Source | null>(null);
 const LocationSchema = S.Struct({
@@ -96,26 +98,41 @@ function excerpt(task: Task) {
 }
 
 const CopyAction = createContext<(number: string, task: Task) => void>(() => {});
+const CopyStepAction = createContext<(number: string, text: string) => void>(() => {});
+interface CopyNotice {
+  id: number;
+  message: string;
+  manual?: string;
+}
 
 /** Keep feedback mounted after Radix dismisses the selected menu item. */
 function useCopyTask() {
   const sequence = useRef(0);
-  const [notices, setNotices] = useState<{id: number; message: string}[]>([]);
+  const [notices, setNotices] = useState<CopyNotice[]>([]);
   function dismiss(id: number) {
     setNotices((current) => current.filter((item) => item.id !== id));
   }
-  async function copy(number: string, task: Task) {
+  async function copyText(text: string, label: string) {
     const id = ++sequence.current;
     let message: string;
+    let manual: string | undefined;
     try {
-      await navigator.clipboard.writeText(excerpt(task));
-      message = `Task ${number} copied`;
+      await navigator.clipboard.writeText(text);
+      message = `${label} copied`;
     } catch {
-      message = `Could not copy task ${number}. Check clipboard permissions.`;
+      message = `Could not copy ${label.toLowerCase()}. Check clipboard permissions.`;
+      manual = text;
     }
-    setNotices((current) => [...current, {id, message}]);
+    const notice: CopyNotice = {id, message};
+    if (manual) notice.manual = manual;
+    setNotices((current) => [...current, notice]);
   }
-  return {copy, notices, dismiss};
+  return {
+    copy: (number: string, task: Task) => copyText(excerpt(task), `Task ${number}`),
+    copyStep: (number: string, text: string) => copyText(text, `Step ${number}`),
+    notices,
+    dismiss
+  };
 }
 
 /** Mount the plan lookup only while the menu is open. */
@@ -127,7 +144,6 @@ function Items({source, target}: {source: Source; target: Target}) {
   const href = `https://github.com/${scope.repository}/blob/${revision}/${path}?plain=1#L${task?.sourceLine}`;
   return (
     <>
-      <Menu.Label className="task-context-menu__title">Task {target.number}</Menu.Label>
       {task?.sourceLine && <MenuLink href={href}>View roadmap entry on GitHub</MenuLink>}
       {task && (
         <Menu.Item className="task-context-menu__item" onSelect={() => void copy(target.number, task)}>
@@ -146,12 +162,14 @@ function Items({source, target}: {source: Source; target: Target}) {
  * @returns Scoped menu and toast providers.
  */
 export function TaskActions({source, children}: {source: Source; children: ReactNode}) {
-  const {copy, notices, dismiss} = useCopyTask();
+  const {copy, copyStep, notices, dismiss} = useCopyTask();
   if (source.scope.isDemo) return children;
   return (
     <Toast.Provider>
       <Actions.Provider value={source}>
-        <CopyAction.Provider value={copy}>{children}</CopyAction.Provider>
+        <CopyAction.Provider value={copy}>
+          <CopyStepAction.Provider value={copyStep}>{children}</CopyStepAction.Provider>
+        </CopyAction.Provider>
       </Actions.Provider>
       {notices.map((notice) => (
         <Toast.Root
@@ -162,6 +180,12 @@ export function TaskActions({source, children}: {source: Source; children: React
           className="alert bg-base-100 shadow-lg"
         >
           <Toast.Title>{notice.message}</Toast.Title>
+          {notice.manual && (
+            <label className="block text-sm">
+              Copy manually
+              <textarea className="textarea mt-1 max-h-[40vh] w-full" readOnly value={notice.manual} />
+            </label>
+          )}
           <Toast.Close aria-label="Dismiss notification" className="btn btn-sm btn-ghost">
             ×
           </Toast.Close>
@@ -169,6 +193,30 @@ export function TaskActions({source, children}: {source: Source; children: React
       ))}
       <Toast.Viewport className="fixed bottom-4 right-4 z-50 flex max-h-[calc(100dvh-2rem)] w-fit flex-col gap-2 overflow-y-auto max-w-[calc(100vw-2rem)]" />
     </Toast.Provider>
+  );
+}
+
+/** Scope the step menu to source Markdown from the displayed roadmap revision.
+ * @param children Heading and visible actions button.
+ * @param phaseNumber Parent phase from the validated export.
+ * @param stepNumber Selected step from the same export.
+ * @returns A live context menu, or plain children in demo mode.
+ */
+export function StepMenu({
+  children,
+  phaseNumber,
+  stepNumber
+}: {
+  children: ReactElement;
+  phaseNumber: string;
+  stepNumber: string;
+}) {
+  const source = useContext(Actions);
+  if (!source) return children;
+  return (
+    <ActionMenu trigger={children} label={`Step ${stepNumber}`}>
+      <StepCopyItem markdown={source.markdown ?? ''} phaseNumber={phaseNumber} stepNumber={stepNumber} />
+    </ActionMenu>
   );
 }
 
@@ -181,32 +229,59 @@ export function TaskMenu({children, ...target}: Target & {children: ReactElement
   const source = useContext(Actions);
   if (!source) return children;
   return (
-    <Menu.Root>
-      <TaskMenuTrigger>{children}</TaskMenuTrigger>
-      <Menu.Portal>
-        <Menu.Content className="task-context-menu" aria-label={`Task ${target.number} actions`} collisionPadding={8}>
-          <Items source={source} target={target} />
-        </Menu.Content>
-      </Menu.Portal>
-    </Menu.Root>
+    <ActionMenu trigger={children} label={`Task ${target.number}`}>
+      <Items source={source} target={target} />
+    </ActionMenu>
   );
 }
 
 /** Offer a visible way to open the row's context menu.
  * @param number Task anchor.
+ * @param kind Source section type, task by default.
  * @returns A menu button on live roadmaps.
  */
-export function TaskMenuButton({number}: {number: string}) {
+export function TaskMenuButton({number, kind = 'task'}: {number: string; kind?: 'task' | 'step'}) {
   if (!useContext(Actions)) return null;
   return (
     <button
       className="gist-btn gist-btn--sm"
       type="button"
       aria-haspopup="menu"
-      aria-label={`Actions for task ${number}`}
+      aria-label={`Actions for ${kind} ${number}`}
       onClick={(event) => openContextMenu(event.currentTarget)}
     >
       •••
     </button>
+  );
+}
+
+/** Share keyboard handling and portal layout across task and step actions. */
+function ActionMenu({trigger, label, children}: {trigger: ReactElement; label: string; children: ReactNode}) {
+  return (
+    <Menu.Root>
+      <TaskMenuTrigger>{trigger}</TaskMenuTrigger>
+      <Menu.Portal>
+        <Menu.Content className="task-context-menu" aria-label={`${label} actions`} collisionPadding={8}>
+          <Menu.Label className="task-context-menu__title">{label}</Menu.Label>
+          {children}
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** Parse the document only for the step whose menu is mounted. */
+function StepCopyItem(props: Parameters<typeof stepExcerpt>[0]) {
+  const {stepNumber} = props;
+  const copy = useContext(CopyStepAction);
+  const text = stepExcerpt(props);
+  return text ? (
+    <Menu.Item className="task-context-menu__item" onSelect={() => void copy(stepNumber, text)}>
+      Copy full step with context
+    </Menu.Item>
+  ) : (
+    <Menu.Label role="status" className="task-context-menu__status bg-warning text-warning-content">
+      Step source unavailable
+    </Menu.Label>
   );
 }
