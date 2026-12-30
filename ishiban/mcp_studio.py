@@ -95,6 +95,7 @@ def studio_tools(
             "Read one roadmap step and its phase introduction as Markdown.",
             STUDIO_STEP_EXCERPT_SCHEMA,
             lambda args: _step_excerpt(studio, args),
+            writes=True,
         ),
         Tool(
             "studio_plan",

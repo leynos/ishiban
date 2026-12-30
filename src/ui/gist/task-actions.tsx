@@ -125,7 +125,8 @@ function useCopyTask() {
     }
     const notice: CopyNotice = {id, message};
     if (manual) notice.manual = manual;
-    setNotices((current) => [...current, notice]);
+    // Retain one failed excerpt for manual copying without accumulating documents.
+    setNotices((current) => [...current.filter((item) => !manual || !item.manual), notice]);
   }
   return {
     copy: (number: string, task: Task) => copyText(excerpt(task), `Task ${number}`),
@@ -174,6 +175,7 @@ export function TaskActions({source, children}: {source: Source; children: React
       {notices.map((notice) => (
         <Toast.Root
           key={notice.id}
+          duration={notice.manual ? Infinity : 5000}
           onOpenChange={(open) => {
             if (!open) dismiss(notice.id);
           }}

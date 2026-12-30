@@ -145,6 +145,10 @@
       False,
       '{"additionalProperties": false, "properties": {"refresh": {"type": "boolean"}, "repo": {"minLength": 1, "type": "string"}, "revision": {"enum": ["head", "main", "release"], "type": "string"}}, "required": ["repo"], "type": "object"}',
     ),
+    'studio_step_excerpt': tuple(
+      False,
+      '{"additionalProperties": false, "properties": {"phase": {"minLength": 1, "type": "string"}, "repo": {"minLength": 1, "type": "string"}, "revision": {"enum": ["head", "main", "release"], "type": "string"}, "step": {"minLength": 1, "type": "string"}}, "required": ["repo", "phase", "step"], "type": "object"}',
+    ),
   })
 # ---
 # name: test_entries_match
@@ -260,7 +264,7 @@
     'ishiban/mcp_sessions.py': 7434479922117369558,
     'ishiban/mcp_sessions_details.py': 1790776182297049287,
     'ishiban/mcp_sessions_ops.py': 2009289528086410128,
-    'ishiban/mcp_studio.py': 4495443239462859984,
+    'ishiban/mcp_studio.py': 11416880848271868594,
     'ishiban/mcp_studio_inputs.py': 10220038290388116018,
     'ishiban/mcp_studio_prompts.py': 5070355207590746756,
     'ishiban/mcp_studio_schemas.py': 6756584627032532654,
@@ -311,7 +315,7 @@
     'ishiban/roadmap_prompt_service.py': 16349743056739924586,
     'ishiban/roadmap_render.py': 5379952862533823025,
     'ishiban/roadmap_resolution.py': 12291295075105733688,
-    'ishiban/roadmap_step_excerpt.py': 4505880772036868180,
+    'ishiban/roadmap_step_excerpt.py': 11885573506401242688,
     'ishiban/roadmap_summary.py': 4066780462155802945,
     'ishiban/roadmap_unlocks.py': 14324737887965711094,
     'ishiban/runtime_evidence.py': 18183979576937121557,
@@ -473,7 +477,7 @@
     'src/ui/gist/sources.tsx': 17645595321405636120,
     'src/ui/gist/step-disclosure.ts': 5073552355201260099,
     'src/ui/gist/step-excerpt.ts': 11644158803669972874,
-    'src/ui/gist/task-actions.tsx': 13878203846454085096,
+    'src/ui/gist/task-actions.tsx': 17216466739742186300,
     'src/ui/gist/unlocks.ts': 17887113499273159761,
     'src/ui/gist/use-heatmap-preferences.ts': 15708868435819634280,
     'src/ui/gist/use-heatmap.ts': 17857586741874216128,
@@ -496,7 +500,7 @@
     'src/ui/issue-studio/roadmap-indentation.ts': 8641489330240639414,
     'src/ui/issue-studio/roadmap-outline.tsx': 7447237373762652856,
     'src/ui/issue-studio/roadmap-page.tsx': 7970682658480656659,
-    'src/ui/issue-studio/roadmap-requirements.ts': 3572980637658548726,
+    'src/ui/issue-studio/roadmap-requirements.ts': 8606078741743560950,
     'src/ui/issue-studio/roadmap.ts': 1433814010683149737,
     'src/ui/issue-studio/studio-headings.ts': 5295239682431810088,
     'src/ui/issue-studio/work-context.tsx': 13858633350775318171,
