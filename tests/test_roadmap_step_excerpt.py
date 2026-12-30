@@ -1,5 +1,7 @@
 """Preserve selected roadmap steps as exact, scoped source Markdown."""
 
+import pytest
+
 from ishiban.roadmap_step_excerpt import step_excerpt
 
 SOURCE = "\n".join([
@@ -57,27 +59,6 @@ def test_step_excerpt_rejects_missing_or_literal_sections() -> None:
     )
 
 
-def test_indented_marker_keeps_example_inside_step() -> None:
-    """A four-space marker is literal even when a sibling number follows."""
-    phase = "## 2. Delivery"
-    first = "\n".join([
-        "### 2.1. Example",
-        "```md",
-        "    ```",
-        "### 2.2. Literal heading",
-        "   ````",
-        "Trailing note.",
-    ])
-    second = "### 2.2. Real sibling"
-    source = "\n".join([phase, first, second])
-    assert step_excerpt(source, "2", "2.1") == f"{phase}\n\n{first}", (
-        "Retain all example lines and the trailing note."
-    )
-    assert step_excerpt(source, "2", "2.2") == f"{phase}\n\n{second}", (
-        "Only the real sibling can supply the next step."
-    )
-
-
 def test_step_excerpt_rejects_ambiguous_selectors() -> None:
     """Never guess which of two matching phases or steps the caller meant."""
     assert step_excerpt(f"{SOURCE}\n## 2. Duplicate phase", "2", "2.2") is None, (
@@ -85,4 +66,31 @@ def test_step_excerpt_rejects_ambiguous_selectors() -> None:
     )
     assert step_excerpt(f"{SOURCE}\n### 2.2. Duplicate step", "2", "2.2") is None, (
         "Reject a repeated step number in the same phase."
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```md\n    ```\n### 2.2. Literal heading\n   ````\nTrailing note.",
+        "<!--\n### 2.2. Comment\n-->",
+        "<!-- disabled\n~~~\n### 2.2. Example\n-->",
+        "- [ ] 2.1.1 Build\n  ### Details\n  ### 2.2. Nested",
+        "- [ ] 2.1.1 Build\nlazy continuation\n  ### 2.2. Nested",
+        "- [ ] 2.1.1 Build\n\n  ### Details\n  Extra context",
+        "1. Notes\n\n   ### 2.2. Nested",
+        "~~~\n<!--\n~~~\n<!-- closed -->",
+    ],
+)
+def test_only_root_headings_delimit_steps(body: str) -> None:
+    """Keep original non-structural headings and find the next real sibling."""
+    phase = "## 2. Delivery"
+    first = f"### 2.1. Build\n{body}\n- [ ] 2.1.2 Verify"
+    second = "### 2.2. Ship"
+    source = "\n".join([phase, first, second])
+    assert step_excerpt(source, "2", "2.1") == f"{phase}\n\n{first}", (
+        "Keep the tasks following a comment or a list heading."
+    )
+    assert step_excerpt(source, "2", "2.2") == f"{phase}\n\n{second}", (
+        "Only the root heading can name the next step."
     )

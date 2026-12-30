@@ -1,6 +1,7 @@
 /** @file Verify step disclosure without changing roadmap task evidence. */
-import {afterEach, expect, it, mock, spyOn} from 'bun:test';
-import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
+import type {Data} from '../src/ui/gist/format';
+import {afterEach, expect, it, jest, mock, spyOn} from 'bun:test';
+import {act, cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import {saveChoice} from '../src/ui/gist/preferences';
@@ -254,6 +255,57 @@ it.each(otherViews)('reveals a directly linked detail without graph edges after 
   expect(screen.getByRole('button', {name: /Detail 2\.1\.1\.1/, pressed: true})).toBeTruthy();
 });
 
+/** Bind an interactive step menu to a specific project and Markdown document. */
+function copyView(markdown: string, memory: PageState, repository = 'team/project', data: Data = roadmap()) {
+  return (
+    <TaskActions
+      source={{
+        scope: {workspace: 'ws', repository: repository, parents: [], isDemo: false},
+        path: 'roadmap.md',
+        revision: 'a'.repeat(40),
+        tasks: new Map(),
+        markdown
+      }}
+    >
+      <Workspace
+        data={data}
+        sessions={new Map()}
+        source={null}
+        path="roadmap.md"
+        memory={memory}
+        renderDraft={() => null}
+      />
+    </TaskActions>
+  );
+}
+
+it('restores focus on Escape and copies filtered work from the current project', async () => {
+  const user = userEvent.setup();
+  const memory = {selected: '2.2.1', drafts: new Map(), scroll: 0};
+  const data = roadmapWithTasks(
+    [
+      {number: '2.1.1', title: 'Primary', state: 'open', requires: []},
+      {number: '2.1.2', title: 'Secondary', state: 'done', requires: []}
+    ],
+    '2.1'
+  );
+  const view = render(copyView('## 2. Old\n### 2.1. Old step', memory));
+  const actions = screen.getByRole('button', {name: 'Actions for step 2.1'});
+  await user.click(actions);
+  await screen.findByRole('menuitem', {name: 'Copy full step with context'});
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(document.activeElement === actions).toBe(true));
+  expect(screen.queryByRole('menu')).toBeNull();
+  const source = '## 2. New\n\n### 2.1. Step\n- [ ] 2.1.1 Primary\n- [x] 2.1.2 Secondary';
+  view.rerender(copyView(source, {...memory, selected: '2.1.1'}, 'team/next', data));
+  fireEvent.change(screen.getByLabelText('Filter roadmap items'), {target: {value: 'Primary'}});
+  expect(screen.queryByText('Secondary')).toBeNull();
+  await user.click(screen.getByRole('button', {name: 'Actions for step 2.1'}));
+  await user.click(await screen.findByRole('menuitem', {name: 'Copy full step with context'}));
+  await screen.findByText('Step 2.1 copied');
+  expect(await navigator.clipboard.readText()).toBe(source);
+});
+
 it('copies the selected source step from a collapsed heading without changing disclosure', async () => {
   const markdown = [
     '## 2. Delivery',
@@ -265,26 +317,7 @@ it('copies the selected source step from a collapsed heading without changing di
     '- [ ] 2.2.1 Open work'
   ].join('\n');
   const memory: PageState = {selected: '2.2.1', drafts: new Map(), scroll: 0};
-  render(
-    <TaskActions
-      source={{
-        scope: {workspace: 'ws', repository: 'team/project', parents: [], isDemo: false},
-        path: 'roadmap.md',
-        revision: 'a'.repeat(40),
-        tasks: new Map(),
-        markdown
-      }}
-    >
-      <Workspace
-        data={roadmap()}
-        sessions={new Map()}
-        source={null}
-        path="roadmap.md"
-        memory={memory}
-        renderDraft={() => null}
-      />
-    </TaskActions>
-  );
+  render(copyView(markdown, memory));
   const heading = screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/});
   expect(heading.getAttribute('aria-expanded')).toBe('false');
   fireEvent.contextMenu(heading);
@@ -306,31 +339,28 @@ it('copies the selected source step from a collapsed heading without changing di
 
 it('offers manual step text after clipboard refusal through the keyboard menu', async () => {
   const markdown = '## 2. Delivery\nIntro\n### 2.1. Finished\n- [x] 2.1.1 Finished work';
-  render(
-    <TaskActions
-      source={{
-        scope: {workspace: 'ws', repository: 'team/project', parents: [], isDemo: false},
-        path: 'roadmap.md',
-        revision: 'a'.repeat(40),
-        tasks: new Map(),
-        markdown
-      }}
-    >
-      <Workspace
-        data={roadmap()}
-        sessions={new Map()}
-        source={null}
-        path="roadmap.md"
-        memory={{selected: '2.2.1', drafts: new Map(), scroll: 0}}
-        renderDraft={() => null}
-      />
-    </TaskActions>
-  );
+  render(copyView(markdown, {selected: '2.2.1', drafts: new Map(), scroll: 0}));
   spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Denied'));
   fireEvent.keyDown(screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/}), {key: 'F10', shiftKey: true});
-  fireEvent.click(await screen.findByRole('menuitem', {name: 'Copy full step with context'}));
+  const item = await screen.findByRole('menuitem', {name: 'Copy full step with context'});
+  jest.useFakeTimers();
+  try {
+    await act(async () => {
+      fireEvent.click(item);
+      await Promise.resolve();
+    });
+    expect(screen.getByLabelText('Copy manually')).toBeTruthy();
+    act(() => {
+      jest.advanceTimersByTime(6000);
+    });
+    expect(screen.getByLabelText('Copy manually')).toBeTruthy();
+  } finally {
+    jest.useRealTimers();
+  }
   await screen.findByText('Could not copy step 2.1. Check clipboard permissions.');
   const manual = screen.getByRole<HTMLTextAreaElement>('textbox', {name: 'Copy manually'});
   expect(manual.readOnly).toBe(true);
   expect(manual.value).toBe('## 2. Delivery\nIntro\n\n### 2.1. Finished\n- [x] 2.1.1 Finished work');
+  fireEvent.click(screen.getByRole('button', {name: 'Dismiss notification'}));
+  await waitFor(() => expect(manual.isConnected).toBe(false));
 });

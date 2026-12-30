@@ -155,6 +155,9 @@ async def test_tools_are_closed_and_forward_ui_equivalent_studio_arguments() -> 
         "roadmap_prompt_save",
     }
     assert expected_names <= tools.keys(), "Expose all Studio and prompt-bank tools."
+    providers = [tool for name, tool in tools.items() if name.startswith("studio_")]
+    assert len(providers) == 7, "Check every provider-backed Studio tool."
+    assert all(tool.writes for tool in providers), "Disclose possible refreshes."
     assert len(tools) == len(expected_names), "Do not publish unexpected tools."
     repositories = await tools["studio_repositories"].invoke({"refresh": True})
     detail = await tools["studio_issue_detail"].invoke({
@@ -368,13 +371,3 @@ async def test_prompt_preview_save_workspace_and_revision_contract(
         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "Prompt request exceeds 512 KiB.",
     )
-
-
-def test_studio_provider_tools_disclose_refresh_effects() -> None:
-    """Even ordinary Studio reads can populate a cache or consume quota."""
-    _, tools = _build_tools()
-    provider_tools = [
-        tool for name, tool in tools.items() if name.startswith("studio_")
-    ]
-    assert len(provider_tools) == 6, "Check every provider-backed Studio tool."
-    assert all(tool.writes for tool in provider_tools), "Disclose possible refreshes."

@@ -5,6 +5,9 @@ import re
 
 _HEADING = re.compile(r"^ {0,3}(#{1,6})\s+(.+)$")
 _NUMBER = re.compile(r"^(\d+(?:\.\d+)*)(?:\.)?(?:\s|$)")
+_TAB_STOP = 4
+_ITEM = re.compile(r"^( {0,3}(?:[-+*]|[0-9]{1,9}[.)]))([ \t]+|$)")
+_COMMENT = re.compile(r"^ {0,3}<!--")
 _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
@@ -29,15 +32,87 @@ def _closes_fence(line: str, fence: str) -> bool:
     return marker is not None and marker.group(1).startswith(fence)
 
 
-def _after_fence(line: str, fence: str) -> str | None:
-    """Keep a fence active until its matching closing marker.
+def _item_column(line: str) -> int:
+    """Measure the first content column of a top-level Markdown item.
 
     Returns
     -------
-    str | None
-        Active marker, or none once closed.
+    int
+        Two for a normal bullet, three for a single-digit ordered item,
+        or zero for a line outside a list.
     """
-    return None if _closes_fence(line, fence) else fence
+    marker = _ITEM.match(line)
+    if marker is None:
+        return 0
+    end = len(marker[1])
+    column = len(marker[0].expandtabs(_TAB_STOP))
+    if column - end > _TAB_STOP or marker.end() == len(line):
+        return end + 1
+    return column
+
+
+def _is_prose(text: str) -> bool:
+    """Identify lines that can continue a list paragraph without indentation.
+
+    Returns
+    -------
+    bool
+        False for a blank line, heading or fence.
+    """
+    return bool(text) and not (_HEADING.match(text) or _FENCE.match(text))
+
+
+@dc.dataclass(slots=True)
+class _Blocks:
+    """Track only the outer list item and literal blocks that can hide headings."""
+
+    fence: str | None = None
+    comment: bool = False
+    item: int = 0
+    paragraph: bool = False
+
+    def _in_item(self, line: str) -> bool:
+        """Preserve the outer list across blank lines and lazy continuations.
+
+        Returns
+        -------
+        bool
+            Whether the line belongs to an item, including a nested heading.
+        """
+        text = line.lstrip(" \t")
+        indent = len(line[: len(line) - len(text)].expandtabs(_TAB_STOP))
+        was_prose = self.paragraph
+        self.paragraph = _is_prose(text)
+        if not text or 0 < self.item <= indent:
+            return bool(self.item)
+        column = _item_column(line)
+        continues_prose = was_prose and self.paragraph
+        if column or not continues_prose:
+            self.item = column
+        return bool(self.item)
+
+    def at_root(self, line: str) -> bool:
+        """Advance past one line of source.
+
+        Returns
+        -------
+        bool
+            Whether a heading on this line can delimit the excerpt.
+        """
+        if self.fence is not None:
+            if _closes_fence(line, self.fence):
+                self.fence = None
+            return False
+        if self.comment or _COMMENT.match(line):
+            self.comment = "-->" not in line
+            return False
+        if self._in_item(line):
+            return False
+        marker = _FENCE.match(line)
+        if marker:
+            self.fence = marker[1]
+            return False
+        return True
 
 
 def _source_heading(index: int, line: str) -> Heading | None:
@@ -64,14 +139,9 @@ def _headings(lines: list[str]) -> list[Heading]:
         Numbered and unnumbered source headings outside fences.
     """
     found: list[Heading] = []
-    fence: str | None = None
+    blocks = _Blocks()
     for index, line in enumerate(lines):
-        marker = _FENCE.match(line)
-        if fence is not None:
-            fence = _after_fence(line, fence)
-            continue
-        if marker:
-            fence = marker.group(1)
+        if not blocks.at_root(line):
             continue
         heading = _source_heading(index, line)
         if heading is not None:

@@ -1362,8 +1362,8 @@ includes hidden tasks, nested details, prerequisites and trailing notes. It
 keeps headings inside fenced examples and excludes neighbouring steps. If the
 phase or step number is ambiguous, the menu shows **Step source unavailable**.
 If clipboard access fails, the notification provides the same full excerpt for
-manual copying. Opening the menu leaves the current selection and step
-expansion as they are.
+manual copying. It stays open until dismissed or replaced by another failed
+copy on that page. Opening the menu preserves the selection and step expansion.
 
 ### Find work that unlocks other tasks
 
