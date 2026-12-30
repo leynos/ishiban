@@ -61,3 +61,14 @@ def test_mcp_rejects_invalid_controls(change: dict[str, object]) -> None:
     default = typ.cast("dict[str, object]", _CASES[0]["options"])
     with pytest.raises(InvalidRequestError):
         compose_issue_prompt({**default, **change})
+
+
+def test_long_title_keeps_a_bounded_branch_and_the_complete_session_title() -> None:
+    """Cap only the ASCII slug and drop a separator at the trim point."""
+    options = _CASES[0]["options"]
+    stem = "x" * 69
+    title = f"{stem} " + "y" * 200
+    issue = {**options["issues"][0], "title": title}
+    prompt = str(compose_issue_prompt({**options, "issues": [issue]})["prompt"])
+    assert f"Work branch: issue-42-{stem}\n" in prompt, "Trim the trailing hyphen."
+    assert f"{title} (#42)" in prompt, "Keep the session title intact."

@@ -303,6 +303,21 @@ def extract_combined_agent_prompt(markdown: str) -> str | None:
     return next((prompt for prompt in prompts if prompt is not None), None)
 
 
+def choose_combined_prompt(body: str, comment_prompt: str | None) -> str | None:
+    """Prefer the latest separate plan, then the issue body's own block.
+
+    Returns
+    -------
+    str or None
+        One combined plan, or None when neither source supplies one.
+    """
+    return (
+        comment_prompt
+        if comment_prompt is not None
+        else extract_combined_agent_prompt(body)
+    )
+
+
 def clean_issue_markdown(
     markdown: str, *, combined_agent_prompt: str | None = None
 ) -> str:

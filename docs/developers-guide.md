@@ -3017,14 +3017,15 @@ shared MCP request fields, while `studio_flights.run_logged_sync` owns
 single-flight completion and redacted failure handling for Studio syncs. The
 `studio_pr_catalogue` architecture group limits its reader to the GitHub
 transport, cache clock, protocol errors and Studio response boundary. The
-validated `Issue` and `CodexSettings` records, `issue_source_body` and
-`skill_sentence` are shared by the default and legacy MCP issue recipes.
-`mcp_composer_support.shell_quote` serves both copied command operands and the
-session rename instruction. `issue_prompt._details_spans` is local to Markdown
-cleanup and extraction; it never fetches or renders a remote document.
-`StudioCheckbox` and `PromptOptions` in
-`src/ui/issue-studio/common-controls.tsx` share labelled choices and semantic
-fieldsets across Studio controls. `catalogueNotice` in
+separate `studio_responses` group prevents a reverse import from the catalogue
+into the service that calls it. The validated `Issue` and `CodexSettings`
+records, `issue_source_body` and `skill_sentence` are shared by the default and
+legacy MCP issue recipes. `mcp_composer_support.shell_quote` serves both copied
+command operands and the session rename instruction.
+`issue_prompt._details_spans` is local to Markdown cleanup and extraction; it
+never fetches or renders a remote document. `StudioCheckbox` and
+`PromptOptions` in `src/ui/issue-studio/common-controls.tsx` share labelled
+choices and semantic fieldsets across Studio controls. `catalogueNotice` in
 `src/ui/use-studio-read.ts` shares refusal and freshness wording across the
 Studio catalogues after caller scope checks.
 

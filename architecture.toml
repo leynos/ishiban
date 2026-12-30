@@ -568,11 +568,16 @@ allowed = [
 ]
 
 [[tool.hecate.groups]]
+name = "studio_responses"
+prefixes = ["ishiban.studio_responses"]
+allowed = ["studio_responses", "studio_providers", "policy", "github_facts", "storage"]
+
+[[tool.hecate.groups]]
 name = "studio_pr_catalogue"
 prefixes = ["ishiban.studio_open_prs"]
 allowed = [
   "studio_pr_catalogue",
-  "studio",
+  "studio_responses",
   "studio_providers",
   "github",
   "ports",
@@ -586,7 +591,6 @@ prefixes = [
   "ishiban.studio_execplan",
   "ishiban.studio_flights",
   "ishiban.studio_recovery",
-  "ishiban.studio_responses",
   "ishiban.studio_service",
 ]
 allowed = [
@@ -594,6 +598,7 @@ allowed = [
   "studio_config",
   "studio_providers",
   "studio_pr_catalogue",
+  "studio_responses",
   "studio_payloads",
   "roadmap_service",
   "roadmap_export",
@@ -619,6 +624,7 @@ prefixes = [
 ]
 allowed = [
   "studio_http",
+  "studio_responses",
   "shared_views",
   "studio",
   "studio_providers",
@@ -827,7 +833,7 @@ allowed = [
   "mcp_tools", "operation_contract", "shared_views", "annotations", "codec",
   "github_facts", "ports", "roadmap_service", "export", "roadmap_picker",
   "policy", "facts", "domain", "storage", "presentation", "reads",
-  "activity_resolution", "integration", "log_facts", "messages", "studio",
+  "activity_resolution", "integration", "log_facts", "messages", "studio", "studio_responses",
   "studio_providers", "roadmap_facts", "prompt_rendering", "prompt_bank",
   "templates", "tasks", "diagnostics",
 ]
