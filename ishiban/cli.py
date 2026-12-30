@@ -228,6 +228,8 @@ async def collect_workspace(
 
     For example, a configured multi-source installation can start against its
     saved workspace ID even when the primary observer is unavailable.
+    Direct callers own the diagnostics sink. For stderr, enter
+    ``command_diagnostics.owned_stderr_handler()`` around the call once.
     A corrupt or foreign marker stops startup before the store opens. The
     event log indexer and each companion start once around the supervisor run,
     survive every source reconnect, and are reaped before the store closes.
