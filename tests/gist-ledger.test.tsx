@@ -3,7 +3,7 @@ import {afterEach, expect, it} from 'bun:test';
 import {cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Workspace, type PageState} from '../src/ui/gist/workspace';
-import {chainedRoadmap, withExternalRequires} from './gist-roadmap-fixtures';
+import {chainedRoadmap, roadmapWithTasks, withExternalRequires} from './gist-roadmap-fixtures';
 
 afterEach(cleanup);
 
