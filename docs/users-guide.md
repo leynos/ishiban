@@ -1556,14 +1556,16 @@ Use `roadmap_portfolio` with `workspaceId` and `repository` to rank work from
 the selected roadmap and linked evidence. Use `upstreamRevisions` to pin
 upstream projects to main or a release.
 
-For a large ranking, add `"pageSize": 100`. Send the same arguments again with
-`cursor` set to the returned `nextCursor` until that value is null. Combine the
-`scores` maps and append the `unverifiedTasks` lists. The leaders and coverage
-describe the entire ranking on every page. Continuations use saved evidence
-without further provider reads. Start over after five minutes, a server
-restart, or eviction by four newer multi-page rankings. Discard earlier pages
-when starting over. The inventory accepts up to 8,192 tasks. Pagination does
-not lift the [graph work limits](mcp-capabilities.md).
+See the
+[migration guide](ishiban-v0-2-0-migration-guide.md#connect-a-local-agent) for
+existing clients. For a large ranking, add `"pageSize": 100`. Send the same
+arguments again with `cursor` set to the returned `nextCursor` until that value
+is null. Combine the `scores` maps and append the `unverifiedTasks` lists. The
+leaders and coverage describe the entire ranking on every page. Continuations
+use saved evidence without further provider reads. Start over after five
+minutes, a server restart, or eviction by four newer multi-page rankings.
+Discard earlier pages when starting over. The inventory accepts up to 8,192
+tasks. Pagination does not lift the [graph work limits](mcp-capabilities.md).
 
 A notification on the server-sent events (SSE) stream means that one or more
 changes are available. To replay, call `board_changes` with `workspaceId`,
