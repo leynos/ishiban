@@ -1359,9 +1359,11 @@ Right-click a step heading, press Shift+F10 while it is focused, or use its
 **Actions for step** button to copy the full step with the phase heading and
 introduction. The copied Markdown comes from the selected roadmap revision and
 includes hidden tasks, nested details, prerequisites and trailing notes. It
-excludes neighbouring steps. If clipboard access fails, the notification
-provides the text for manual copying. Opening the menu leaves the current
-selection and step expansion as they are.
+keeps headings inside fenced examples and excludes neighbouring steps. If the
+phase or step number is ambiguous, the menu shows **Step source unavailable**.
+If clipboard access fails, the notification provides the same full excerpt for
+manual copying. Opening the menu leaves the current selection and step
+expansion as they are.
 
 ### Find work that unlocks other tasks
 
