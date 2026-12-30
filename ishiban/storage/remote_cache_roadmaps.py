@@ -152,7 +152,7 @@ class SharedPublications:
             saved = await conn.execute(_SAVE_IF_READABLE, self._row(key, source))
             is_saved = saved.rowcount > 0
             if is_saved:
-                await conn.execute(_TRIM, _key_parameters(key))
+                await conn.execute(_TRIM, self._key(key))
             is_refused = not is_saved and not await conn.scalar(
                 _IS_READABLE, {"host": DEFAULT_GITHUB_HOST, "name": key.repository}
             )

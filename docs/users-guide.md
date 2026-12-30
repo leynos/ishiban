@@ -1184,13 +1184,12 @@ A recent cached document opens without a GitHub lookup. A cold or expired
 entry, an explicit refresh or a changed exporter triggers a check on demand.
 The server can therefore still load roadmaps when the collector is stopped or
 runs with `--no-github`. Without `mapsplice`, the page offers a simpler
-numbered checkbox outline and the original Markdown. The outline keeps edited
-briefs and restores the selected task when you use the repository picker to
-return to the same source revision. A changed roadmap source starts a new
-draft. Tasks with the same number retain separate edits. Selecting a duplicate
-keeps that row selected when the address updates. Following a link to a shared
-number starts at its first occurrence, even if you previously selected another
-row.
+numbered checkbox outline and the original Markdown. Returning to the same
+source revision through the repository picker restores the selected task and
+edited briefs. A changed roadmap source starts a new draft. Tasks with the same
+number retain separate edits. Selecting a duplicate keeps that row selected
+when the address updates. A fresh link to a shared number selects its first
+occurrence, regardless of the previous selection.
 
 ### Compare projects and inspect progress
 
