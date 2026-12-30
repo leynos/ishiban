@@ -16,7 +16,7 @@ from ishiban.public_projection import public_session
 from ishiban.quiet_queue import PROMPT_WAIT_SECONDS, PollKind, QuietQueue
 from ishiban.storage.poll_facts import PollFacts
 from ishiban.storage.quiet_rows import quiet_row
-from ishiban.storage.session_activity import session_activity
+from ishiban.storage.session_activity import activity_key, session_activity
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -205,3 +205,16 @@ def test_distinct_turn_fields_cannot_share_a_check(
         }).turn
 
     assert identity(first) != identity(second), "Each turn needs its own check."
+
+
+def test_active_turn_changes_invalidate_a_pending_or_settled_poll() -> None:
+    """A sibling can change while the latest turn and state stay fixed."""
+    latest = {"userTurnId": "new", "state": "running"}
+    other = {"userTurnId": "old", "state": "running"}
+    row = {"state": "running", "latestTurn": latest}
+    before = session_activity({**row, "activeTurns": [other, latest]})
+    replay = session_activity({**row, "activeTurns": [latest, other]})
+    after = session_activity({**row, "activeTurns": [latest]})
+    assert before == replay, "Reordering the same active turns is a replay."
+    assert before != after, "Recheck a permit when a sibling retires."
+    assert activity_key(before) != activity_key(after), "Invalidate settled evidence."

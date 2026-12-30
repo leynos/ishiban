@@ -46,6 +46,20 @@ def _turn_identity(turn: object) -> str | None:
     return json.dumps([turn.get(key) for key in keys], separators=(",", ":"))
 
 
+def _active_identities(value: object) -> tuple[str, ...]:
+    """Ignore replay ordering and duration while tracking sibling turns.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Sorted identities, or an empty tuple for a metadata-only row.
+    """
+    if not isinstance(value, list):
+        return ()
+    identities = (_turn_identity(item) for item in value)
+    return tuple(sorted(item for item in identities if item is not None))
+
+
 def _message_time(value: object) -> float | None:
     """Accept only a finite, non-boolean stored message time.
 
@@ -75,6 +89,7 @@ def session_activity(row: cabc.Mapping[str, object]) -> SessionActivity:
         turn_state=state if isinstance(state, str) else None,
         state=projection_evidence(row).state,
         turn=_turn_identity(latest),
+        active_turns=_active_identities(row.get("activeTurns")),
         last_message_at=_message_time(row.get("lastMessageAt")),
         fence=private_execution_fence(row),
         message_revision=projection_message_revision(row),
@@ -93,7 +108,7 @@ def activity_key(activity: SessionActivity) -> str:
     str
         Text that changes with every update, and with the rule for an answer.
     """
-    facts = [
+    facts: list[object] = [
         runtime_evidence.SETTLED_RULE,
         activity.state,
         activity.turn,
@@ -101,6 +116,9 @@ def activity_key(activity: SessionActivity) -> str:
         activity.fence,
         activity.message_revision,
     ]
+    # Keep existing settled keys reusable for rows with no active turns.
+    if activity.active_turns:
+        facts.append(activity.active_turns)
     return json.dumps(facts, separators=(",", ":"))
 
 

@@ -15,14 +15,15 @@ from ishiban import cli
 from ishiban.collector import Collector
 from ishiban.collector_health import SourceHealth
 from ishiban.collector_wiring import CollectorBinding, CollectorOptions, bind_observer
-from ishiban.observation import ProtocolError
-from ishiban.observer_diagnostics import ObserverKind
+from ishiban.observation import Observation, ProtocolError, SourceDiagnostic
+from ishiban.observer_diagnostics import ObserverErrorRecorder, ObserverKind
 from ishiban.observer_generation import ObserverGeneration
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_supervision import (
     MAX_REFRESHES,
     MAX_SOURCES,
     AdditionalSource,
+    SourceScope,
     SourceSettings,
     SourceSupervision,
     peer_scope,
@@ -192,14 +193,28 @@ def test_reject_competing_or_unbounded_observers(names: tuple[str, ...]) -> None
         )
 
 
+def _finite_scope(
+    source: _Source, record: Observation | SourceDiagnostic
+) -> tuple[SourceScope, mock.Mock]:
+    """Finish the queued observer script after its final record.
+
+    Returns
+    -------
+    tuple[SourceScope, mock.Mock]
+        A primary scope and the lifecycle that records its committed events.
+    """
+    for item in (record, None):
+        source.queue.put_nowait(item)
+    lifecycle = mock.Mock(ingest=mock.AsyncMock(return_value=1))
+    scope = primary_scope(lifecycle, SourceSettings(), source.workspace, lambda: False)
+    return scope, lifecycle
+
+
 @pytest.mark.asyncio
 async def test_replayed_readiness_starts_one_owned_task_after_ingest() -> None:
     """Both records reach the journal but only the first can start a child."""
     source = _Source("w1")
-    source.queue.put_nowait(_event(source.workspace, 1))
-    source.queue.put_nowait(None)
-    lifecycle = mock.Mock(ingest=mock.AsyncMock(return_value=1))
-    scope = primary_scope(lifecycle, SourceSettings(), source.workspace, lambda: False)
+    scope, lifecycle = _finite_scope(source, _event(source.workspace, 1))
     generation = ObserverGeneration(scope, 7, ObserverKind.INJECTED)
     children: list[asyncio.Task[None]] = []
 
@@ -223,3 +238,25 @@ async def test_replayed_readiness_starts_one_owned_task_after_ingest() -> None:
     assert lifecycle.ingest.await_count == 2, "Keep replay handling in the journal."
     assert len(children) == 1, "Start one set of tasks per generation."
     assert children[0].cancelled(), "Drain all children before reporting EOF."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("limited", [False, True])
+async def test_observer_pauses_before_recording(*, limited: bool) -> None:
+    """Only typed refusals pause optional reads, before any health write."""
+    source = _Source("w1")
+    scope, _ = _finite_scope(
+        source, SourceDiagnostic("diagnostic", is_rate_limited=limited)
+    )
+    order: list[str] = []
+    generation = ObserverGeneration(
+        scope, 7, ObserverKind.INJECTED, on_rate_limit=lambda: order.append("pause")
+    )
+    record = mock.AsyncMock(side_effect=lambda *_a, **_kw: order.append("record"))
+    with (
+        mock.patch.object(ObserverErrorRecorder, "record_summary", record),
+        pytest.raises(ProtocolError, match="Observer exited"),
+    ):
+        await generation.follow(source.observe, lambda _: [])
+    expected = ["pause", "record"] if limited else ["record"]
+    assert order == expected, "A slow diagnostic must not postpone a pause."

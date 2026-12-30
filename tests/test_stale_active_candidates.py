@@ -69,6 +69,7 @@ def test_adapter_idle_session_ids_ignore_recency(
 ) -> None:
     """Only rows reported idle become members, whatever their recency."""
     idle_ids = idle_session_ids([
+        DiscoveredSession(id="s3", last_message_at=None, status=None),
         DiscoveredSession(
             id="s1",
             last_message_at=last_message_at,
