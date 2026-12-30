@@ -1146,7 +1146,9 @@ been quiet. All attached providers share the same order and pace.
   **Awaiting background** label.
 - If a check of an unknown session fails or takes longer than 45 seconds, the
   collector tries again after two minutes. That wait also doubles after each
-  failure, up to one hour.
+  failure, up to one hour. A failed background check or stale-session repair
+  keeps its ordinary schedule. Neither failure triggers an extra two-minute
+  retry.
 - If Lody says that a session's state is unknown but its last turn completed,
   the board shows the session as idle. Lody has not confirmed that state.
 - If Lody says that the state is unknown and no completed turn explains it, the
