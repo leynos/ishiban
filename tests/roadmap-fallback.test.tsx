@@ -136,8 +136,11 @@ function FallbackHarness({
 }) {
   const [pages] = useState(() => new Map<string, PageState>());
   const [repository, setChoice] = useState(initial);
+  const [anchor, visit] = useState<string>();
   return (
     <Roadmap
+      {...(anchor ? {anchor} : {})}
+      visit={visit}
       repository={repository}
       workspace={workspace}
       pages={pages}
@@ -199,6 +202,7 @@ it('keeps duplicate anchors distinct and an anchorless source empty', async () =
   render(<FallbackHarness initial="team/duplicate" />);
   await editPrompt(user, 'Edited first duplicate');
   await user.click(screen.getByRole('button', {name: /Second duplicate/}));
+  expect(screen.getByRole('button', {name: /Second duplicate/, pressed: true})).toBeTruthy();
   await editPrompt(user, 'Edited second duplicate');
   await user.click(screen.getByRole('button', {name: /First duplicate/}));
   expect(await promptValue()).toBe('Edited first duplicate');

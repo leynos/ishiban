@@ -99,4 +99,5 @@ def check_plan(result: dict[str, object], branch: str) -> None:
     assert fields["commitOid"] == ("b" if branch == "main" else "a") * 40, (
         "Pin the checked revision."
     )
-    assert fields["filename"].endswith(".md"), "Only Markdown blobs qualify."
+    expected = "1.2.4-plan.md" if branch == "main" else "1-2-3-deliver.md"
+    assert fields["filename"] == expected, "Skip near matches in the same tree."

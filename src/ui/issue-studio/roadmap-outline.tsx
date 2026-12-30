@@ -24,9 +24,16 @@ interface Props {
 }
 const ROW_LIMIT = 500;
 
+/** A fragment carries only the number. Keep an exact matching row selected. */
+function linkedIndex(tasks: readonly Task[], anchor: string | undefined, memory: FallbackMemory): number {
+  const selected = memory.selectedIndex;
+  if (selected !== null && tasks[selected]?.anchor === anchor) return selected;
+  return tasks.findIndex((task) => task.anchor === anchor);
+}
+
 /** Prefer a linked task, then the last selection, then the first open task. */
 function initialIndex(tasks: readonly Task[], anchor: string | undefined, memory: FallbackMemory): number {
-  const linked = tasks.findIndex((task) => task.anchor === anchor);
+  const linked = linkedIndex(tasks, anchor, memory);
   if (linked !== -1) return linked;
   if (memory.selectedIndex !== null) return memory.selectedIndex;
   return Math.max(
@@ -50,7 +57,7 @@ function useOutline(context: Context, tasks: readonly Task[], memory: FallbackMe
   }
   useEffect(() => {
     if (!anchor) return;
-    const linked = tasks.findIndex((task) => task.anchor === anchor);
+    const linked = linkedIndex(tasks, anchor, memory);
     if (linked === -1) return;
     select(linked);
     if (tasks[linked]?.done) showOpen(false);
