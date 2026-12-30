@@ -20,11 +20,9 @@ const Bank = S.Struct({
 const Rendered = S.Struct({...identity, prompt: S.String, branch: S.String});
 const Failure = S.Struct({description: S.String});
 type Settings = typeof Bank.Type;
-interface Props {
+interface BankProps {
   repository: string;
   workspace: string;
-  task?: Task;
-  step?: StepPrompt;
   path: string;
   /** Operator's branch, or empty to accept the generated one. */
   branch: string;
@@ -32,17 +30,23 @@ interface Props {
   suggestions?: readonly string[] | null | undefined;
   children: (controls: ReactNode, result?: typeof Rendered.Type) => ReactNode;
 }
-interface PreviewTarget {
-  task?: {
-    number: string;
-    text: string;
-    block: string;
-    path: string;
-    checked: boolean;
-    sections: NonNullable<Task['sections']>;
+type Props = BankProps & ({task: Task; step?: never} | {step: StepPrompt; task?: never});
+
+/** Send exactly one source from the selected roadmap revision. */
+function previewTarget({task, step, path}: Props) {
+  if (step) return {step};
+  return {
+    task: {
+      number: task.anchor,
+      text: task.title,
+      block: task.lines.join('\n'),
+      path,
+      checked: task.done,
+      sections: task.sections ?? []
+    }
   };
-  step?: StepPrompt;
 }
+
 /** Scope preferences by the same owner/name as the roadmap reader. */
 function endpoint(repository: string) {
   return `/api/v1/roadmap-prompts?repo=${encodeURIComponent(repository)}`;
@@ -126,19 +130,7 @@ function useEditor(props: Props, initial: Settings) {
   const [inherit, setInherit] = useState(seeded.inherit);
   const [saving, setSaving] = useState(false);
   const [notice, report] = useState('');
-  const {task, step, path, branch} = props;
   const references = inherit ? null : documents(docs);
-  const target: PreviewTarget = {};
-  if (task)
-    target.task = {
-      number: task.anchor,
-      text: task.title,
-      block: task.lines.join('\n'),
-      path,
-      checked: task.done,
-      sections: task.sections ?? []
-    };
-  if (step) target.step = step;
   const preview = usePreview(
     props,
     JSON.stringify({
@@ -146,8 +138,8 @@ function useEditor(props: Props, initial: Settings) {
       template: selected,
       options,
       references,
-      branch,
-      ...target
+      branch: props.branch,
+      ...previewTarget(props)
     })
   );
   const changed = source !== bank.templates[selected] || name !== selected;
@@ -367,7 +359,7 @@ function Feedback({locked, state}: {locked: boolean; state: EditorState}) {
   );
 }
 /**
- * Load portable configuration for one selected task.
+ * Load portable configuration for one selected task or step.
  * After a failed read, an edited prompt stays available without the template controls.
  * @param props Workspace, source facts and the editable draft surface.
  * @returns A scoped template editor or a visible read error.
