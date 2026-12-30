@@ -5521,3 +5521,13 @@ revision choices and gathers evidence through Studio. Never infer completion
 from an ambiguous repository name or a missing graph. The portfolio tests
 generate cached evidence through the same picker as the browser and check both
 the selected release and the default branch.
+
+`mcp_portfolio_pages.PortfolioPages` belongs to one portfolio tool instance. It
+stores only the four most recent multi-page rankings, with an absolute
+five-minute monotonic lifetime and lazy expiry. Each holds up to eight MiB of
+encoded metadata and slices plus bounded cursor and container overhead. Opaque
+cursors bind the validated workspace, repository, revision, upstream choices,
+outlook and page size. A continuation decodes fresh objects without consulting
+Studio. It reflects access and evidence at ranking time. New requests fetch
+current evidence. Keep this cache within the single-workspace API boundary. The
+unpaged contract has no continuation fields.

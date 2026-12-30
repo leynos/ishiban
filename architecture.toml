@@ -786,6 +786,7 @@ prefixes = [
   "ishiban.mcp_board",
   "ishiban.mcp_families",
   "ishiban.mcp_portfolio",
+  "ishiban.mcp_portfolio_pages",
   "ishiban.mcp_portfolio_policy",
   "ishiban.mcp_portfolio_response",
   "ishiban.mcp_commands",

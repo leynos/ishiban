@@ -57,7 +57,10 @@ _APP = _publication(
 
 
 def _service(
-    *libraries: str, release: Publication = _LIBRARY, access: str = "accessible"
+    *libraries: str,
+    current: Publication = _APP,
+    release: Publication = _LIBRARY,
+    access: str = "accessible",
 ) -> tuple[mock.Mock, Tool]:
     """Use production picker payloads for cached default branches.
 
@@ -84,7 +87,7 @@ def _service(
         RoadmapRead(
             "found", {"export": msgspec.json.decode(msgspec.json.encode(publication))}
         )
-        for publication in (_APP, release)
+        for publication in (current, release)
     ]
     return service, portfolio_tool(typ.cast("StudioService", service))
 
@@ -281,12 +284,7 @@ def _group_tool(parent_count: int, consumer_count: int) -> Tool:
         RoadmapNode(number="2.1", tasks=consumers),
     )
     publication = Publication((RoadmapNode(number="2", steps=steps),))
-    service, tool = _service()
-    service.get_roadmap.side_effect = [
-        RoadmapRead(
-            "found", {"export": msgspec.json.decode(msgspec.json.encode(publication))}
-        )
-    ]
+    _, tool = _service(current=publication)
     return tool
 
 

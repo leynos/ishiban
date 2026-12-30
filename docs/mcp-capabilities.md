@@ -62,21 +62,30 @@ what-if tool accepts up to 8,192 prerequisite edges. Portfolio source graphs
 each allow 8,192 local and external selectors. Cached graphs count them before
 decoding any vertices. A selector can expand to a whole group. Across the
 portfolio, the number of open tasks multiplied by the number of expanded edges
-must fit within 16,777,216 (2,048 × 8,192). This bounds repeated graph walks
-from every possible starting task while allowing smaller portfolios to rank
-dense groups. For example, 65 consumers waiting on 128 open tasks use 8,320
-edges across 193 tasks and fit the budget. Overlapping selectors count each
-distinct prerequisite once per consumer.
+must fit within 16,777,216. This bounds repeated graph walks from every
+possible starting task while allowing smaller portfolios to rank dense groups.
+For example, 65 consumers waiting on 128 open tasks use 8,320 edges across 193
+tasks and fit the budget. Overlapping selectors count each distinct
+prerequisite once per consumer.
 
 Both rankings break equal scores by Unicode code point in the qualified task
 identity. This keeps the top five independent of the browser locale.
 
-The portfolio resource limits are a functional parity exception pending
-maintainer review. MCP may refuse a graph that the browser can rank. The API
-worker serves other requests while ranking, so the portfolio tool limits
-provider fan-out to 32 direct upstream reads, the inventory to 2,048 tasks,
-traversal to the work budget above, and output to one MiB. An oversized ranking
-returns a tool error instead of silently dropping tasks or leaders.
+The maintainer accepted a resource-limit exception for #120. MCP may refuse a
+graph the browser can rank. To keep the API responsive, one ranking permits 128
+repositories, 512 tasks per source graph, 8,192 tasks in the combined inventory
+(including completed tasks), and 32 direct upstream reads with four in flight.
+The traversal budget above remains independent of the inventory limit. At 8,192
+open tasks it permits 2,048 expanded edges.
+
+The unpaged result must fit one MiB. With `pageSize` from 1 to 128, the tool
+ranks the entire portfolio once, then returns up to that many scores and up to
+that many unverified task IDs per page. Coverage and the five global leaders
+repeat on each page. Repeat the original arguments with `cursor` set to
+`nextCursor` until it is null. Each page still fits one MiB. The result must
+fit an eight MiB snapshot, including page data, and a single score with the
+global leaders must fit a page. An oversized result fails explicitly before
+returning any partial ranking.
 
 The six Studio provider tools and `roadmap_portfolio` advertise
 `readOnlyHint=false` because even a cache miss may contact a provider, consume

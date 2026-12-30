@@ -25,13 +25,15 @@ class PortfolioResult:
     scored: Ranking
 
 
-def encoded_result_size(result: PortfolioResult) -> int:
+def encoded_result_size(
+    result: PortfolioResult, *, limit: int = MAX_OUTPUT_BYTES
+) -> int:
     """Measure exact compact JSON size without building the full response.
 
     Returns
     -------
     int
-        Exact encoded size for scores, leaders, metadata and unverified tasks.
+        Exact size within the requested bound, or a value above it.
     """
     fields = (
         ("workspaceId", len(msgspec.json.encode(result.workspace))),
@@ -39,7 +41,7 @@ def encoded_result_size(result: PortfolioResult) -> int:
         ("revision", len(msgspec.json.encode(result.revision))),
         ("outlook", len(msgspec.json.encode(result.outlook))),
         ("coverage", len(msgspec.json.encode(result.coverage))),
-        ("scores", _scores_size(result.scored["scores"])),
+        ("scores", _scores_size(result.scored["scores"], limit)),
         ("leaders", _leaders_size(result.scored["leaders"])),
         ("unverifiedTasks", _unverified_size(result.tasks)),
     )
@@ -71,19 +73,19 @@ def result_frame(result: PortfolioResult) -> Frame:
     }
 
 
-def _scores_size(scores: dict[str, Impact]) -> int:
+def _scores_size(scores: dict[str, Impact], limit: int) -> int:
     """Measure each score object separately and stop beyond one output limit.
 
     Returns
     -------
     int
-        Exact score-map size unless it already exceeds one MiB.
+        Exact score-map size unless it already exceeds the supplied limit.
     """
     size = 2
     for index, (identity, impact) in enumerate(scores.items()):
         encoded = msgspec.json.encode(dc.asdict(impact))
         size += len(msgspec.json.encode(identity)) + 1 + len(encoded) + bool(index)
-        if size > MAX_OUTPUT_BYTES:
+        if size > limit:
             return size
     return size
 

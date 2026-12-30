@@ -5,12 +5,7 @@ import typing as typ
 from http import HTTPStatus
 
 from ishiban.mcp_contract import Frame, ToolError
-from ishiban.mcp_portfolio_response import (
-    MAX_OUTPUT_BYTES,
-    PortfolioResult,
-    encoded_result_size,
-    result_frame,
-)
+from ishiban.mcp_portfolio_response import PortfolioResult
 from ishiban.mcp_unlocks import rank_for_tool
 from ishiban.roadmap_portfolio import Graph, binding, local_waiting, open_range
 from ishiban.roadmap_resolution import RoadmapRevision
@@ -113,18 +108,13 @@ def resolve_upstream_bindings(
     return resolved
 
 
-async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
-    """Rank the task-limited inventory and bound the response size.
+async def rank_result(request: PortfolioRequest, evidence: Evidence) -> PortfolioResult:
+    """Rank the entire inventory before choosing response pages.
 
     Returns
     -------
-    Frame
+    PortfolioResult
         UI-equivalent scores, leaders, coverage and unverified tasks.
-
-    Raises
-    ------
-    ToolError
-        If the graph is too large or contains duplicate task identities.
     """
     sources = [
         (repository, graph, task)
@@ -135,7 +125,7 @@ async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
     edge_limit = portfolio_edge_limit(len(sources))
     tasks = _expand(sources, evidence, edge_limit)
     scored = await rank_for_tool(tasks, request.outlook, edge_limit=edge_limit)
-    output = PortfolioResult(
+    return PortfolioResult(
         request.workspace,
         evidence.current,
         request.revision.value,
@@ -144,10 +134,6 @@ async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
         tasks,
         scored,
     )
-    if encoded_result_size(output) > MAX_OUTPUT_BYTES:
-        message = "Roadmap portfolio output exceeds its size limit."
-        raise ToolError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, message)
-    return result_frame(output)
 
 
 def _expand(

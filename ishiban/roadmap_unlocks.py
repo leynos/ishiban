@@ -5,7 +5,8 @@ import dataclasses as dc
 import typing as typ
 
 MAX_GRAPH_EDGES = 8192
-MAX_PORTFOLIO_TASKS = 2048
+MAX_PORTFOLIO_TASKS = 8192
+_MAX_TRAVERSAL_WORK = 16_777_216
 
 
 def portfolio_edge_limit(task_count: int) -> int:
@@ -17,7 +18,7 @@ def portfolio_edge_limit(task_count: int) -> int:
         With 1,024 open tasks, at most 16,384 edges can be traced from
         every possible root within the original portfolio work budget.
     """
-    return MAX_PORTFOLIO_TASKS * MAX_GRAPH_EDGES // max(1, task_count)
+    return _MAX_TRAVERSAL_WORK // max(1, task_count)
 
 
 class EdgeLimitError(ValueError):
