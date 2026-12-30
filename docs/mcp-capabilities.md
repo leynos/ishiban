@@ -57,10 +57,16 @@ links and copyable text travel in the corresponding results. Local search,
 selection of upstream revisions and the optional inclusion of archived sessions
 do not grant access to any other workspace. Use `roadmap_portfolio` to rank the
 visible linked projects from Studio evidence. For a what-if calculation,
-`roadmap_unlocks` uses the outstanding dependencies supplied by the client.
-Both ranking paths enforce a combined limit of 8,192 prerequisite edges before
-tracing descendants. Cached graphs count local and external selectors before
-decoding any vertices.
+`roadmap_unlocks` uses the outstanding dependencies supplied by the client. The
+what-if tool accepts up to 8,192 prerequisite edges. Portfolio source graphs
+each allow 8,192 local and external selectors. Cached graphs count them before
+decoding any vertices. A selector can expand to a whole group. Across the
+portfolio, the number of open tasks multiplied by the number of expanded edges
+must fit within 16,777,216 (2,048 × 8,192). This bounds repeated graph walks
+from every possible starting task while allowing smaller portfolios to rank
+dense groups. For example, 65 consumers waiting on 128 open tasks use 8,320
+edges across 193 tasks and fit the budget. Overlapping selectors count each
+distinct prerequisite once per consumer.
 
 The six Studio provider tools and `roadmap_portfolio` advertise
 `readOnlyHint=false` because even a cache miss may contact a provider, consume

@@ -261,3 +261,63 @@ def test_score_size_includes_escaping(names: list[str]) -> None:
     )
     size = len(msgspec.json.encode(result_frame(result)))
     assert encoded_result_size(result) == size, "Measure the actual JSON payload."
+
+
+def _group_tool(parent_count: int, consumer_count: int) -> Tool:
+    """Build a tool whose displayed step waits on every task of the first.
+
+    Returns
+    -------
+    Tool
+        A bound portfolio operation with one selector per consumer.
+    """
+    parents = tuple(RoadmapNode(number=f"2.0.{i}") for i in range(1, parent_count + 1))
+    consumers = tuple(
+        RoadmapNode(number=f"2.1.{i}", requires=("2.0",))
+        for i in range(1, consumer_count + 1)
+    )
+    steps = (
+        RoadmapNode(number="2.0", tasks=parents),
+        RoadmapNode(number="2.1", tasks=consumers),
+    )
+    publication = Publication((RoadmapNode(number="2", steps=steps),))
+    service, tool = _service()
+    service.get_roadmap.side_effect = [
+        RoadmapRead(
+            "found", {"export": msgspec.json.decode(msgspec.json.encode(publication))}
+        )
+    ]
+    return tool
+
+
+@pytest.mark.asyncio
+async def test_excess_expansion_stops_before_scoring() -> None:
+    """With 512 tasks, 65,536 expanded edges double the traversal budget."""
+    await _expect_tool_error(
+        _group_tool(256, 256),
+        _SCOPE,
+        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+        "Too many roadmap dependency edges.",
+    )
+
+
+@pytest.mark.asyncio
+async def test_expanded_group_matches_browser() -> None:
+    """Mirror the viewer's Ikarean ranking for 65 selectors and 8,320 edges."""
+    tool = _group_tool(128, 65)
+    result = await tool.invoke({**_SCOPE, "outlook": "Ikarean"})
+    expected = {
+        "immediate": [],
+        "later": [],
+        "shared": [
+            {"id": f"acme/app/2.1.{i}", "credit": 0.5**127} for i in range(1, 66)
+        ],
+        "score": 65 * 0.5**127,
+    }
+    assert result["scores"] == dict.fromkeys(
+        (f"acme/app/2.0.{i}" for i in range(1, 129)), expected
+    ), "Every parent shares all consumers with the other 127 parents."
+    assert result["leaders"] == [
+        {"id": f"acme/app/2.0.{suffix}", **expected}
+        for suffix in (1, 10, 100, 101, 102)
+    ], "The browser breaks equal scores by qualified name."

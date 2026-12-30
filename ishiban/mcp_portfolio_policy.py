@@ -14,13 +14,12 @@ from ishiban.mcp_portfolio_response import (
 from ishiban.mcp_unlocks import rank_for_tool
 from ishiban.roadmap_portfolio import Graph, binding, local_waiting, open_range
 from ishiban.roadmap_resolution import RoadmapRevision
-from ishiban.roadmap_unlocks import OpenTask, Outlook
+from ishiban.roadmap_unlocks import OpenTask, Outlook, portfolio_edge_limit
 
 if typ.TYPE_CHECKING:
     from ishiban.roadmap_summary import ExternalSelector, RoadmapVertex
 
 _MAX_UPSTREAMS = 32
-_MAX_TASKS = 2048
 _MAX_INPUT_STRING = 256
 
 
@@ -115,7 +114,7 @@ def resolve_upstream_bindings(
 
 
 async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
-    """Rank resolved tasks and enforce both task and response-size limits.
+    """Rank the task-limited inventory and bound the response size.
 
     Returns
     -------
@@ -127,13 +126,15 @@ async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
     ToolError
         If the graph is too large or contains duplicate task identities.
     """
-    tasks = open_tasks(evidence)
-    if len(tasks) > _MAX_TASKS:
-        raise ToolError(
-            HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-            "Roadmap portfolio exceeds its task limit.",
-        )
-    scored = await rank_for_tool(tasks, request.outlook)
+    sources = [
+        (repository, graph, task)
+        for repository, graph in evidence.sources.items()
+        for task in graph.tasks
+        if task.state != "done"
+    ]
+    edge_limit = portfolio_edge_limit(len(sources))
+    tasks = _expand(sources, evidence, edge_limit)
+    scored = await rank_for_tool(tasks, request.outlook, edge_limit=edge_limit)
     output = PortfolioResult(
         request.workspace,
         evidence.current,
@@ -144,27 +145,35 @@ async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
         scored,
     )
     if encoded_result_size(output) > MAX_OUTPUT_BYTES:
-        raise ToolError(
-            HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
-            "Roadmap portfolio output exceeds its size limit.",
-        )
+        message = "Roadmap portfolio output exceeds its size limit."
+        raise ToolError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, message)
     return result_frame(output)
 
 
-def open_tasks(evidence: Evidence) -> list[OpenTask]:
-    """Translate visible open tasks into evidence-qualified policy inputs.
+def _expand(
+    sources: list[tuple[str, Graph, RoadmapVertex]], evidence: Evidence, edge_limit: int
+) -> list[OpenTask]:
+    """Stop group expansion before retaining an oversized graph.
 
     Returns
     -------
     list[OpenTask]
-        Qualified work tasks with local and external gates resolved.
+        Qualified tasks with local and external gates resolved.
+
+    Raises
+    ------
+    ToolError
+        If expanded dependencies exceed the traversal budget.
     """
-    return [
-        _open_task(repository, graph, task, evidence)
-        for repository, graph in evidence.sources.items()
-        for task in graph.tasks
-        if task.state != "done"
-    ]
+    tasks = []
+    for repository, graph, task in sources:
+        opened = _open_task(repository, graph, task, evidence)
+        edge_limit -= len(opened.waiting)
+        if edge_limit < 0:
+            message = "Too many roadmap dependency edges."
+            raise ToolError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, message)
+        tasks.append(opened)
+    return tasks
 
 
 def _open_task(
