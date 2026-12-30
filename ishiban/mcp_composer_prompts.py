@@ -343,10 +343,11 @@ def compose_roadmap_prompt(arguments: dict[str, object]) -> dict[str, object]:
             "options",
             "references",
             "task",
+            "step",
             "template",
             "branch",
         },
-        required={"repository", "source", "options", "references", "task"},
+        required={"repository", "source", "options", "references"},
     )
     repository = string_value(frame["repository"], name="repository")
     try:

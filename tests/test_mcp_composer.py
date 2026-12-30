@@ -297,6 +297,34 @@ def test_composer_schemas_are_closed_and_hide_external_parent_ids() -> None:
     assert "parentExternalId" not in properties, "External IDs stay internal."
 
 
+def test_composer_renders_the_same_full_step_facts_as_prompt_preview() -> None:
+    """The pure MCP composer accepts a step without inventing one task."""
+    step = {
+        "number": "2.2",
+        "title": "Release",
+        "question": None,
+        "phaseNumber": "2",
+        "phaseTitle": "Delivery",
+        "markdown": "## 2. Delivery\n### 2.2. Release",
+        "path": "docs/roadmap.md",
+        "tasks": [],
+    }
+    result = _invoke(
+        "studio.compose_roadmap_prompt",
+        {
+            "repository": "team/project",
+            "source": "{{ step.number }}: {{ roadmap_excerpt }}",
+            "options": "",
+            "references": None,
+            "step": step,
+        },
+    )
+    assert result["prompt"] == "2.2: ## 2. Delivery\n### 2.2. Release\n", (
+        "Expose the full step source."
+    )
+    assert result["branch"] == "2-2-release", "Use the step branch."
+
+
 def test_composer_handlers_reject_non_object_arguments() -> None:
     """Raise ValueError for values that cannot be MCP argument objects."""
     with pytest.raises(InvalidRequestError, match="must be an object"):

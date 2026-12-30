@@ -30,9 +30,9 @@ This page locates the proof of concept's runtime components and verification.
   `roadmap_bank.py` reads and conditionally saves the bank through a port that
   `roadmap_files.py` implements on disk. `roadmap_profile.py` holds the pure
   template, settings and revision rules, `roadmap_documents.py` the YAML codec
-  and `roadmap_examples.py` the starter data. `roadmap_context.py` and
-  `roadmap_render.py` build and render task prompts for
-  `src/ui/issue-studio/prompt-bank.tsx`.
+  and `roadmap_examples.py` the starter data. `roadmap_context.py` builds task
+  or step facts and validates branch overrides. `roadmap_render.py` uses these
+  facts to render prompts for `src/ui/issue-studio/prompt-bank.tsx`.
 - `ishiban/collector_roadmaps.py` runs the background roadmap task, and
   `roadmap_collection.py` decides when each repository needs a check.
   `studio_roadmap.py` serves linked documents to the API and the collector.
@@ -52,6 +52,10 @@ This page locates the proof of concept's runtime components and verification.
   stores the result. `src/ui/gist/` owns the export schema in `format.ts`, the
   Demo samples in `samples.ts`, progress calculations in `model.ts`, and the
   phase catalogue, structured ledger, graph and anchor inspector.
+  `roadmap_step_excerpt.py` and `src/ui/gist/step-excerpt.ts` select complete
+  original step Markdown for MCP and the browser. `src/ui/gist/step-prompt.ts`
+  checks source task order against the export, and
+  `src/ui/issue-studio/step-draft.tsx` edits its separate prompt draft.
 - `ishiban/collector_log.py` runs the event log indexer. `event_log.py`
   classifies journal transitions, `log_wording.py` words them,
   `storage/event_log.py` writes the SQLite sidecar,

@@ -202,21 +202,29 @@ export function TaskActions({source, children}: {source: Source; children: React
  * @param children Heading and visible actions button.
  * @param phaseNumber Parent phase from the validated export.
  * @param stepNumber Selected step from the same export.
+ * @param onPrepare Select the step's prompt composer.
  * @returns A live context menu, or plain children in demo mode.
  */
 export function StepMenu({
   children,
   phaseNumber,
-  stepNumber
+  stepNumber,
+  onPrepare
 }: {
   children: ReactElement;
   phaseNumber: string;
   stepNumber: string;
+  onPrepare?: () => void;
 }) {
   const source = useContext(Actions);
   if (!source) return children;
   return (
     <ActionMenu trigger={children} label={`Step ${stepNumber}`}>
+      {onPrepare && (
+        <Menu.Item className="task-context-menu__item" onSelect={onPrepare}>
+          Prepare step prompt
+        </Menu.Item>
+      )}
       <StepCopyItem markdown={source.markdown ?? ''} phaseNumber={phaseNumber} stepNumber={stepNumber} />
     </ActionMenu>
   );

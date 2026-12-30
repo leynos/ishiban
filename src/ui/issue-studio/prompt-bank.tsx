@@ -3,6 +3,7 @@ import {Schema as S} from 'effect';
 import {useEffect, useState, type ReactNode} from 'react';
 import {useRead} from '../use-studio-read';
 import type {Task} from './roadmap';
+import type {StepPrompt} from '../gist/step-prompt';
 
 const identity = {workspaceId: S.String, repository: S.String};
 const DocumentSource = S.Literals(['project', 'template', 'discovered']);
@@ -22,13 +23,25 @@ type Settings = typeof Bank.Type;
 interface Props {
   repository: string;
   workspace: string;
-  task: Task;
+  task?: Task;
+  step?: StepPrompt;
   path: string;
   /** Operator's branch, or empty to accept the generated one. */
   branch: string;
   locked: boolean;
   suggestions?: readonly string[] | null | undefined;
   children: (controls: ReactNode, result?: typeof Rendered.Type) => ReactNode;
+}
+interface PreviewTarget {
+  task?: {
+    number: string;
+    text: string;
+    block: string;
+    path: string;
+    checked: boolean;
+    sections: NonNullable<Task['sections']>;
+  };
+  step?: StepPrompt;
 }
 /** Scope preferences by the same owner/name as the roadmap reader. */
 function endpoint(repository: string) {
@@ -113,8 +126,19 @@ function useEditor(props: Props, initial: Settings) {
   const [inherit, setInherit] = useState(seeded.inherit);
   const [saving, setSaving] = useState(false);
   const [notice, report] = useState('');
-  const {task, path, branch} = props;
+  const {task, step, path, branch} = props;
   const references = inherit ? null : documents(docs);
+  const target: PreviewTarget = {};
+  if (task)
+    target.task = {
+      number: task.anchor,
+      text: task.title,
+      block: task.lines.join('\n'),
+      path,
+      checked: task.done,
+      sections: task.sections ?? []
+    };
+  if (step) target.step = step;
   const preview = usePreview(
     props,
     JSON.stringify({
@@ -123,14 +147,7 @@ function useEditor(props: Props, initial: Settings) {
       options,
       references,
       branch,
-      task: {
-        number: task.anchor,
-        text: task.title,
-        block: task.lines.join('\n'),
-        path,
-        checked: task.done,
-        sections: task.sections ?? []
-      }
+      ...target
     })
   );
   const changed = source !== bank.templates[selected] || name !== selected;

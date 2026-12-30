@@ -1,6 +1,6 @@
 """Render portable Markdown prompts from plain data and a restricted Jinja grammar.
 
-``roadmap_context`` supplies the task facts, ``roadmap_documents`` splits the
+``roadmap_context`` supplies task or step facts, ``roadmap_documents`` splits the
 YAML header from the body and ``roadmap_profile`` merges the settings.
 ``roadmap_prompt_api`` previews with ``render``, and ``roadmap_bank`` checks a
 template with ``validate_template`` before saving it. Every operation that can
@@ -12,12 +12,19 @@ import re
 import typing as typ
 
 import msgspec
-from jinja2 import StrictUndefined, nodes
+from jinja2 import StrictUndefined, meta, nodes
 from jinja2.filters import do_default
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 from jinja2.visitor import NodeTransformer
 
-from ishiban.roadmap_context import Task, facts, slugify
+from ishiban.roadmap_context import (
+    Step,
+    Task,
+    facts,
+    operator_branch,
+    slugify,
+    step_facts,
+)
 from ishiban.roadmap_documents import options, split_document
 from ishiban.roadmap_profile import effective_settings, problem
 
@@ -30,12 +37,6 @@ _MAX_SOURCE = 65536
 _OXFORD_MIN = 3
 _LIMIT = 131072
 _MAX_FIELDS = 256
-_MAX_BRANCH = 200
-_BRANCH = re.compile(r"[^\s\x00-\x1f\x7f~^:?*\[\\]+")
-# Forms that Git refuses as a branch, and the two names it reads as the current one.
-_BRANCH_MISUSE = re.compile(
-    r"\.\.|@\{|//|/\.|\.lock(?:/|\Z)|\A[-/.]|[/.]\Z|\A(?:@|HEAD)\Z"
-)
 _ALLOWED = (
     nodes.Template,
     nodes.Output,
@@ -63,7 +64,8 @@ class Preview(msgspec.Struct, forbid_unknown_fields=True):
     source: str
     options: str
     references: list[str] | None
-    task: Task
+    task: Task | None = None
+    step: Step | None = None
     template: str = ""
     branch: str = ""
 
@@ -314,8 +316,31 @@ def validate_template(source: str) -> None:
     _load(env, tree)
 
 
+def _target(
+    repo: str, request: Preview, tree: nodes.Template
+) -> tuple[str, dict[str, object]]:
+    """Choose exactly one source target and reject free task facts in step mode.
+
+    Returns
+    -------
+    tuple[str, dict[str, object]]
+        Source path and immutable target facts for the renderer.
+    """
+    if (request.task is None) == (request.step is None):
+        problem("Select exactly one roadmap task or step.")
+    if request.task is not None:
+        return request.task.path, facts(repo, request.task)
+    if request.step is None:
+        problem("Select exactly one roadmap task or step.")
+    if "task" in meta.find_undeclared_variables(tree):
+        problem(
+            "This is a task template. Choose a step template or edit it for step facts."
+        )
+    return request.step.path, step_facts(repo, request.step)
+
+
 def render(repo: str, request: Preview) -> dict[str, object]:
-    """Render a task with template defaults, then project settings, then facts.
+    """Render a task or step with template defaults, then project settings, then facts.
 
     Returns
     -------
@@ -323,17 +348,18 @@ def render(repo: str, request: Preview) -> dict[str, object]:
         The same branch used in the prompt and the command preview.
     """
     defaults, tree, env = _compile(request.source)
+    source_path, target_facts = _target(repo, request, tree)
     config = effective_settings(defaults, options(request.options), request.references)
     config["template"] = request.template
-    config.setdefault("roadmap_path", request.task.path)
+    config.setdefault("roadmap_path", source_path)
     name = config.get("project_name") or repo.partition("/")[2]
     config.update(
         project_name=name,
         project={**config, "name": name, "path": f"projects/{repo}.proj.md"},
     )
-    config.update(facts(repo, request.task))
+    config.update(target_facts)
     if request.branch:
-        config["branch"] = _operator_branch(request.branch)
+        config["branch"] = operator_branch(request.branch)
     for loop in tree.find_all(nodes.For):
         if isinstance(loop.iter, nodes.Name):
             values = config.get(loop.iter.name)
@@ -341,20 +367,6 @@ def render(repo: str, request: Preview) -> dict[str, object]:
                 problem("Loops need a named list of at most 256 items.")
     prompt = _bounded(_load(env, tree).generate(config))
     return {"prompt": prompt, "branch": config["branch"]}
-
-
-def _operator_branch(name: str) -> str:
-    """Accept a typed branch that Git and a prompt line can both hold.
-
-    Returns
-    -------
-    str
-        The unchanged name, for example ``"feature/2-2-1"``.
-    """
-    is_usable = _BRANCH.fullmatch(name) and not _BRANCH_MISUSE.search(name)
-    if len(name) > _MAX_BRANCH or not is_usable:
-        problem("Use a branch name that Git accepts, up to 200 characters.")
-    return name
 
 
 def _check_size(size: int) -> None:
