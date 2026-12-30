@@ -778,16 +778,16 @@ catalogue ends the wait for the next check, and otherwise one runs every 60
 seconds. A check that is already running finishes first. A finished session
 therefore leaves the active state soon after Lody reports it. Temporary read
 failure retains the last-known state, while later eligible sessions continue to
-receive bounded checks. If the catalogue changes during a targeted read, the
-check stops, its result is discarded, and the next check fetches fresh
-evidence. A targeted read that omits the latest turn cannot clear a previously
-recorded failed outcome. The collector keeps that state until a later read
-supplies enough evidence. The session catalogue is not a complete repository or
-work-item inventory. GitHub enrichment is periodic, and the application does
-not evaluate CI, review approval, issues, or dependencies. The collector
-attaches its observer before GitHub enrichment so a slow PR lookup does not
-delay observation. Failed enrichment can leave associations stale while live
-session updates continue.
+receive bounded checks. If the catalogue changes, targeted reads already under
+way can finish. The collector discards their stale results, skips the remaining
+candidates and uses the new catalogue for the next check. A targeted read that
+omits the latest turn cannot clear a previously recorded failed outcome. The
+collector keeps that state until a later read supplies enough evidence. The
+session catalogue is not a complete repository or work-item inventory. GitHub
+enrichment is periodic, and the application does not evaluate CI, review
+approval, issues, or dependencies. The collector attaches its observer before
+GitHub enrichment so a slow PR lookup does not delay observation. Failed
+enrichment can leave associations stale while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
