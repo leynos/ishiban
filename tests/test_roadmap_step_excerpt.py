@@ -55,3 +55,34 @@ def test_step_excerpt_rejects_missing_or_literal_sections() -> None:
     assert step_excerpt(SOURCE, "2", "9.8") is None, (
         "An annotated fence does not close the block."
     )
+
+
+def test_indented_marker_keeps_example_inside_step() -> None:
+    """A four-space marker is literal even when a sibling number follows."""
+    phase = "## 2. Delivery"
+    first = "\n".join([
+        "### 2.1. Example",
+        "```md",
+        "    ```",
+        "### 2.2. Literal heading",
+        "   ````",
+        "Trailing note.",
+    ])
+    second = "### 2.2. Real sibling"
+    source = "\n".join([phase, first, second])
+    assert step_excerpt(source, "2", "2.1") == f"{phase}\n\n{first}", (
+        "Retain all example lines and the trailing note."
+    )
+    assert step_excerpt(source, "2", "2.2") == f"{phase}\n\n{second}", (
+        "Only the real sibling can supply the next step."
+    )
+
+
+def test_step_excerpt_rejects_ambiguous_selectors() -> None:
+    """Never guess which of two matching phases or steps the caller meant."""
+    assert step_excerpt(f"{SOURCE}\n## 2. Duplicate phase", "2", "2.2") is None, (
+        "Reject a repeated phase number even if only one phase contains the step."
+    )
+    assert step_excerpt(f"{SOURCE}\n### 2.2. Duplicate step", "2", "2.2") is None, (
+        "Reject a repeated step number in the same phase."
+    )

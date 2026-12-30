@@ -25,8 +25,8 @@ def _closes_fence(line: str, fence: str) -> bool:
     bool
         Whether the candidate closes the active fence.
     """
-    run = line.strip()
-    return len(run) >= len(fence) and set(run) == {fence[0]}
+    marker = _FENCE.fullmatch(line.rstrip(" \t"))
+    return marker is not None and marker.group(1).startswith(fence)
 
 
 def _after_fence(line: str, fence: str) -> str | None:

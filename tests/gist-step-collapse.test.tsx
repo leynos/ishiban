@@ -330,5 +330,7 @@ it('offers manual step text after clipboard refusal through the keyboard menu', 
   fireEvent.keyDown(screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/}), {key: 'F10', shiftKey: true});
   fireEvent.click(await screen.findByRole('menuitem', {name: 'Copy full step with context'}));
   await screen.findByText('Could not copy step 2.1. Check clipboard permissions.');
-  expect(screen.getByRole('textbox', {name: 'Copy manually'}).getAttribute('readonly')).not.toBeNull();
+  const manual = screen.getByRole<HTMLTextAreaElement>('textbox', {name: 'Copy manually'});
+  expect(manual.readOnly).toBe(true);
+  expect(manual.value).toBe('## 2. Delivery\nIntro\n\n### 2.1. Finished\n- [x] 2.1.1 Finished work');
 });
