@@ -1,6 +1,6 @@
 /** @file Present a roadmap's Markdown tasks when it has no structured export. */
 import {Schema as S} from 'effect';
-import {useEffect, useMemo, useState, type ComponentProps, type ReactNode} from 'react';
+import {useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode} from 'react';
 import {useChoice} from '../gist/preferences';
 import {outline, type Task} from './roadmap';
 import {Draft, type SavedDraft} from './roadmap-draft';
@@ -24,16 +24,9 @@ interface Props {
 }
 const ROW_LIMIT = 500;
 
-/** A fragment carries only the number. Keep an exact matching row selected. */
-function linkedIndex(tasks: readonly Task[], anchor: string | undefined, memory: FallbackMemory): number {
-  const selected = memory.selectedIndex;
-  if (selected !== null && tasks[selected]?.anchor === anchor) return selected;
-  return tasks.findIndex((task) => task.anchor === anchor);
-}
-
 /** Prefer a linked task, then the last selection, then the first open task. */
 function initialIndex(tasks: readonly Task[], anchor: string | undefined, memory: FallbackMemory): number {
-  const linked = linkedIndex(tasks, anchor, memory);
+  const linked = tasks.findIndex((task) => task.anchor === anchor);
   if (linked !== -1) return linked;
   if (memory.selectedIndex !== null) return memory.selectedIndex;
   return Math.max(
@@ -45,6 +38,22 @@ function initialIndex(tasks: readonly Task[], anchor: string | undefined, memory
 function matches(task: Task, query: string): boolean {
   return [task.anchor, task.title, task.section].join(' ').toLowerCase().includes(query.toLowerCase());
 }
+/** Only the address update from a local click can disambiguate a shared number. */
+function useTaskVisit(
+  context: Context,
+  tasks: readonly Task[],
+  selectedIndex: number,
+  select: (index: number) => void
+) {
+  const pending = useRef<Task | null>(null);
+  function choose(task: Task) {
+    const changesAddress = context.visit && task.anchor !== context.anchor;
+    pending.current = changesAddress ? task : null;
+    context.visit?.(task.anchor, tasks[selectedIndex]?.anchor ?? '');
+    select(tasks.indexOf(task));
+  }
+  return {choose, pending};
+}
 /** Follow links to tasks, and reveal one that the filters would hide. */
 function useOutline(context: Context, tasks: readonly Task[], memory: FallbackMemory) {
   const {anchor} = context;
@@ -55,16 +64,20 @@ function useOutline(context: Context, tasks: readonly Task[], memory: FallbackMe
     memory.selectedIndex = index;
     setSelectedIndex(index);
   }
+  const {choose, pending} = useTaskVisit(context, tasks, selectedIndex, select);
   useEffect(() => {
+    const clicked = pending.current;
+    pending.current = null;
     if (!anchor) return;
-    const linked = linkedIndex(tasks, anchor, memory);
+    const linked =
+      clicked?.anchor === anchor ? tasks.indexOf(clicked) : tasks.findIndex((task) => task.anchor === anchor);
     if (linked === -1) return;
     select(linked);
     if (tasks[linked]?.done) showOpen(false);
     setQuery('');
   }, [anchor, tasks, memory]);
   const visible = tasks.filter((task) => (!open || !task.done) && matches(task, query));
-  return {query, setQuery, open, setOpen, selectedIndex, select, visible};
+  return {query, setQuery, open, setOpen, selectedIndex, choose, visible};
 }
 type Outline = ReturnType<typeof useOutline>;
 
@@ -139,10 +152,6 @@ export function MarkdownOutline(props: Props) {
   const state = useOutline(context, tasks, memory);
   const {selectedIndex} = state;
   const current = tasks[selectedIndex];
-  function choose(task: Task) {
-    context.visit?.(task.anchor, current?.anchor ?? '');
-    state.select(tasks.indexOf(task));
-  }
   return (
     <>
       <div className="studio-shell">
@@ -160,7 +169,7 @@ export function MarkdownOutline(props: Props) {
           <h2 className="pane-bar">Roadmap tasks</h2>
           <div className="pane-scroll markdown-outline">
             <OutlineFilters tasks={tasks} state={state} />
-            <OutlineList tasks={tasks} state={state} choose={choose} />
+            <OutlineList tasks={tasks} state={state} choose={state.choose} />
             <details>
               <summary>
                 Source · <code>{path}</code>

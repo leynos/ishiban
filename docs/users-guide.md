@@ -1185,11 +1185,12 @@ entry, an explicit refresh or a changed exporter triggers a check on demand.
 The server can therefore still load roadmaps when the collector is stopped or
 runs with `--no-github`. Without `mapsplice`, the page offers a simpler
 numbered checkbox outline and the original Markdown. The outline keeps edited
-briefs and the selected task when switching between repositories and returning
-to the same source revision. A changed roadmap source starts a new draft. Tasks
-with the same number retain separate edits. Selecting a duplicate keeps that
-row selected when the address updates. A new visit to a shared number starts at
-its first occurrence.
+briefs and restores the selected task when you use the repository picker to
+return to the same source revision. A changed roadmap source starts a new
+draft. Tasks with the same number retain separate edits. Selecting a duplicate
+keeps that row selected when the address updates. Following a link to a shared
+number starts at its first occurrence, even if you previously selected another
+row.
 
 ### Compare projects and inspect progress
 

@@ -127,10 +127,12 @@ function installFallbackFetch() {
 /** Keep the Roadmap component mounted while repository choices change. */
 function FallbackHarness({
   initial = 'team/a',
+  link,
   workspace = 'ws',
   options = [...markdown.keys()]
 }: {
   initial?: string;
+  link?: {repository: string; anchor: string};
   workspace?: string;
   options?: string[];
 }) {
@@ -142,6 +144,7 @@ function FallbackHarness({
       {...(anchor ? {anchor} : {})}
       visit={visit}
       repository={repository}
+      {...link}
       workspace={workspace}
       pages={pages}
       isDemo={false}
@@ -151,7 +154,10 @@ function FallbackHarness({
       parents={[]}
       commandParents={[]}
       options={options}
-      setChoice={setChoice}
+      setChoice={(name) => {
+        visit('');
+        setChoice(name);
+      }}
     />
   );
 }
@@ -209,6 +215,26 @@ it('keeps duplicate anchors distinct and an anchorless source empty', async () =
   await user.selectOptions(screen.getByLabelText('Repository'), 'team/empty');
   expect(await screen.findByText('No matching numbered tasks. Check the source below.')).toBeTruthy();
   expect(screen.queryByLabelText('Roadmap prompt')).toBeNull();
+});
+
+it('opens a shared number at its first row on a new visit without losing the second draft', async () => {
+  installFallbackFetch();
+  const user = userEvent.setup();
+  const view = render(<FallbackHarness initial="team/duplicate" />);
+  await user.click(await screen.findByRole('button', {name: /Second duplicate/}));
+  await editPrompt(user, 'Saved second draft');
+  const pick = (name: string) => user.selectOptions(screen.getByLabelText('Repository'), name);
+  await pick('team/b');
+  await screen.findByRole('button', {name: /Other repository task/});
+  await pick('team/duplicate');
+  expect(await promptValue()).toBe('Saved second draft');
+  await pick('team/b');
+  await screen.findByRole('button', {name: /Other repository task/});
+  view.rerender(<FallbackHarness link={{repository: 'team/duplicate', anchor: '1.1.1'}} />);
+  await screen.findByRole('button', {name: /First duplicate/});
+  expect(screen.getByRole('button', {name: /First duplicate/, pressed: true})).toBeTruthy();
+  await user.click(screen.getByRole('button', {name: /Second duplicate/}));
+  expect(await promptValue()).toBe('Saved second draft');
 });
 
 it('uses export prerequisites in a structured draft and keeps source excerpt verbatim', async () => {
