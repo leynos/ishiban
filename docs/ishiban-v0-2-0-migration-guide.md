@@ -106,9 +106,15 @@ the journal or edit bindings to make an identifier available.
 
 ## Roadmap prompts
 
-**Roadmap → Prompt** is a new page at `/studio/roadmap`. It turns one task from
-a linked repository's roadmap into a prompt and a command to copy. It never
-starts a session. Existing boards and saved preferences are unaffected.
+**Roadmap → Prompt** is a new page at `/studio/roadmap`. It turns a task or a
+whole structured step from a linked roadmap into a prompt to copy. A task also
+provides a command to copy. Neither action starts a session. Existing boards
+and saved preferences are unaffected.
+
+For a whole step, select its heading and choose **Draft full step prompt** in
+the inspector. The preview includes completed and filtered tasks in source
+order. If a saved template expects a single task, choose **Step overview**. The
+Markdown outline still supports single-task prompts.
 
 The page needs two things that earlier versions did not use:
 
