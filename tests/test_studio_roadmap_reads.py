@@ -89,10 +89,10 @@ async def test_shared_copy_expires_after_fifteen_minutes(
 
 
 @pytest.mark.asyncio
-async def test_a_recent_answer_writes_nothing(
+async def test_cache_hits_and_misses_write_nothing(
     timed: tuple[RoadmapRefresher, mock.Mock], store: RemoteCacheStore
 ) -> None:
-    """Reading the shared copy commits nothing to the cache file."""
+    """Neither query commits anything to the cache file."""
     reader, _ = timed
     path = store.engine.url.database
     assert path is not None, "The cache is a file."
@@ -106,6 +106,9 @@ async def test_a_recent_answer_writes_nothing(
             assert (
                 await reader.cached.recent("a/b", RoadmapRevision.HEAD) is not None
             ), "Answer from the cache."
+            assert (
+                await reader.cached.recent("other/name", RoadmapRevision.HEAD) is None
+            ), "A cache miss must also leave every table untouched."
             query.assert_not_called()
         after = witness.execute("PRAGMA data_version").fetchone()
         assert after == before, "A cached read must not commit."

@@ -101,6 +101,7 @@ const ambient = new Set([
   'location',
   'navigator',
   'sessionStorage',
+  'self',
   'window'
 ]);
 
@@ -190,6 +191,7 @@ for (const source of [
 
 it.each([
   ["fetch('/api/v1/studio/roadmap')", 'fetch'],
+  ["self.fetch('/api/v1/studio/roadmap')", 'self'],
   ["globalThis.localStorage.getItem('project')", 'globalThis'],
   ["const saved = sessionStorage.getItem('project')", 'sessionStorage'],
   ["new EventSource('/events')", 'EventSource'],

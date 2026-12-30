@@ -192,13 +192,17 @@ async def test_restored_access_requires_a_fresh_roadmap(
     )
     for revision in _REVISIONS:
         await reader.refresh(github, name, is_forced=False, revision=revision)
-    assert await reader.cached.recent(name, RoadmapRevision.HEAD) is not None, "Warm HEAD."
+    assert await reader.cached.recent(name, RoadmapRevision.HEAD) is not None, (
+        "Warm HEAD."
+    )
     # Release tags can move, so only the stored row witnesses a warm release.
     assert _rows(name) <= await _cached(seeded), "Persist both private copies."
     await _sync_access(seeded, installed=False)
     await _sync_access(seeded, installed=True)
     for revision in _REVISIONS:
-        assert await reader.cached.recent(name, revision) is None, "Retire the previous grant."
+        assert await reader.cached.recent(name, revision) is None, (
+            "Retire the previous grant."
+        )
     assert _rows(name).isdisjoint(await _cached(seeded)), "Purge both revisions."
     current = await reader.refresh(
         github, name, is_forced=False, revision=RoadmapRevision.HEAD
