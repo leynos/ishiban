@@ -93,6 +93,21 @@ export const Issues = S.Struct({
   repository: S.String,
   issues: S.Array(summary)
 });
+const pullRequestNumber = S.Number.check(S.isInt(), S.isGreaterThan(0));
+const pullRequestRow = S.Struct({
+  repository: S.String,
+  number: pullRequestNumber,
+  title: S.String,
+  headRef: S.String,
+  state: S.Literal('open'),
+  isDraft: S.Boolean
+});
+export const OpenPullRequests = S.Struct({
+  ...meta,
+  repository: S.String,
+  isTruncated: S.Boolean,
+  pullRequests: S.Array(pullRequestRow)
+});
 export const Detail = S.Struct({
   ...meta,
   issue: S.Struct({...fields, promptMarkdown: S.optional(S.String), coderabbitPromptMarkdown: nullable})

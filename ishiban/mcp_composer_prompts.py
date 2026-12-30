@@ -3,9 +3,7 @@
 import dataclasses as dc
 import re
 
-import msgspec
-
-from ishiban import roadmap_render
+from ishiban import issue_codex_composer
 from ishiban.mcp_composer_support import (
     boolean_value,
     invalid_request_error,
@@ -14,7 +12,6 @@ from ishiban.mcp_composer_support import (
     string_list,
     string_value,
 )
-from ishiban.studio_github import parse_repo_slug
 
 _RECIPES = {
     "execplan": (
@@ -50,43 +47,64 @@ _ISSUE_FIELDS = frozenset({
     "roadmapAnchors",
 })
 _ISSUE_REQUIRED = _ISSUE_FIELDS - {"promptMarkdown"}
+_REQUEST_FIELDS = frozenset({
+    "issues",
+    "recipeId",
+    "selectedSkills",
+    "includeCoderabbitPrompt",
+    "includePostInstructions",
+    "includeRoadmapAnchors",
+    "branch",
+    "verb",
+    "execPlan",
+    "shouldContinue",
+    "basePr",
+})
 
 
 @dc.dataclass(frozen=True, slots=True)
-class _Issue:
-    """Validated issue text needed to build the Studio prompt."""
-
-    repository: str
-    number: int
-    title: str
-    url: str
-    body: str
-    prompt: str | None
-    coderabbit_prompt: str | None
-    roadmap_anchors: tuple[str, ...]
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _IssueRequest:
+class _IssueRequest(issue_codex_composer.CodexSettings):
     """All validated controls that affect an issue prompt."""
 
-    issues: tuple[_Issue, ...]
+    issues: tuple[issue_codex_composer.Issue, ...]
     recipe_id: str
     recipe: str
-    skills: tuple[str, ...]
-    branch: str | None
-    use_suggested_branch: bool
-    include_coderabbit: bool
-    include_post: bool
-    include_roadmap: bool
 
 
-def _read_issue(value: object, index: int) -> _Issue:
+def _read_base_pr(value: object) -> issue_codex_composer.BasePr | None:
+    """Validate a closed prerequisite descriptor from the UI or MCP caller.
+
+    Returns
+    -------
+    BasePr or None
+        A selected PR, or no prerequisite.
+    """
+    if value is None:
+        return None
+    frame = object_fields(
+        value,
+        name="basePr",
+        allowed={"repository", "number", "title", "headRef", "state"},
+        required={"repository", "number", "title", "headRef", "state"},
+    )
+    number = frame["number"]
+    if type(number) is not int:
+        invalid_request_error("basePr.number", "must be an integer.")
+    return issue_codex_composer.BasePr(
+        repository=string_value(frame["repository"], name="basePr.repository"),
+        number=number,
+        title=string_value(frame["title"], name="basePr.title"),
+        head_ref=string_value(frame["headRef"], name="basePr.headRef"),
+        state=string_value(frame["state"], name="basePr.state"),
+    )
+
+
+def _read_issue(value: object, index: int) -> issue_codex_composer.Issue:
     """Validate one issue object before it is interpolated into Markdown.
 
     Returns
     -------
-    _Issue
+    Issue
         Issue text and evidence in the UI's source shape.
 
     """
@@ -106,7 +124,7 @@ def _read_issue(value: object, index: int) -> _Issue:
         invalid_request_error(
             f"issues[{index}].coderabbitPromptMarkdown", "must be a string or null."
         )
-    return _Issue(
+    return issue_codex_composer.Issue(
         repository=string_value(
             frame["repository"], name=f"issues[{index}].repository"
         ),
@@ -131,32 +149,27 @@ def _read_issue_request(arguments: dict[str, object]) -> _IssueRequest:
         Validated issues and composer controls.
 
     """
-    required = {
-        "issues",
-        "recipeId",
-        "selectedSkills",
-        "includeCoderabbitPrompt",
-        "includePostInstructions",
-        "includeRoadmapAnchors",
-    }
     frame = object_fields(
         arguments,
         name="issue prompt input",
-        allowed=required | {"branch"},
-        required=required,
+        allowed=_REQUEST_FIELDS,
+        required={"issues"},
     )
     raw_issues = frame["issues"]
     if not isinstance(raw_issues, list):
         invalid_request_error("issues", "must be an array.")
     issues = tuple(_read_issue(value, index) for index, value in enumerate(raw_issues))
-    recipe_id = string_value(frame["recipeId"], name="recipeId")
+    recipe_id = string_value(frame.get("recipeId", "codex"), name="recipeId")
     try:
         recipe = _RECIPES[recipe_id]
     except KeyError:
         invalid_request_error("recipeId", "is not a supported Studio recipe.")
-    skills = string_list(frame["selectedSkills"], name="selectedSkills")
+    skills = string_list(
+        frame.get("selectedSkills", ["rust-router", "hexagonal-architecture"]),
+        name="selectedSkills",
+    )
     options = tuple(
-        boolean_value(frame[key], name=key)
+        boolean_value(frame.get(key, True), name=key)
         for key in (
             "includeCoderabbitPrompt",
             "includePostInstructions",
@@ -164,6 +177,9 @@ def _read_issue_request(arguments: dict[str, object]) -> _IssueRequest:
         )
     )
     branch = optional_string(frame, "branch", allow_null=True)
+    verb = string_value(frame.get("verb", "implement"), name="verb")
+    if verb not in {"design", "implement"}:
+        invalid_request_error("verb", "must be design or implement.")
     return _IssueRequest(
         issues=issues,
         recipe_id=recipe_id,
@@ -174,26 +190,16 @@ def _read_issue_request(arguments: dict[str, object]) -> _IssueRequest:
         include_coderabbit=options[0],
         include_post=options[1],
         include_roadmap=options[2],
+        verb=verb,
+        exec_plan=boolean_value(frame.get("execPlan", False), name="execPlan"),
+        should_continue=boolean_value(
+            frame.get("shouldContinue", False), name="shouldContinue"
+        ),
+        base_pr=_read_base_pr(frame.get("basePr")),
     )
 
 
-def _skill_sentence(skills: tuple[str, ...]) -> str:
-    """Format the Studio's required codegraph skill and selected skills.
-
-    Returns
-    -------
-    str
-        One sentence naming distinct skill IDs in selection order.
-    """
-    names = tuple(dict.fromkeys(("codegraph-mcp", *skills)))
-    if len(names) == 1:
-        formatted, ending = names[0], "skill"
-    else:
-        formatted, ending = f"{', '.join(names[:-1])} and {names[-1]}", "skills"
-    return f"Please load the {formatted} {ending}."
-
-
-def _issue_branch(issue: _Issue) -> str:
+def _issue_branch(issue: issue_codex_composer.Issue) -> str:
     """Suggest the issue branch used by the browser composer.
 
     Returns
@@ -206,7 +212,7 @@ def _issue_branch(issue: _Issue) -> str:
     return f"issue-{issue.number}-{slug or 'task'}"
 
 
-def _work_context(issue: _Issue, request: _IssueRequest) -> str:
+def _work_context(issue: issue_codex_composer.Issue, request: _IssueRequest) -> str:
     """Format repository context and the selected or suggested branch.
 
     Returns
@@ -222,25 +228,9 @@ def _work_context(issue: _Issue, request: _IssueRequest) -> str:
     return f"Repository: {issue.repository}"
 
 
-def _with_plan(issue: _Issue) -> str:
-    """Use server-cleaned Markdown or combine body and CodeRabbit text.
-
-    Returns
-    -------
-    str
-        The selected Markdown body for one issue.
-    """
-    if issue.prompt is not None:
-        return issue.prompt
-    if not issue.coderabbit_prompt:
-        return issue.body
-    brief = re.split(
-        r"^\*\*💡 User Tips\*\*", issue.body, maxsplit=1, flags=re.MULTILINE
-    )[0]
-    return f"{brief.strip()}\n\n### Detailed process\n\n{issue.coderabbit_prompt}"
-
-
-def _issue_sections(issue: _Issue, request: _IssueRequest) -> list[str]:
+def _issue_sections(
+    issue: issue_codex_composer.Issue, request: _IssueRequest
+) -> list[str]:
     """Format one issue and its selected roadmap evidence.
 
     Returns
@@ -248,7 +238,9 @@ def _issue_sections(issue: _Issue, request: _IssueRequest) -> list[str]:
     list[str]
         One issue section and, when enabled, its roadmap anchor section.
     """
-    body = _with_plan(issue) if request.include_coderabbit else issue.body
+    body = issue_codex_composer.issue_source_body(
+        issue, include_plan=request.include_coderabbit
+    )
     sections = [f"## #{issue.number} {issue.title}\n{issue.url}\n\n{body}"]
     if request.include_roadmap and issue.roadmap_anchors:
         sections.append(f"Roadmap: {', '.join(issue.roadmap_anchors)}")
@@ -269,7 +261,7 @@ def _format_issue_prompt(request: _IssueRequest) -> str:
     if len({issue.repository.casefold() for issue in request.issues}) > 1:
         invalid_request_error("issues", "must belong to one repository.")
     sections = [
-        _skill_sentence(request.skills),
+        issue_codex_composer.skill_sentence(request.skills),
         request.recipe,
         _work_context(first, request),
     ]
@@ -311,51 +303,13 @@ def compose_issue_prompt(arguments: dict[str, object]) -> dict[str, object]:
 
     """
     request = _read_issue_request(arguments)
-    prompt = _format_issue_prompt(request)
+    if request.recipe_id == "codex":
+        prompt = issue_codex_composer.render(request.issues, request)
+    else:
+        prompt = _format_issue_prompt(request)
     characters = _utf16_length(prompt)
     return {
         "prompt": prompt,
         "characters": characters,
         "estimatedTokens": (characters + 3) // 4,
     }
-
-
-def compose_roadmap_prompt(arguments: dict[str, object]) -> dict[str, object]:
-    """Render a roadmap task with the shared prompt domain.
-
-    Example
-    -------
-    ``compose_roadmap_prompt({...})`` returns the rendered ``prompt`` and its
-    ``branch`` without reading a roadmap or saving the supplied template.
-
-    Returns
-    -------
-    dict[str, object]
-        Rendered prompt and branch from ``roadmap_render``.
-
-    """
-    frame = object_fields(
-        arguments,
-        name="roadmap prompt input",
-        allowed={
-            "repository",
-            "source",
-            "options",
-            "references",
-            "task",
-            "step",
-            "template",
-            "branch",
-        },
-        required={"repository", "source", "options", "references"},
-    )
-    repository = string_value(frame["repository"], name="repository")
-    try:
-        repository = "/".join(parse_repo_slug(repository))
-        preview_values = {
-            key: value for key, value in frame.items() if key != "repository"
-        }
-        preview = msgspec.convert(preview_values, type=roadmap_render.Preview)
-    except msgspec.ValidationError, TypeError:
-        invalid_request_error("roadmap prompt input", "is invalid.")
-    return roadmap_render.render(repository, preview)

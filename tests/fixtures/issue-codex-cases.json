@@ -1,0 +1,278 @@
+[
+  {
+    "name": "default",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false
+    },
+    "expectedFile": "issue-codex-default.txt"
+  },
+  {
+    "name": "design-continue-base",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "Design this cache.",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "design",
+      "execPlan": true,
+      "shouldContinue": true,
+      "branch": "existing-work",
+      "basePr": {
+        "repository": "leynos/ishiban",
+        "number": 42,
+        "title": "Cache base",
+        "headRef": "feature/cache",
+        "state": "open"
+      }
+    },
+    "expectedFile": "issue-codex-design-continue-base.txt"
+  },
+  {
+    "name": "implement-execplan",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "implement",
+      "execPlan": true
+    },
+    "expectedFile": "issue-codex-implement-execplan.txt"
+  },
+  {
+    "name": "implement-continue",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "implement",
+      "shouldContinue": true
+    },
+    "expectedFile": "issue-codex-implement-continue.txt"
+  },
+  {
+    "name": "implement-base",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "implement",
+      "basePr": {
+        "repository": "leynos/ishiban",
+        "number": 42,
+        "title": "Cache base",
+        "headRef": "feature/cache",
+        "state": "open"
+      }
+    },
+    "expectedFile": "issue-codex-implement-base.txt"
+  },
+  {
+    "name": "implement-all",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "implement",
+      "execPlan": true,
+      "shouldContinue": true,
+      "basePr": {
+        "repository": "leynos/ishiban",
+        "number": 42,
+        "title": "Cache base",
+        "headRef": "feature/cache",
+        "state": "open"
+      }
+    },
+    "expectedFile": "issue-codex-implement-all.txt"
+  },
+  {
+    "name": "design-verb",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "design"
+    },
+    "expectedFile": "issue-codex-design-verb.txt"
+  },
+  {
+    "name": "design-execplan",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "design",
+      "execPlan": true
+    },
+    "expectedFile": "issue-codex-design-execplan.txt"
+  },
+  {
+    "name": "design-continue",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "design",
+      "shouldContinue": true
+    },
+    "expectedFile": "issue-codex-design-continue.txt"
+  },
+  {
+    "name": "design-base",
+    "options": {
+      "issues": [
+        {
+          "repository": "leynos/ishiban",
+          "issueNumber": 42,
+          "title": "Design O'Neil's cache",
+          "url": "https://github.com/leynos/ishiban/issues/42",
+          "labels": [],
+          "bodyMarkdown": "# Repeated heading\n\nKeep **this** table.\n\n| A | B |\n|---|---|\n| x | y |",
+          "coderabbitPromptMarkdown": null,
+          "roadmapAnchors": []
+        }
+      ],
+      "recipeId": "codex",
+      "selectedSkills": ["rust-router", "hexagonal-architecture"],
+      "includeCoderabbitPrompt": true,
+      "includePostInstructions": true,
+      "includeRoadmapAnchors": false,
+      "verb": "design",
+      "basePr": {
+        "repository": "leynos/ishiban",
+        "number": 42,
+        "title": "Cache base",
+        "headRef": "feature/cache",
+        "state": "open"
+      }
+    },
+    "expectedFile": "issue-codex-design-base.txt"
+  }
+]

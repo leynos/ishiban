@@ -3,7 +3,8 @@
 import collections.abc as cabc
 
 from ishiban.mcp_composer_command import render_lody_command
-from ishiban.mcp_composer_prompts import compose_issue_prompt, compose_roadmap_prompt
+from ishiban.mcp_composer_prompts import compose_issue_prompt
+from ishiban.mcp_composer_roadmap import compose_roadmap_prompt
 from ishiban.mcp_composer_support import (
     invalid_request_error,
     object_fields,
@@ -130,14 +131,7 @@ COMPOSERS: dict[str, ToolContract] = {
         {
             "type": "object",
             "additionalProperties": False,
-            "required": [
-                "issues",
-                "recipeId",
-                "selectedSkills",
-                "includeCoderabbitPrompt",
-                "includePostInstructions",
-                "includeRoadmapAnchors",
-            ],
+            "required": ["issues"],
             "properties": {
                 "issues": {"type": "array", "items": _ISSUE},
                 "recipeId": {
@@ -149,6 +143,21 @@ COMPOSERS: dict[str, ToolContract] = {
                 "includePostInstructions": {"type": "boolean"},
                 "includeRoadmapAnchors": {"type": "boolean"},
                 "branch": {"type": ["string", "null"]},
+                "verb": {"enum": ["design", "implement"]},
+                "execPlan": {"type": "boolean"},
+                "shouldContinue": {"type": "boolean"},
+                "basePr": {
+                    "type": ["object", "null"],
+                    "additionalProperties": False,
+                    "required": ["repository", "number", "title", "headRef", "state"],
+                    "properties": {
+                        "repository": _STRING,
+                        "number": {"type": "integer", "minimum": 1},
+                        "title": _STRING,
+                        "headRef": _STRING,
+                        "state": {"enum": ["open", "closed"]},
+                    },
+                },
             },
         },
         compose_issue_prompt,

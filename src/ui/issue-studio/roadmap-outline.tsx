@@ -2,6 +2,7 @@
 import {Schema as S} from 'effect';
 import {useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode} from 'react';
 import {useChoice} from '../gist/preferences';
+import {StudioCheckbox} from './common-controls';
 import {outline, type Task} from './roadmap';
 import {Draft, type SavedDraft} from './roadmap-draft';
 
@@ -98,9 +99,7 @@ function OutlineFilters({tasks, state}: {tasks: readonly Task[]; state: Outline}
         value={state.query}
         onChange={(e) => state.setQuery(e.target.value)}
       />
-      <label>
-        <input type="checkbox" checked={state.open} onChange={(e) => state.setOpen(e.target.checked)} /> Open only
-      </label>
+      <StudioCheckbox label="Open only" checked={state.open} onChange={state.setOpen} />
     </>
   );
 }

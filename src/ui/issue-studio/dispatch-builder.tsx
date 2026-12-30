@@ -3,6 +3,7 @@ import {useState} from 'react';
 import type {Catalogue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
 import type {CommandParent, ParentChoice} from './command-parents';
+import {StudioCheckbox} from './common-controls';
 import {WorkContextSettings} from './work-context';
 
 /**
@@ -39,6 +40,8 @@ interface Props {
   parents: readonly CommandParent[];
   parent: ParentChoice;
   setParent: (sessionId: string) => void;
+  startingRef?: string | undefined;
+  canCopyCommand?: boolean;
 }
 interface BranchControl {
   initialBranch?: string;
@@ -139,16 +142,14 @@ function McpServerSettings({
     <details>
       <summary>MCP servers · {serverCount(servers)}</summary>
       {available.map((item) => (
-        <label key={item.serverId}>
-          <input
-            type="checkbox"
-            checked={servers.includes(item.serverId)}
-            onChange={(e) =>
-              setServers(e.target.checked ? [...servers, item.serverId] : servers.filter((id) => id !== item.serverId))
-            }
-          />{' '}
-          {item.name}
-        </label>
+        <StudioCheckbox
+          key={item.serverId}
+          label={item.name}
+          checked={servers.includes(item.serverId)}
+          onChange={(checked) =>
+            setServers(checked ? [...servers, item.serverId] : servers.filter((id) => id !== item.serverId))
+          }
+        />
       ))}
     </details>
   );
@@ -157,6 +158,34 @@ function McpServerSettings({
 function useBranch({initialBranch = '', branch, setBranch}: BranchControl) {
   const [typed, setTyped] = useState<string | null>(null);
   return {branch: branch ?? typed ?? initialBranch, setBranch: setBranch ?? setTyped};
+}
+/** Use a verified prerequisite head for Lody while keeping the work branch separate. */
+function commandStartingRef({startingRef, branch}: {startingRef: string | undefined; branch: string}) {
+  return (startingRef ?? branch).trim();
+}
+/** Show the reason a command lacks an identified starting ref. */
+function CommandRefStatus({startingRef, canCopyCommand}: {startingRef: string | undefined; canCopyCommand: boolean}) {
+  return (
+    <>
+      {startingRef && (
+        <p role="status">Lody starts from base PR head {startingRef}; the work branch is named in the prompt.</p>
+      )}
+      {!canCopyCommand && <p role="status">Set Branch to the existing starting ref before copying the command.</p>}
+    </>
+  );
+}
+/** Hide the copy action's content until prompt and starting ref are both usable. */
+function copyableCommand({
+  command,
+  prompt,
+  canCopyCommand
+}: {
+  command: string;
+  prompt: string;
+  canCopyCommand: boolean;
+}) {
+  if (!canCopyCommand) return '';
+  return prompt.trim() ? command : '';
 }
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
@@ -168,6 +197,8 @@ function useBranch({initialBranch = '', branch, setBranch}: BranchControl) {
  * @param parents Sessions whose upstream identity is proven for this workspace.
  * @param parent Chosen parent, or blank identities for none.
  * @param setParent Updates the choice shared with the prompt composer.
+ * @param startingRef Verified base PR head to start Lody from, if selected.
+ * @param canCopyCommand Whether its starting ref is sufficiently identified.
  * @param control Suggested branch, or the value and setter shared with the prompt composer.
  * @returns Session controls and command text.
  */
@@ -180,6 +211,8 @@ export function DispatchBuilder({
   parents,
   parent,
   setParent,
+  startingRef,
+  canCopyCommand = true,
   ...control
 }: Props & BranchControl) {
   const [role, setRole] = useState('');
@@ -210,7 +243,7 @@ export function DispatchBuilder({
     parent: parent.externalId,
     project,
     useWorktree: worktree,
-    branch: branch.trim(),
+    branch: commandStartingRef({startingRef, branch}),
     title,
     mcpServers: servers
   });
@@ -252,6 +285,7 @@ export function DispatchBuilder({
         branch={branch}
         setBranch={setBranch}
       />
+      <CommandRefStatus startingRef={startingRef} canCopyCommand={canCopyCommand} />
       <label>
         Session title
         <input value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -269,7 +303,7 @@ export function DispatchBuilder({
       </label>
       <McpServerSettings servers={servers} available={resources.mcpServers} setServers={setServers} />
       <pre>{command}</pre>
-      <CopyButton text={prompt.trim() ? command : ''} label="Copy CLI command" />
+      <CopyButton text={copyableCommand({command, prompt, canCopyCommand})} label="Copy CLI command" />
     </section>
   );
 }

@@ -4,13 +4,11 @@ import asyncio
 import functools
 import typing as typ
 
-import sqlalchemy.exc as sa_exc
-
 from ishiban import diagnostics
 from ishiban.github_facts import IssueQueryFilters, matches_issue_filters
 from ishiban.repository_access import LinkedRepositories, classify_repositories
 from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
-from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
+from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_issue_reads import (
     list_cached_issues,
     read_cached_issue_detail,
@@ -24,10 +22,11 @@ from ishiban.storage.remote_cache_repositories import (
 )
 from ishiban.studio_config import StudioServiceConfig, compose_roadmaps
 from ishiban.studio_execplan import ExecPlans, reports_failed_storage
-from ishiban.studio_flights import SyncFlights, log_failed_sync
+from ishiban.studio_flights import SyncFlights, SyncLog, run_logged_sync
 from ishiban.studio_github import parse_repo_slug
 from ishiban.studio_github_binding import GitHubBinding
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
+from ishiban.studio_open_prs import OpenPullRequests
 from ishiban.studio_payloads import (
     issue_detail_payload,
     issue_payload,
@@ -70,6 +69,7 @@ class StudioService:
         self._roadmaps = compose_roadmaps(config, self.cache)
         self._lody = config.lody_reader or StudioLodyReader()
         self._github = GitHubBinding(config, self.cache)
+        self._open_prs = OpenPullRequests(config.clock)
         self._initialized = False
         self._init_lock = asyncio.Lock()
         self._flights = SyncFlights(self.cache)
@@ -149,38 +149,6 @@ class StudioService:
         statuses = await repository_statuses(self.cache, self._config.workspace_id)
         return classify_repositories(statuses, access_evidence(lody, github))
 
-    async def _run_logged(
-        self,
-        log_prefix: str,
-        key: tuple[str, str],
-        runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
-    ) -> SyncOutcome:
-        """Run one single-flight sync with ADR 0011 storage/error logging.
-
-        Returns
-        -------
-        SyncOutcome
-            Freshness and optional redacted failure category.
-
-        Raises
-        ------
-        SQLAlchemyError
-            When the cache file is damaged, so that the read can rebuild it.
-        OSError
-            For the same damage reported outside SQLAlchemy.
-        """
-        try:
-            return await self._flights.run(
-                key, runner, functools.partial(log_failed_sync, LOGGER, log_prefix)
-            )
-        except InterruptedError:
-            # The cache closed first, so no finished sync reports this.
-            LOGGER.warning(f"{log_prefix} category=storage")
-        except (sa_exc.SQLAlchemyError, OSError) as error:
-            if is_cache_damage(error):
-                raise
-        return SyncOutcome(freshness="stale", error_category="storage")
-
     async def _refresh_lody(
         self,
         resource_kind: str,
@@ -198,8 +166,11 @@ class StudioService:
         ws_id = self._config.workspace_id
         if reuse := await self._flights.reuse((resource_kind, ws_id), force=force):
             return reuse
-        return await self._run_logged(
-            "Studio Lody catalogue unavailable", (resource_kind, ws_id), runner
+        return await run_logged_sync(
+            self._flights,
+            SyncLog(LOGGER, "Studio Lody catalogue unavailable"),
+            (resource_kind, ws_id),
+            runner,
         )
 
     async def _refresh_github(
@@ -223,8 +194,11 @@ class StudioService:
             return SyncOutcome(freshness="stale", error_category=category)
         if reuse := await self._flights.reuse(key, force=force):
             return reuse
-        return await self._run_logged(
-            "Studio GitHub sync unavailable", key, lambda: runner(github)
+        return await run_logged_sync(
+            self._flights,
+            SyncLog(LOGGER, "Studio GitHub sync unavailable"),
+            key,
+            lambda: runner(github),
         )
 
     @recovers_cache
@@ -343,6 +317,27 @@ class StudioService:
         payload = {"repository": repo_key, "issues": issues}
         outcomes = (outcome, *linked.failures)
         return studio_response(payload, outcomes, is_empty=not listed)
+
+    @recovers_cache
+    async def get_open_pull_requests(
+        self, repository: str, *, force_refresh: bool = False
+    ) -> StudioResponse:
+        """Offer current same-repository PR heads as Issue-to-Prompt bases.
+
+        Returns
+        -------
+        StudioResponse
+            Open heads with explicit freshness and a bounded-list marker.
+        """
+        repo_key = "/".join(parse_repo_slug(repository))
+        linked = await self._linked()
+        if repo_key not in linked.names:
+            return linked.unlisted({"repository": repo_key, "pullRequests": []})
+        if (transport := self._github.transport) is None:
+            return StudioResponse(
+                {"repository": repo_key, "pullRequests": []}, "unavailable"
+            )
+        return await self._open_prs.read(repo_key, transport, refresh=force_refresh)
 
     @recovers_cache
     async def get_issue_detail(

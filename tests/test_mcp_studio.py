@@ -146,6 +146,7 @@ async def test_tools_are_closed_and_forward_ui_equivalent_studio_arguments() -> 
         "studio_repositories",
         "studio_issues",
         "studio_issue_detail",
+        "studio_open_pull_requests",
         "studio_lody_catalogues",
         "studio_roadmap",
         "studio_step_excerpt",

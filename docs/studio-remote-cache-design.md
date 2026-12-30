@@ -50,6 +50,20 @@ _Table 1: Conformance basis and inspected artefact revisions._
 
 ## 1. Problem statement, goals, and governing principles
 
+### Current Issue-to-Prompt base PR read
+
+The implemented Issue-to-Prompt Studio can use a selected open pull request as
+the prerequisite for a new task. `studio_open_prs.py` reads only open heads in
+the linked repository through the existing GitHub App installation transport.
+The API worker retains a five-minute in-memory list, reading at most three
+pages of 100 rows and marking a full final page as potentially truncated.
+Drafts are eligible; fork heads are excluded because their branch cannot be
+addressed in the linked repository. A refused read labels retained rows stale
+and prevents selecting them as current evidence. Rate-limit backoff honours a
+longer Retry-After and lasts at least five minutes. This catalogue is not a
+journal projection or a source of workflow stage evidence. The work branch,
+starting ref and Lody parent remain distinct in the copy-only composer.
+
 The three studio mockups in
 [studio capability mockups](../reference/studio-mockups/index.html) – GitHub
 Issue-to-Prompt, GIST Roadmap Viewer, and Lody Session Viewer – require remote

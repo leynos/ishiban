@@ -5,10 +5,14 @@ import type {CommandParent, ParentChoice} from './command-parents';
 /** Drafts and branches are keyed by workspace, repository and bundle; other choices apply to them all. */
 export interface ComposerState {
   recipeId: string;
+  verb: 'design' | 'implement';
+  execPlan: boolean;
+  shouldContinue: boolean;
   skills: string[];
   context: {includeCoderabbitPrompt: boolean; includePostInstructions: boolean; includeRoadmapAnchors: boolean};
   drafts: ReadonlyMap<string, string>;
   branches: ReadonlyMap<string, string>;
+  basePrNumbers: ReadonlyMap<string, number>;
 }
 /** State for one data mode, with a setter that merges a partial change. */
 export interface ComposerMemory {
@@ -16,11 +20,15 @@ export interface ComposerMemory {
   update: (change: Partial<ComposerState>) => void;
 }
 const INITIAL: ComposerState = {
-  recipeId: 'execplan',
+  recipeId: 'codex',
+  verb: 'implement',
+  execPlan: false,
+  shouldContinue: false,
   skills: ['rust-router', 'hexagonal-architecture'],
   context: {includeCoderabbitPrompt: true, includePostInstructions: true, includeRoadmapAnchors: true},
   drafts: new Map(),
-  branches: new Map()
+  branches: new Map(),
+  basePrNumbers: new Map()
 };
 /**
  * Hold live and demo edits apart, for example when the operator switches to Demo and back.

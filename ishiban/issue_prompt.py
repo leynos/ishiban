@@ -1,10 +1,11 @@
-"""Pure Markdown CodeRabbit prompt extraction, cleanup, and GIST anchor parsing.
+"""Pure Markdown combined-plan extraction, cleanup, and GIST anchor parsing.
 
 Ports the prompt-extraction and boilerplate-stripping logic from
 ``issue-to-prompt.js`` v1.9.4 onto raw GitHub Markdown with zero DOM scraping
 or I/O.
 """
 
+import html
 import re
 
 COMBINED_AGENT_PROMPT_SUMMARIES: tuple[str, ...] = (
@@ -14,6 +15,21 @@ COMBINED_AGENT_PROMPT_SUMMARIES: tuple[str, ...] = (
 
 _SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
+_PRE_CODE_RE = re.compile(
+    r"<pre\b[^>]*>\s*<code\b[^>]*>(.*?)</code>\s*</pre>", re.IGNORECASE | re.DOTALL
+)
+_PRE_RE = re.compile(r"<pre\b[^>]*>(.*?)</pre>", re.IGNORECASE | re.DOTALL)
+_CLIPBOARD_RE = re.compile(
+    r"<clipboard-copy\b[^>]*\bvalue=([\"'])(.*?)\1", re.IGNORECASE | re.DOTALL
+)
+_DIV_TAG_RE = re.compile(r"</?div\b[^>]*>", re.IGNORECASE)
+_CHROME_CLASSES = (
+    "zeroclipboard-container",
+    "js-render-enrichment-loader",
+    "js-render-enrichment-target",
+    "TaskListItem-module__drag-drop-container",
+    "TaskListItemActionsContainer",
+)
 _FENCE_RE = re.compile(
     r"^(?P<indent> {0,3})(?P<fence>(?P<char>[`~])(?P=char){2,}+)[^\n]*\n"
     r"(?P<body>(?:.*?\n)??) {0,3}(?P=fence)(?P=char)*[ \t]*$",
@@ -32,9 +48,9 @@ _TIP_LINE_RE = re.compile(
     r"or code changes\.[^\n]*\r?\n?"
 )
 _BOILERPLATE_START_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\n?(?:\*\*)?💡 User Tips(?:\*\*)?[\s\S]*$"),
-    re.compile(r"\n?## Implementation Steps[\s\S]*$"),
-    re.compile(r"\n?### 🚀 Next Steps[\s\S]*$"),
+    re.compile(r"(?m)^(?:\*\*)?💡 User Tips(?:\*\*)?"),
+    re.compile(r"(?m)^## Implementation Steps"),
+    re.compile(r"(?m)^### 🚀 Next Steps"),
 )
 _ANCHOR_RE = re.compile(
     r"(?<![A-Za-z0-9./-])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)"
@@ -65,28 +81,170 @@ def _strip_html(text: str) -> str:
     return " ".join(plain.split())
 
 
+def _details_spans(
+    markdown: str,
+) -> tuple[list[tuple[int, int, int, int]], list[int]]:
+    """Find balanced details and unfinished openers outside fenced examples.
+
+    Returns
+    -------
+    tuple[list[tuple[int, int, int, int]], list[int]]
+        Each closed block's outer and content offsets, then unmatched starts.
+    """
+    closed: list[tuple[int, int, int, int]] = []
+    stack: list[tuple[int, int]] = []
+    for tag in _FENCE_OR_DETAILS_RE.finditer(markdown):
+        if tag.group("tag") is None:
+            continue
+        if not tag.group("close"):
+            stack.append((tag.start(), tag.end()))
+        elif stack:
+            opening, content_start = stack.pop()
+            closed.append((opening, content_start, tag.start(), tag.end()))
+    return closed, [opening for opening, _ in stack]
+
+
 def _closed_details(markdown: str) -> list[str]:
-    """Collect the content of each balanced details block, innermost first.
+    """Collect balanced details content in source order, outer blocks first.
 
     Returns
     -------
     list of str
         For example, ``<details>A</details>`` gives ``["A"]``.
     """
-    blocks: list[str] = []
-    stack: list[int] = []
-    for tag in _FENCE_OR_DETAILS_RE.finditer(markdown):
-        if tag.group("tag") is None:
+    closed, _ = _details_spans(markdown)
+    return [markdown[content:end] for _, content, end, _ in sorted(closed)]
+
+
+def _without_ranges(markdown: str, ranges: list[tuple[int, int]]) -> str:
+    """Drop sorted source spans, including nested ones, without touching text.
+
+    Returns
+    -------
+    str
+        Remaining Markdown in its original order.
+    """
+    cursor = 0
+    parts: list[str] = []
+    for start, end in sorted(ranges):
+        if start >= cursor:
+            parts.append(markdown[cursor:start])
+            cursor = end
+    parts.append(markdown[cursor:])
+    return "".join(parts)
+
+
+def _without_details(markdown: str) -> str:
+    """Remove raw HTML details blocks while leaving fenced examples intact.
+
+    Returns
+    -------
+    str
+        Markdown without collapsed source controls or duplicate plans.
+    """
+    closed, unclosed = _details_spans(markdown)
+    removed = [(start, end) for start, _, _, end in closed]
+    if unclosed:
+        removed.append((unclosed[0], len(markdown)))
+    return _without_ranges(markdown, removed)
+
+
+def _is_chrome_div(opener: str, body: str) -> bool:
+    """Recognize only source markup known to be presentation chrome.
+
+    Returns
+    -------
+    bool
+        Whether a balanced div can be omitted from a prompt.
+    """
+    if any(name in opener for name in _CHROME_CLASSES):
+        return True
+    if 'id="DndDescribedBy' in opener or 'id="DndLiveRegion' in opener:
+        return True
+    return "markdown-alert-tip" in opener and "For best results" in body
+
+
+def _without_chrome_divs(markdown: str) -> str:
+    """Remove balanced raw HTML control blocks, retaining adjacent fallback text.
+
+    Returns
+    -------
+    str
+        Source without known GitHub, Traycer and chat-tip chrome.
+    """
+    stack: list[tuple[int, str]] = []
+    removed: list[tuple[int, int]] = []
+    for tag in _DIV_TAG_RE.finditer(markdown):
+        if not tag.group(0).startswith("</"):
+            stack.append((tag.start(), tag.group(0)))
             continue
-        if not tag.group("close"):
-            stack.append(tag.end())
-        elif stack:
-            blocks.append(markdown[stack.pop() : tag.start()])
-    return blocks
+        if not stack:
+            continue
+        start, opener = stack.pop()
+        if _is_chrome_div(opener, markdown[start : tag.end()]):
+            removed.append((start, tag.end()))
+    return _without_ranges(markdown, removed)
+
+
+def _clean_outside_fences(markdown: str) -> tuple[str, list[tuple[int, int]]]:
+    """Clean source chrome and blank lines without touching preformatted text.
+
+    Returns
+    -------
+    tuple[str, list[tuple[int, int]]]
+        Cleaned Markdown and its fenced ranges for boilerplate matching.
+    """
+    parts: list[str] = []
+    fences: list[tuple[int, int]] = []
+    cursor = 0
+    length = 0
+    for fence in _FENCE_RE.finditer(markdown):
+        source = _without_chrome_divs(markdown[cursor : fence.start()])
+        outside = _TIP_LINE_RE.sub("", _TRAYCER_IDE_RE.sub("", source))
+        outside = re.sub(r"\n{3,}", "\n\n", outside)
+        parts.append(outside)
+        length += len(outside)
+        content = fence.group(0)
+        parts.append(content)
+        fences.append((length, length + len(content)))
+        length += len(content)
+        cursor = fence.end()
+    source = _without_chrome_divs(markdown[cursor:])
+    outside = _TIP_LINE_RE.sub("", _TRAYCER_IDE_RE.sub("", source))
+    parts.append(re.sub(r"\n{3,}", "\n\n", outside))
+    return "".join(parts), fences
+
+
+def _outside_fence(position: int, fences: list[tuple[int, int]]) -> bool:
+    """Tell a real boilerplate marker from the same text inside an example.
+
+    Returns
+    -------
+    bool
+        Whether the position is outside every fenced range.
+    """
+    return not any(start <= position < end for start, end in fences)
+
+
+def _preformatted_prompt(source: str) -> str | None:
+    """Read HTML pre-code, pre or clipboard text when no fence exists.
+
+    Returns
+    -------
+    str or None
+        First non-empty preformatted prompt from the source block.
+    """
+    for pattern in (_PRE_CODE_RE, _PRE_RE, _CLIPBOARD_RE):
+        match = pattern.search(source)
+        if match is not None:
+            value = match.group(2) if pattern is _CLIPBOARD_RE else match.group(1)
+            text = html.unescape(_HTML_TAG_RE.sub("", value))
+            return _normalize_newlines(text) or None
+    return None
 
 
 def _labelled_prompt(block: str) -> str | None:
-    """Read the first fence of a block whose summary names a combined prompt.
+    """Read a usable combined plan from one directly labelled details block.
 
     Returns
     -------
@@ -99,8 +257,11 @@ def _labelled_prompt(block: str) -> str | None:
     label = _strip_html(summary.group(1))
     if not any(name in label for name in COMBINED_AGENT_PROMPT_SUMMARIES):
         return None
-    fence = _FENCE_RE.search(block[summary.end() :])
-    return None if fence is None else _fenced_text(fence) or None
+    source = block[summary.end() :]
+    fence = _FENCE_RE.search(source)
+    if fence is not None:
+        return _fenced_text(fence) or None
+    return _preformatted_prompt(source)
 
 
 def _fenced_text(fence: re.Match[str]) -> str:
@@ -159,19 +320,18 @@ def clean_issue_markdown(
     ... )
     'Task\n\n### Detailed process\n\nDo A.'
     """
-    cleaned = _normalize_newlines(markdown)
-    cleaned = _TRAYCER_IDE_RE.sub("", cleaned)
-    cleaned = _TIP_LINE_RE.sub("", cleaned)
-    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    normalized = markdown.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned, fences = _clean_outside_fences(_without_details(normalized))
     if not combined_agent_prompt:
-        return cleaned
+        return cleaned.strip()
     replacement = (
         f"### Detailed process\n\n{_normalize_newlines(combined_agent_prompt)}"
     )
     matches = [
         match
         for pattern in _BOILERPLATE_START_PATTERNS
-        if (match := pattern.search(cleaned)) is not None
+        for match in pattern.finditer(cleaned)
+        if _outside_fence(match.start(), fences)
     ]
     if not matches:
         return f"{cleaned}\n\n{replacement}".strip()

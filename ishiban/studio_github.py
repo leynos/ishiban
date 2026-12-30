@@ -29,6 +29,7 @@ from ishiban.storage.remote_cache_watermarks import renew_watermark
 from ishiban.studio_github_readers import (
     ISSUE_DETAIL_QUERY,
     ISSUES_LIST_QUERY,
+    choose_issue_agent_prompt,
     decode_graphql_comments,
     is_absent_issue,
     issue_from_graphql_node,
@@ -330,7 +331,8 @@ class StudioGitHubSync:
         bool
             Whether the cache accepted the issue.
         """
-        comments, prompt, comment_id = decode_graphql_comments(node, now)
+        comments, comment_prompt, comment_id = decode_graphql_comments(node, now)
+        prompt = choose_issue_agent_prompt(node, comment_prompt)
         issue = dc.replace(
             issue_from_graphql_node(repo, node, now),
             comments_synced_at=now,

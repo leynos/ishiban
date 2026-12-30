@@ -26,6 +26,21 @@ def invalid_request_error(field: str, reason: str) -> typ.NoReturn:
     raise InvalidRequestError(field, reason)
 
 
+def shell_quote(value: str) -> str:
+    """Quote one literal POSIX shell argument for copied commands.
+
+    For example, an apostrophe stays literal when the copied shell parses it.
+
+    Returns
+    -------
+    str
+        A shell word that restores the original text.
+    """
+    if "\0" in value:
+        invalid_request_error("shell argument", "cannot contain NUL.")
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
 def object_fields(
     value: object,
     *,

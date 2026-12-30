@@ -88,8 +88,8 @@ describe('prompt composer', () => {
 
   it.each([
     ['Fix `bug` & Clean / Path!', 'issue-104-fix-bug-clean-path'],
-    ['修正', 'issue-104-task'],
-    [`${'x'.repeat(69)} y`, `issue-104-${'x'.repeat(69)}`]
+    ['修正', 'issue-104-issue'],
+    [`${'x'.repeat(69)} y`, `issue-104-${'x'.repeat(69)}-y`]
   ])('names a branch for %s', (title, branch) => {
     expect(issueBranch({...SAMPLE_ISSUE, title})).toBe(branch);
   });

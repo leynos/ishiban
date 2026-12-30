@@ -224,15 +224,33 @@ Lody. **Observatory** returns to the board.
    label or body, or filter by label. Choose a title for a single issue or use
    the checkboxes to bundle related issues from that repository.
 2. Review each **Issue brief**. Studio checks the latest 20 comments for a
-   combined CodeRabbit plan. The badge indicates when one is available. Check
-   for truncated bodies and stale data before relying on the draft. Studio also
-   says when a listed issue has closed since the list was read.
-3. Choose a recipe and the needed context. Edit **Composed prompt** directly.
-   Skill changes update the opening sentence and preserve manual edits. **Reset
-   template** replaces the draft with the current recipe and context. Studio
-   keeps the draft and branch of each bundle when selecting other issues or
-   repositories, refreshing, switching data sources, or visiting the
-   Observatory. Copy work to keep before closing or reloading the page.
+   combined CodeRabbit plan. A matching comment from another author does not
+   qualify. Studio falls back to the combined plan in the issue body. The badge
+   indicates when one is available. Check for truncated bodies and stale data
+   before relying on the draft. Studio also says when a listed issue has closed
+   since the list was read.
+3. The default **Codex / Issue-to-Prompt** recipe asks for implementation with
+   `codegraph-mcp`, Rust and hexagonal architecture skills. Choose **Design**
+   for design only, or **Implement** for delivery. **ExecPlan** adds a plan
+   request independently; **Continue** resumes existing work and removes branch
+   creation and tracking instructions. Choose an open **Base PR** to start from
+   its head and target the dependent PR there with `$github-stacks`. Draft PRs
+   appear too. Fork heads are unavailable because their branches cannot be
+   named in the linked repository. The selector shows a page-limit notice when
+   it may omit further PRs. A stale or closed selection blocks copying until
+   **Refresh base PRs** confirms it or you clear it. The work branch, base PR
+   head and Lody parent session remain separate. A selected base conflicts with
+   a parent session, which supplies its own work context. Other recipes remain
+   available. Continue can produce a prompt without naming a branch. To copy a
+   Lody command for that case, enter the existing starting ref in **Branch**,
+   or select a base PR or parent session that supplies it. Studio never puts a
+   suggested new-work branch into a continuation command. Edit **Composed
+   prompt** directly. Skill changes update the opening sentence and preserve
+   manual edits. **Reset template** replaces the draft with the current recipe
+   and context. Studio keeps the draft and branch of each bundle when selecting
+   other issues or repositories, refreshing, switching data sources, or
+   visiting the Observatory. Copy work to keep before closing or reloading the
+   page.
 4. Use **Copy prompt** for the text alone. For a command, choose an agent role
    or configure the machine, agent and model directly. A role overrides those
    settings. **Machine** shows online status and each reported quota window.
@@ -240,20 +258,23 @@ Lody. **Observatory** returns to the board.
    An exhausted provider may share a machine with other providers. An unknown
    quota means Lody supplied no usage data. Only a local project can use a
    worktree. Clearing **Branch** removes the branch from the generated prompt
-   and command. Studio keeps a manual draft intact and warns if it still names
-   a branch. **Parent session** lists only sessions whose Lody identity is
-   known in this workspace, so another provider's sessions never appear. Child
-   sessions never appear, because Lody rejects nested children. A chosen parent
-   replaces the work context. The command then passes `--parent` and omits
-   `--repo`, `--local-project`, `--worktree` and `--branch`, because the new
-   session reuses the parent's repository, project and branch. **Project**,
-   **Local worktree** and **Branch** are disabled while a parent is chosen, and
-   their earlier choices return when the parent is cleared. The generated
-   prompt also drops its `Branch:` line, and Studio warns when a manual draft
-   still has one. Machine, agent and model settings are still sent, so Lody
-   rejects a machine that differs from the parent's. If a chosen parent
-   disappears, choose it again. Review the branch, parent session and complete
-   command before using **Copy CLI command**.
+   and command. With a selected base PR, Lody's `--branch` names the verified
+   base head; the new work branch stays in the prompt for the recipient to
+   create. Studio keeps a manual draft intact and warns if it still names a
+   different branch or omits the selected base. **Parent session** lists only
+   sessions whose Lody identity is known in this workspace, so another
+   provider's sessions never appear. Child sessions never appear, because Lody
+   rejects nested children. A chosen parent replaces the work context. The
+   command then passes `--parent` and omits `--repo`, `--local-project`,
+   `--worktree` and `--branch`, because the new session reuses the parent's
+   repository, project and branch. **Project**, **Local worktree** and
+   **Branch** are disabled while a parent is chosen, and their earlier choices
+   return when the parent is cleared. The generated prompt also drops its
+   `Branch:` line, and Studio warns when a manual draft still has one. Machine,
+   agent and model settings are still sent, so Lody rejects a machine that
+   differs from the parent's. If a chosen parent disappears, choose it again.
+   Review the branch, parent session and complete command before using **Copy
+   CLI command**.
 
 Studio never starts a session or changes an issue. Running a copied command
 creates a Lody session. The command reads the prompt from standard input
