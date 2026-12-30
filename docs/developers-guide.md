@@ -242,13 +242,18 @@ the client suites.
 Compose a workspace through `ishiban.cli.collect_workspace` with a directory,
 primary selector and `CollectorOptions`. For example, given a peer adapter's
 port factory `build_ports` and an already verified workspace ID, configure a
-second source as follows.
+second source as follows. Direct callers own the diagnostics handler for the
+whole run. Install it once around the call to send diagnostics to standard
+error. The `collect` command already owns this handler, so do not nest it.
 
 ```python
+from ishiban import command_diagnostics
+
 peer = AdditionalSource("local", "remote-workspace", build_ports)
 supervision = SourceSupervision(additional_sources=(peer,))
 options = CollectorOptions(supervision=supervision)
-await collect_workspace(directory, selector, options, workspace_id="w1")
+with command_diagnostics.owned_stderr_handler():
+    await collect_workspace(directory, selector, options, workspace_id="w1")
 ```
 
 The process lock covers all workers. The initial workspace ID must be verified
