@@ -1,6 +1,6 @@
 /** @file Render the nested phase, step, task and detail ledger. */
 import {mark, type Heatmap} from './use-heatmap';
-import {TaskMenu, TaskMenuButton} from './task-actions';
+import {StepMenu, TaskMenu, TaskMenuButton} from './task-actions';
 import {PhrasingTable, SemanticTable} from './entry-table';
 import type {Anchor, Data, Detail, Entry, Phase, Step, Task} from './format';
 import type {Index, Link, Status} from './model';
@@ -179,31 +179,46 @@ function Trailing({entries}: {entries: readonly Entry[]}) {
   );
 }
 /** Render all visible tasks with their original step total. */
-function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[]; controls: LedgerControls}) {
+function StepBlock({
+  phaseNumber,
+  step,
+  tasks,
+  controls
+}: {
+  phaseNumber: string;
+  step: Step;
+  tasks: readonly Task[];
+  controls: LedgerControls;
+}) {
   const {done, total} = controls.index.counts(step.number);
   const expanded = isStepExpanded(controls.index, controls.expandedSteps, step);
   return (
     <section className="step-block" id={`anchor-${step.number}`}>
-      <button
-        type="button"
-        className="step-head"
-        aria-pressed={controls.selected === step.number}
-        aria-expanded={expanded}
-        aria-controls={`step-content-${step.number}`}
-        onClick={() => {
-          controls.jump(step.number, false);
-          controls.toggleStep(step);
-        }}
-      >
-        <span className="step-head__row">
-          <span className="step-head__title">
-            <span className="anchor-code">{step.number}</span> {step.title}
-          </span>
-          <span className="mono">
-            {done}/{total} tasks
-          </span>
-        </span>
-      </button>
+      <StepMenu phaseNumber={phaseNumber} stepNumber={step.number}>
+        <div className="step-head">
+          <button
+            type="button"
+            className="step-head__toggle"
+            aria-pressed={controls.selected === step.number}
+            aria-expanded={expanded}
+            aria-controls={`step-content-${step.number}`}
+            onClick={() => {
+              controls.jump(step.number, false);
+              controls.toggleStep(step);
+            }}
+          >
+            <span className="step-head__row">
+              <span className="step-head__title">
+                <span className="anchor-code">{step.number}</span> {step.title}
+              </span>
+              <span className="mono">
+                {done}/{total} tasks
+              </span>
+            </span>
+          </button>
+          <TaskMenuButton number={step.number} kind="step" />
+        </div>
+      </StepMenu>
       <div id={`step-content-${step.number}`} hidden={!expanded}>
         {expanded && (
           <>
@@ -243,7 +258,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: LedgerC
         </span>
       </button>
       {steps.map(({step, tasks}) => (
-        <StepBlock key={step.number} {...{step, tasks, controls}} />
+        <StepBlock key={step.number} phaseNumber={phase.number} {...{step, tasks, controls}} />
       ))}
       <Trailing entries={phase.trailing} />
     </section>

@@ -123,7 +123,8 @@ export function Roadmap(context: Props) {
         scope: context,
         tasks: sources,
         path: document.path,
-        revision: sourceRevision(document)
+        revision: sourceRevision(document),
+        markdown: document.markdown
       }}
     >
       <Workspace
