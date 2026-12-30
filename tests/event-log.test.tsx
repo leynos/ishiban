@@ -149,3 +149,26 @@ it('accepts only its own workspace, ordered entries and a matching continuation'
     })
   );
 });
+
+it('keeps three pages while continuing into older history', async () => {
+  const read = (url: RequestInfo | URL) => {
+    const before = Number(new URL(String(url), 'http://localhost').searchParams.get('before') ?? 401);
+    const entries = page.entries.map((row, index) => ({
+      ...row,
+      id: before - index - 1,
+      title: `Event ${before - index - 1}`
+    }));
+    return Promise.resolve(Response.json({...page, entries, next: before === 81 ? null : before - 80}));
+  };
+  globalThis.fetch = Object.assign(mock(read), {preconnect: () => null});
+  render(<EventLog isDemo={false} workspace="one" />);
+  for (const count of [80, 160, 240, 240]) {
+    await screen.findByText(new RegExp(`^${count} events loaded`));
+    fireEvent.click(screen.getByText('Load older events'));
+  }
+  await waitFor(() => expect(screen.queryByText('Load older events') === null).toBe(true));
+  expect(screen.getByRole('status').textContent).toContain('240 events loaded');
+  expect(await screen.findByText('Event 240')).toBeTruthy();
+  fireEvent.click(screen.getByText('Apply filters'));
+  expect(await screen.findByText('Event 400')).toBeTruthy();
+});

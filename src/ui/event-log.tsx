@@ -13,6 +13,9 @@ import {CursorSchema} from '../contracts';
 import {readStudio} from '../studio-contracts';
 import {PageHeading} from './page-heading';
 
+const pageSize = 80;
+const retainedRows = 3 * pageSize;
+
 const Entry = S.Struct({
   id: CursorSchema,
   sessionId: S.NonEmptyString,
@@ -26,7 +29,7 @@ const Entry = S.Struct({
 export const Page = S.Struct({
   workspaceId: S.NonEmptyString,
   indexedThrough: CursorSchema,
-  entries: S.Array(Entry).check(S.isMaxLength(80)),
+  entries: S.Array(Entry).check(S.isMaxLength(pageSize)),
   next: S.NullOr(CursorSchema),
   repositories: S.optionalKey(S.Array(S.String)),
   configs: S.optionalKey(S.Array(S.String))
@@ -150,7 +153,7 @@ function pageUrl({params, before}: Request) {
 function useLog(workspace: string | undefined) {
   const scope = useRef(workspace);
   const [request, setRequest] = useState<Request>({params: '', before: null});
-  const [choices, setChoices] = useState<typeof Page.Type>();
+  const [choices, setChoices] = useState<Pick<typeof Page.Type, 'repositories' | 'configs'>>();
   const [rows, setRows] = useState<readonly Row[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
@@ -161,8 +164,8 @@ function useLog(workspace: string | undefined) {
       if (controller.signal.aborted) return;
       validate(page, scope.current, request.before);
       scope.current = page.workspaceId;
-      if (request.before === null) setChoices(page);
-      setRows((previous) => [...previous, ...page.entries]);
+      if (request.before === null) setChoices({repositories: page.repositories ?? [], configs: page.configs ?? []});
+      setRows((previous) => [...previous, ...page.entries].slice(-retainedRows));
       setNext(page.next);
       setStatus('ready');
     }
