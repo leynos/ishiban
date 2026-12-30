@@ -5,6 +5,19 @@ import dataclasses as dc
 import typing as typ
 
 MAX_GRAPH_EDGES = 8192
+MAX_PORTFOLIO_TASKS = 2048
+
+
+def portfolio_edge_limit(task_count: int) -> int:
+    """Keep the worst-case traversal budget when groups expand into edges.
+
+    Returns
+    -------
+    int
+        With 1,024 open tasks, at most 16,384 edges can be traced from
+        every possible root within the original portfolio work budget.
+    """
+    return MAX_PORTFOLIO_TASKS * MAX_GRAPH_EDGES // max(1, task_count)
 
 
 class EdgeLimitError(ValueError):
@@ -182,7 +195,9 @@ class Ranking(typ.TypedDict):
     outlook: Outlook
 
 
-def _validated_dependencies(tasks: list[OpenTask]) -> dict[str, frozenset[str]]:
+def _validated_dependencies(
+    tasks: list[OpenTask], edge_limit: int
+) -> dict[str, frozenset[str]]:
     """Bound work before tracing the same graph from multiple roots.
 
     Returns
@@ -193,11 +208,11 @@ def _validated_dependencies(tasks: list[OpenTask]) -> dict[str, frozenset[str]]:
     Raises
     ------
     EdgeLimitError
-        When more than 8,192 dependencies would enter the ranker.
+        When dependencies exceed the chosen traversal budget.
     ValueError
         When identities repeat.
     """
-    if sum(len(task.waiting) for task in tasks) > MAX_GRAPH_EDGES:
+    if sum(len(task.waiting) for task in tasks) > edge_limit:
         message = "Too many roadmap dependency edges."
         raise EdgeLimitError(message)
     waiting = {task.identity: task.waiting for task in tasks}
@@ -206,7 +221,9 @@ def _validated_dependencies(tasks: list[OpenTask]) -> dict[str, frozenset[str]]:
     return waiting
 
 
-def rank_unlocks(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
+def rank_unlocks(
+    tasks: list[OpenTask], outlook: Outlook, *, edge_limit: int = MAX_GRAPH_EDGES
+) -> Ranking:
     """Score every available task and list the five best positive results.
 
     Returns
@@ -214,7 +231,7 @@ def rank_unlocks(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
     Ranking
         For example, a single remaining prerequisite earns one immediate unlock.
     """
-    waiting = _validated_dependencies(tasks)
+    waiting = _validated_dependencies(tasks, edge_limit)
     edges = _children(tasks)
     scores = {
         name: _trace(name, edges, waiting, outlook)

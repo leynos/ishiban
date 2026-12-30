@@ -8,6 +8,7 @@ import msgspec
 
 from ishiban.mcp_contract import Frame, Tool, ToolError
 from ishiban.roadmap_unlocks import (
+    MAX_GRAPH_EDGES,
     EdgeLimitError,
     OpenTask,
     Outlook,
@@ -57,7 +58,9 @@ async def _rank(args: Frame) -> Frame:
     return msgspec.to_builtins(await rank_for_tool(tasks, outlook))
 
 
-async def rank_for_tool(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
+async def rank_for_tool(
+    tasks: list[OpenTask], outlook: Outlook, *, edge_limit: int = MAX_GRAPH_EDGES
+) -> Ranking:
     """Share off-loop ranking and safe errors between both MCP ranking tools.
 
     Returns
@@ -71,7 +74,9 @@ async def rank_for_tool(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
         For repeated task identities or excessive prerequisite counts.
     """
     try:
-        return await asyncio.to_thread(rank_unlocks, tasks, outlook)
+        return await asyncio.to_thread(
+            rank_unlocks, tasks, outlook, edge_limit=edge_limit
+        )
     except EdgeLimitError as error:
         raise ToolError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, str(error)) from error
     except ValueError:

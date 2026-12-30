@@ -24,6 +24,7 @@ from ishiban.roadmap_portfolio import (
 )
 from ishiban.roadmap_resolution import RoadmapRevision
 from ishiban.roadmap_summary import Publication
+from ishiban.roadmap_unlocks import MAX_PORTFOLIO_TASKS
 from ishiban.studio_service import StudioResponse
 
 if typ.TYPE_CHECKING:
@@ -35,7 +36,6 @@ if typ.TYPE_CHECKING:
 _MAX_REPOSITORIES = 128
 _MAX_UPSTREAM_READS = 32
 _MAX_CONCURRENT_READS = 4
-_MAX_PORTFOLIO_TASKS = 2048
 _MAX_REPOSITORY_NAME_LENGTH = 256
 _TOOL_SCHEMA: Frame = {
     "type": "object",
@@ -262,7 +262,7 @@ async def _evidence(
     """
     cached = _other_cached(inventory)
     task_count = sum(len(graph.tasks) for graph in cached.values()) + len(current.tasks)
-    if task_count > _MAX_PORTFOLIO_TASKS:
+    if task_count > MAX_PORTFOLIO_TASKS:
         raise ToolError(
             HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
             "Roadmap portfolio exceeds its task limit.",
