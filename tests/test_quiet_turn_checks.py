@@ -2,9 +2,11 @@
 
 import typing as typ
 
+import hypothesis
 import msgspec
 import pytest
 import storage_support
+from hypothesis import strategies as st
 from lody_process_support import create_fake_lody
 from quiet_collector_support import scan_and_poll
 from test_quiet_poll_end_to_end import HOUR_MS, STATUS_RESPONSE, _entry, _seed
@@ -258,4 +260,25 @@ def test_empty_active_set_preserves_legacy_key() -> None:
     ), "An empty revision must add no field to the stored key."
     assert session_activity(row) == session_activity({**row, "activeTurns": [None]}), (
         "Ignore malformed non-turn entries just like an absent active set."
+    )
+
+
+@hypothesis.given(
+    ids=st.lists(st.integers(min_value=0, max_value=15), min_size=1, max_size=32),
+    data=st.data(),
+)
+def test_active_revision_counts_repeated_turns(
+    ids: list[int], data: st.DataObject
+) -> None:
+    """Permuting a multiset is a replay, but dropping a duplicate changes it."""
+    turns = [{"userTurnId": str(i), "state": "running"} for i in ids]
+    repeated = data.draw(st.sampled_from(turns))
+    extended = [*turns, repeated]
+    shuffled = data.draw(st.permutations(extended))
+    before = session_activity({"activeTurns": turns})
+    after = session_activity({"activeTurns": extended})
+    replay = session_activity({"activeTurns": shuffled})
+    assert after == replay, "The order of repeated turns must not affect a permit."
+    assert activity_key(before) != activity_key(after), (
+        "Dropping one occurrence must invalidate the settled answer."
     )
