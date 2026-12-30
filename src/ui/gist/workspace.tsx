@@ -9,7 +9,7 @@ import type {SavedDraft} from '../issue-studio/roadmap-draft';
 import {RevisionPickers, useRevisions, type Scope} from './revisions';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
-import type {Data, Step, Task} from './format';
+import type {Data, Phase, Step, Task} from './format';
 import {indexRoadmap, filters, type Link} from './model';
 import {Views, modes} from './views';
 import {isAnchorShown} from './search-text';
@@ -34,6 +34,7 @@ interface Props {
   path: string;
   memory: PageState;
   renderDraft: (task: DraftTask) => ReactNode;
+  renderStepDraft?: (phase: Phase, step: Step) => ReactNode;
 }
 /** Include each success criterion and nested detail in the task brief. */
 function describe(items: Task['details']): string[] {
@@ -164,10 +165,12 @@ function useControls({data, sessions, memory, scope}: Props) {
  * @returns The catalogue, ledger and inspector with a task composer.
  */
 export function Workspace(props: Props) {
-  const {data, source, path, renderDraft, memory} = props;
+  const {data, source, path, renderDraft, renderStepDraft, memory} = props;
   const {revisions, controls, mode, choose, ...state} = useControls(props);
   usePlace(memory);
   const selectedTask = controls.index.tasks.find((task) => task.number === controls.selected);
+  const selectedPhase = data.phases.find((phase) => phase.steps.some((step) => step.number === controls.selected));
+  const selectedStep = selectedPhase?.steps.find((step) => step.number === controls.selected);
   return (
     <>
       <div className="studio-shell">
@@ -188,6 +191,9 @@ export function Workspace(props: Props) {
       </footer>
       <div id="roadmap-draft" className="issue-studio">
         {selectedTask && <div className="studio-grid draft-layout">{renderDraft(draftTask(data, selectedTask))}</div>}
+        {selectedPhase && selectedStep && renderStepDraft && (
+          <div className="studio-grid draft-layout">{renderStepDraft(selectedPhase, selectedStep)}</div>
+        )}
       </div>
     </>
   );

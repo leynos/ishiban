@@ -1,4 +1,4 @@
-/** @file Prepare one task's prompt and Lody command from a shared branch. */
+/** @file Share roadmap editing controls and prepare a task's prompt and Lody command. */
 import {useState, type ReactNode} from 'react';
 import type {Catalogue} from '../../studio-contracts';
 import type {CommandParent} from './command-parents';
@@ -79,15 +79,47 @@ function demoBranch(task: Task): string {
     .replace(/-+$/, '');
   return `roadmap-${task.anchor}-${slug || 'task'}`;
 }
-/** Edit, restore or copy the prompt without touching the saved template. */
-function PromptEditor({prompt, edit, reset}: {prompt: string; edit: (text: string) => void; reset: () => void}) {
+/** Show original Markdown alongside a roadmap or a full-step prompt.
+ * @param label Summary naming the scope of this source.
+ * @param markdown Original source text including line breaks.
+ * @returns A collapsed source disclosure.
+ */
+export function SourceMarkdown({label, markdown}: {label: string; markdown: string}) {
+  return (
+    <details>
+      <summary>{label}</summary>
+      <pre className="json-pre">{markdown}</pre>
+    </details>
+  );
+}
+
+interface PromptEditorProps {
+  kind: 'step' | 'task';
+  prompt: string;
+  edit: (text: string) => void;
+  reset: () => void;
+}
+
+/** Edit, restore or copy a task or full-step prompt without touching the saved template.
+ * @param kind Selects the accessible names for this editor.
+ * @param prompt Current draft or generated text.
+ * @param edit Save the edited text in the owning draft.
+ * @param reset Restore the template for this draft.
+ * @returns The prompt field and its reset and copy controls.
+ */
+export function PromptEditor({kind, prompt, edit, reset}: PromptEditorProps) {
+  const isStep = kind === 'step';
   return (
     <>
-      <textarea aria-label="Roadmap prompt" value={prompt} onChange={(e) => edit(e.target.value)} />
+      <textarea
+        aria-label={isStep ? 'Step prompt' : 'Roadmap prompt'}
+        value={prompt}
+        onChange={(e) => edit(e.target.value)}
+      />
       <button className="btn btn-sm mr-2" type="button" onClick={reset}>
         Reset template
       </button>
-      <CopyButton label="Copy prompt" text={prompt} />
+      <CopyButton label={isStep ? 'Copy step prompt' : 'Copy prompt'} text={prompt} />
     </>
   );
 }
@@ -141,6 +173,7 @@ export function Draft({
           {notice && <p role="status">{notice}</p>}
           {written !== undefined && (
             <PromptEditor
+              kind="task"
               prompt={prompt}
               edit={(text) => update({prompt: {text, branch: written}})}
               reset={() => update({prompt: null})}

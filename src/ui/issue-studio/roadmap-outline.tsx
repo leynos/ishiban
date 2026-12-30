@@ -138,6 +138,7 @@ function OutlineInspector({task}: {task: Task | undefined}) {
             </a>
           </>
         )}
+        <p role="status">Full-step prompts require a structured roadmap export.</p>
       </div>
     </aside>
   );

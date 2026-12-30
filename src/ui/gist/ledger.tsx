@@ -194,7 +194,7 @@ function StepBlock({
   const expanded = isStepExpanded(controls.index, controls.expandedSteps, step);
   return (
     <section className="step-block" id={`anchor-${step.number}`}>
-      <StepMenu phaseNumber={phaseNumber} stepNumber={step.number}>
+      <StepMenu phaseNumber={phaseNumber} stepNumber={step.number} onPrepare={() => controls.jump(step.number, false)}>
         <div className="step-head">
           <button
             type="button"

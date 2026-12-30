@@ -31,7 +31,7 @@ Table 1. Workspace operations, scopes and parity tests under `tests/`.
 | GIST, Markdown and plans                         | `/api/v1/studio/roadmap`                                                                          | `studio_roadmap`, `studio_step_excerpt`, `studio_plan`                                                                         | Read a selected revision, complete step source, or task plan  | test_mcp_studio.py    |
 | Unlock ranking                                   | GIST outlook selector                                                                             | `roadmap_unlocks`                                                                                                              | Compute from supplied open prerequisites                      | test_mcp_board.py     |
 | Linked portfolio                                 | GIST portfolio and revision selectors                                                             | `roadmap_portfolio`                                                                                                            | Read linked roadmap evidence and rank verified tasks          | test_mcp_portfolio.py |
-| Prompt templates and project profiles            | `/api/v1/roadmap-prompts`                                                                         | `roadmap_prompt_bank`, `roadmap_prompt_preview`, `roadmap_prompt_save`                                                         | Read, preview and conditionally write local files             | test_mcp_studio.py    |
+| Prompt templates and project profiles            | `/api/v1/roadmap-prompts`                                                                         | `roadmap_prompt_bank`, `roadmap_prompt_preview`, `roadmap_prompt_save`                                                         | Read, preview task or step, and conditionally write files     | test_mcp_studio.py    |
 | Prompt editor and launch preview                 | Issue and roadmap Studio                                                                          | `studio.compose_issue_prompt`, `studio.compose_roadmap_prompt`, `studio.render_lody_command`                                   | Render supplied text and validate local parent selection      | test_mcp_composer.py  |
 
 ## Response contract
@@ -104,6 +104,14 @@ phase introduction and complete selected step as text. Its `repo`, `phase`,
 `step` and optional `revision` inputs use the same visible roadmap read as the
 browser. An absent or inaccessible step returns `absent`; a source without
 Markdown returns `unavailable`.
+
+For full-step templating, `roadmap_prompt_preview` and
+`studio.compose_roadmap_prompt` accept one `step` target in place of `task`.
+Both use the bounded shared renderer and return the prompt and suggested
+branch. The step input includes original Markdown and every task source block;
+the MCP client can read the selected revision with `studio_roadmap` and
+`studio_step_excerpt` first. Template bank reads and saves retain their
+existing local workspace scope.
 
 Version 1 uses object arguments and structured results. Add optional fields
 compatibly. Keep old names, required inputs, revision meanings and subscription

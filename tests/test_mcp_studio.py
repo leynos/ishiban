@@ -343,7 +343,6 @@ async def test_prompt_preview_save_workspace_and_revision_contract(
         "options": "focus: local",
     })
     assert profile["template"] == "Brief", "Save project profile selections too."
-
     await _expect_tool_error(
         tools["roadmap_prompt_save"],
         {**save, "workspaceId": "ws-2"},
@@ -371,3 +370,27 @@ async def test_prompt_preview_save_workspace_and_revision_contract(
         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "Prompt request exceeds 512 KiB.",
     )
+
+
+@pytest.mark.asyncio
+async def test_mcp_renders_full_step_with_the_shared_template_rules(
+    preview_request: dict[str, object],
+) -> None:
+    """Step previews remain read-only and use the same renderer as Falcon."""
+    _, tools = _build_tools()
+    task = preview_request.pop("task")
+    preview_request["step"] = {
+        "number": "2.2",
+        "title": "Release",
+        "question": None,
+        "phaseNumber": "2",
+        "phaseTitle": "Delivery",
+        "markdown": "## 2. Delivery\n### 2.2. Release\n- [ ] 2.2.1. Write the preview.",
+        "path": "docs/roadmap.md",
+        "tasks": [task],
+    }
+    preview_request["source"] = "{% for item in tasks %}{{ item.number }}{% endfor %}"
+    result = await tools["roadmap_prompt_preview"].invoke(preview_request)
+    assert result["prompt"] == "2.2.1\n", "Iterate step tasks."
+    assert result["branch"] == "2-2-release", "Use the step branch."
+    assert tools["roadmap_prompt_preview"].writes is False, "Preview is read-only."

@@ -92,6 +92,30 @@ _TASK = {
     "required": ["number", "text", "block", "checked", "path", "sections"],
     "additionalProperties": False,
 }
+STEP_PROMPT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "number": _STRING,
+        "title": _STRING,
+        "question": {"type": ["string", "null"]},
+        "phaseNumber": _STRING,
+        "phaseTitle": _STRING,
+        "markdown": {"type": "string"},
+        "path": _STRING,
+        "tasks": {"type": "array", "items": _TASK, "maxItems": 256},
+    },
+    "required": [
+        "number",
+        "title",
+        "question",
+        "phaseNumber",
+        "phaseTitle",
+        "markdown",
+        "path",
+        "tasks",
+    ],
+    "additionalProperties": False,
+}
 _REFERENCES = {
     "anyOf": [
         {"type": "array", "items": {"type": "string"}},
@@ -107,10 +131,12 @@ PROMPT_PREVIEW_SCHEMA: dict[str, object] = {
         "options": {"type": "string"},
         "references": _REFERENCES,
         "task": _TASK,
+        "step": STEP_PROMPT_SCHEMA,
         "template": {"type": "string"},
         "branch": {"type": "string"},
     },
-    "required": ["repo", "source", "options", "references", "task"],
+    "required": ["repo", "source", "options", "references"],
+    "oneOf": [{"required": ["task"]}, {"required": ["step"]}],
     "additionalProperties": False,
 }
 PROMPT_SAVE_SCHEMA: dict[str, object] = {

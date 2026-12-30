@@ -10,11 +10,13 @@ import type {Data} from '../gist/format';
 import {links} from '../gist/model';
 import {sampleLinks, samples} from '../gist/samples';
 import {Workspace, type PageState} from '../gist/workspace';
+import {stepPrompt} from '../gist/step-prompt';
 import type {Catalogue} from '../../studio-contracts';
 import {useRead} from '../use-studio-read';
 import type {CommandParent} from './command-parents';
 import {outline} from './roadmap';
-import {Draft, type SavedDraft} from './roadmap-draft';
+import {Draft, SourceMarkdown, type SavedDraft} from './roadmap-draft';
+import {StepDraft} from './step-draft';
 import {MarkdownOutline, type FallbackMemory} from './roadmap-outline';
 
 export interface Props {
@@ -143,6 +145,20 @@ export function Roadmap(context: Props) {
             path={document.path}
           />
         )}
+        renderStepDraft={(phase, step) => {
+          const facts = stepPrompt({phase, step, markdown: document.markdown, path: document.path});
+          if (!facts) return <p role="alert">Complete step source unavailable for this revision.</p>;
+          return (
+            <StepDraft
+              key={step.number}
+              repository={context.repository}
+              workspace={context.workspace}
+              step={facts}
+              drafts={memory.drafts}
+              suggestions={document.documents}
+            />
+          );
+        }}
       />
     </TaskActions>
   );
@@ -215,12 +231,7 @@ function SourceInfo({
           {document.path} · {document.oid.slice(0, 12)}
         </code>
       </div>
-      {document.markdown && (
-        <details>
-          <summary>Source Markdown</summary>
-          <pre className="json-pre">{document.markdown}</pre>
-        </details>
-      )}
+      {document.markdown && <SourceMarkdown label="Source Markdown" markdown={document.markdown} />}
     </>
   );
 }

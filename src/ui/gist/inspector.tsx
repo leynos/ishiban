@@ -3,7 +3,7 @@ import {HeatInspector} from './heatmap';
 import {CopyButton} from '../issue-studio/dispatch-builder';
 import {Badge, type Controls, Entries} from './ledger';
 import type {Anchor} from './format';
-import type {Link} from './model';
+import type {Index, Link} from './model';
 
 /** Keep unresolved references visible even when their target is absent. */
 function Dependencies({anchors, controls, label}: {anchors: readonly string[]; controls: Controls; label: string}) {
@@ -63,6 +63,22 @@ function Helper({node, path}: {node: Anchor; path: string}) {
     </div>
   );
 }
+/** Show a composer link only when the selected anchor has a prompt target. */
+function DraftLink({node, index}: {node: Anchor; index: Index}) {
+  if ('tasks' in node)
+    return (
+      <a className="gist-btn gist-btn--primary" href="#roadmap-draft">
+        Draft full step prompt ↓
+      </a>
+    );
+  if (index.tasks.some((task) => task.number === node.number))
+    return (
+      <a className="gist-btn gist-btn--primary" href="#roadmap-draft">
+        Draft prompt ↓
+      </a>
+    );
+  return null;
+}
 /**
  * Inspect any level without losing the selected repository.
  * @param controls Indexed task and relationship actions.
@@ -88,11 +104,7 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
             {'state' in node && <Badge status={index.status(node)} />}
           </div>
           <h2 className="insp-title">{node.title}</h2>
-          {index.tasks.some((task) => task.number === node.number) && (
-            <a className="gist-btn gist-btn--primary" href="#roadmap-draft">
-              Draft prompt ↓
-            </a>
-          )}
+          <DraftLink {...{node, index}} />
         </div>
         <HeatInspector result={controls.heatmap?.result} selected={selected} onLeave={controls.leave} />
         {index.facts(node).map((f) => (
