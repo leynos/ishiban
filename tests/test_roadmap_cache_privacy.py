@@ -8,6 +8,8 @@ import pytest
 import pytest_asyncio
 import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
+from studio_support import studio_transport
+
 from ishiban.roadmap_resolution import (
     CachedRoadmap,
     RoadmapKey,
@@ -21,8 +23,6 @@ from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_roadmap import Roadmaps
-from studio_support import studio_transport
-
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
@@ -190,18 +190,16 @@ async def test_restored_access_requires_a_fresh_roadmap(
         support.head_frame(support.SECOND_COMMIT, name=name),
         support.roadmap_frame("# New", name=name),
     )
-    revisions = (RoadmapRevision.HEAD, RoadmapRevision.RELEASE)
-    for revision in revisions:
+    for revision in _REVISIONS:
         await reader.refresh(github, name, is_forced=False, revision=revision)
-    for revision in revisions:
-        assert await reader.recent(name, revision) is not None, (
-            "Warm both private copies."
-        )
+    assert await reader.recent(name, RoadmapRevision.HEAD) is not None, "Warm HEAD."
+    # Release tags can move, so only the stored row witnesses a warm release.
+    assert _rows(name) <= await _cached(seeded), "Persist both private copies."
     await _sync_access(seeded, installed=False)
     await _sync_access(seeded, installed=True)
-    for revision in revisions:
+    for revision in _REVISIONS:
         assert await reader.recent(name, revision) is None, "Retire the previous grant."
-    assert name not in await _cached(seeded), "Purge every persisted revision."
+    assert _rows(name).isdisjoint(await _cached(seeded)), "Purge both revisions."
     current = await reader.refresh(
         github, name, is_forced=False, revision=RoadmapRevision.HEAD
     )
@@ -209,6 +207,7 @@ async def test_restored_access_requires_a_fresh_roadmap(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("revision", _REVISIONS)
 @pytest.mark.parametrize("is_hit", [True, False], ids=["lookup", "download"])
 async def test_read_cannot_outlive_its_access(
     seeded: RemoteCacheStore, revision: RoadmapRevision, *, is_hit: bool
@@ -242,7 +241,7 @@ async def test_read_cannot_outlive_its_access(
 
     with mock.patch.object(SharedPublications, "lookup", interrupted):
         result = await reader.refresh(github, name, is_forced=True, revision=revision)
-    assert name not in await _cached(seeded), "Do not republish across a purge."
+    assert _rows(name).isdisjoint(await _cached(seeded)), "Do not republish."
     assert await reader.recent(name, revision) is None, (
         "Retire every copy from the old grant."
     )
@@ -355,7 +354,7 @@ async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> Non
 @pytest.mark.asyncio
 async def test_cache_limits_distinct_exports(seeded: RemoteCacheStore) -> None:
     """Protect the newest write even when timestamps tie."""
-    publications = SharedPublications(seeded)
+    publications = SharedPublications(seeded, _NOW)
     names = [f"df12/repo-{index}" for index in range(65)]
     await replace_workspace_repositories(
         seeded,
