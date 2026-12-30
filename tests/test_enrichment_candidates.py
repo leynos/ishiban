@@ -103,6 +103,16 @@ def test_recency_candidates_skip_singletons_and_unchanged_members() -> None:
     )
 
 
+def test_archived_projection_excludes_only_that_family_member() -> None:
+    """A live catalogue cannot override a child's stored archive flag."""
+    catalogue = [_facts("root"), _facts("child", parent_session_id="root")]
+    rows = [{"sessionId": "root"}, {"sessionId": "child", "archived": True}]
+    selected = select_recency_candidates(typed_enrichment_projections(rows), catalogue)
+    assert [item.session_id for item in selected] == ["root"], (
+        "Skip the archived projection but keep its live root eligible."
+    )
+
+
 def test_recency_candidates_retry_unchecked_members_without_new_evidence() -> None:
     """An unavailable prior read leaves a member eligible even when unchanged."""
     catalogue = [

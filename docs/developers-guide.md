@@ -4369,8 +4369,14 @@ Collector callers package stored message time, private execution fence and
 message-evidence revision in `ShowReadEvidence`. Inspector callers omit it.
 
 `ishiban.activity_enrichment.CollectorEnricher` wires enrichment into the
-collector lifecycle. `enrich_session` answers one activity poll, and
-`enrich_once` runs one page of family recency. `recency_page` in
+collector lifecycle. `enrich_session` answers one activity poll. The CLI
+collector binds `shared_budget`, so `Collector._source_tasks` skips the
+`run_forever` family-recency loop. The collector cannot tell which families are
+visible and starts no autonomous family-history reads. See
+[ADR 0023](adrs/adr-0023-lody-admission.md).
+
+For collectors without that binding, the retained scheduler calls `enrich_once`
+to run one page of family recency. `recency_page` in
 `ishiban.enrichment_selection` selects typed candidates from stored
 projections. It takes an explicit start offset and returns the next one;
 `CollectorEnricher` owns rotation and advances the offset after a sweep.
@@ -4479,9 +4485,12 @@ Each endpoint still owns its response frame, member error semantics, and final
 size check. Session-show subprocess ownership remains with `SessionShowReader`.
 
 The browser no longer owns unknown-activity or family-recency request queues.
-Those reads belong to the collector and are journalled; the legacy activity and
-recency HTTP routes remain bounded on-demand interfaces. See
-[ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md).
+The collector journals activity enrichment and any recency results from the
+retained scheduler. The CLI leaves that scheduler off, so a family's recency
+can remain provisional. The legacy activity and recency HTTP routes remain
+bounded on-demand interfaces. See
+[ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) and
+[ADR 0023](adrs/adr-0023-lody-admission.md).
 
 The temporary Skylos entry for `StoredSessionRegistry.owner` has been removed.
 The owner lookup is now reachable through the session query adapter. Keep that
@@ -5547,6 +5556,9 @@ Inspect `ishiban-lody-admission/<selector-digest>/budget.json` under
 `XDG_STATE_HOME` (normally `~/.local/state`), separate from journal overrides.
 `starts` counts reservations, `rooms` counts recognized room warnings,
 `refused` counts workspace refusals and `fresh` holds expiry times in Unix
-seconds. Investigate `disabled` before resuming. After fixing permissions, with
-all workers stopped, an operator can clear that flag while preserving all
-deadlines. Never discard the file to shorten a cooldown.
+seconds. Investigate `disabled` before resuming. Correct the underlying Lody
+authentication or authorization refusal, or resolve the cause of an overflow of
+the negative-result table. A local file read error defers work without setting
+this flag. Once the cause is resolved, stop all workers before clearing only
+`disabled`. Preserve all deadlines. Never discard the file to shorten a
+cooldown.

@@ -161,6 +161,7 @@ class JsonReadOptions:
     deadline_seconds: float = 20
     allow_transport_logs: bool = False
     allow_array: bool = False
+    validate_success: cabc.Callable[[bytes], object] | None = None
 
 
 async def read_json_value(
@@ -192,7 +193,9 @@ async def read_json_value(
     if admission is None or offline:
         return await _framed(command, bounds)
     return await admission.read(
-        Lane.parse(command[1:]), lambda: _framed(command, bounds)
+        Lane.parse(command[1:]),
+        lambda: _framed(command, bounds),
+        validate_success=bounds.validate_success,
     )
 
 

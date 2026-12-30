@@ -237,13 +237,11 @@ async def collect_workspace(
 ) -> None:
     """Start all configured workers under the existing state-directory lock.
 
-    For example, a configured multi-source installation can start against its
-    saved workspace ID even when the primary observer is unavailable.
-    Direct callers own the diagnostics sink. For stderr, enter
-    ``command_diagnostics.owned_stderr_handler()`` around the call once.
-    A corrupt or foreign marker stops startup before the store opens. The
-    event log indexer and each companion start once around the supervisor run,
-    survive every source reconnect, and are reaped before the store closes.
+    For example, peers can start with a saved ID while the primary is offline.
+    Direct callers own diagnostics. For stderr, wrap the call once in
+    ``command_diagnostics.owned_stderr_handler()``. Corrupt or foreign markers
+    stop startup before the store opens. The log indexer and companions start
+    once, survive reconnects and are reaped before the store closes.
     """
     with collector_lock(directory):
         saved = workspace_console.read_marker(directory, "collect")

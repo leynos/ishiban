@@ -60,9 +60,13 @@ releases its start reservation on output and keeps following.
   as unavailable and preserve earlier associations. Offline reads during an
   observer refusal retain the existing partial-page rules.
 - Retain automation and schedule results independently. A successful
-  automation read waits 15 minutes. A schedule page waits ten minutes. Admit
-  one page per scan step, preserving the catalogue-bound checkpoint and the
-  existing complete-scan verification. Reconnect can lose in-memory page
+  automation read waits 15 minutes. Only a typed schedule page with a valid
+  continuation earns the ten-minute wait. The schedule adapter supplies
+  `JsonReadOptions.validate_success` for that check. Admission classifies
+  refusals first, then checks the page before it records freshness. Admit one
+  page per scan step, preserving the catalogue-bound checkpoint and the
+  existing complete-scan verification. A change of catalogue discards partial
+  matches even when admission defers the next page. Reconnect can lose page
   progress but cannot reset the admission deadline.
 - The CLI collector has no visible-family witness. Start zero autonomous
   recency reads. Preserve explicit owner-routed reads, revision fences and
