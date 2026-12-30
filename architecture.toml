@@ -568,6 +568,19 @@ allowed = [
 ]
 
 [[tool.hecate.groups]]
+name = "studio_pr_catalogue"
+prefixes = ["ishiban.studio_open_prs"]
+allowed = [
+  "studio_pr_catalogue",
+  "studio",
+  "studio_providers",
+  "github",
+  "ports",
+  "cache_clock",
+  "messages",
+]
+
+[[tool.hecate.groups]]
 name = "studio"
 prefixes = [
   "ishiban.studio_execplan",
@@ -580,6 +593,7 @@ allowed = [
   "studio",
   "studio_config",
   "studio_providers",
+  "studio_pr_catalogue",
   "studio_payloads",
   "roadmap_service",
   "roadmap_export",
@@ -798,6 +812,8 @@ prefixes = [
   "ishiban.mcp_composer_command",
   "ishiban.mcp_composer",
   "ishiban.mcp_composer_prompts",
+  "ishiban.mcp_composer_roadmap",
+  "ishiban.issue_codex_composer",
   "ishiban.mcp_studio_prompts",
   "ishiban.mcp_composer_support",
   "ishiban.mcp_sessions",

@@ -15,7 +15,7 @@ it('restores a draft and branch after a visit to the board', async () => {
   const user = userEvent.setup();
   render(<Application feeds={{live: idle, demo: idle}} initialMode="live" />);
   await user.click(screen.getByRole('link', {name: 'Issue → Prompt'}));
-  await screen.findByText('CodeRabbit combined prompt');
+  await screen.findByText('Combined coding plan');
   await user.type(screen.getByLabelText('Composed prompt'), ' My note.');
   await user.clear(screen.getByLabelText('Branch'));
   await user.type(screen.getByLabelText('Branch'), 'my-branch');

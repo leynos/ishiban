@@ -76,7 +76,17 @@ describe('commandParents', () => {
 function DemoComposer({parents, catalogue}: {parents: readonly CommandParent[]; catalogue?: typeof demoCatalogue}) {
   const memory = useComposerMemory(true);
   const issues = demoIssues.slice(0, 1);
-  return <IssueComposer {...{issues, parents, memory, catalogue}} workspace="ws-1" scope="ws-1" />;
+  return (
+    <IssueComposer
+      {...{issues, parents, memory, catalogue}}
+      workspace="ws-1"
+      scope="ws-1"
+      openPrs={[]}
+      arePrsCurrent={true}
+      arePrsTruncated={false}
+      refreshPrs={() => null}
+    />
+  );
 }
 /** Render the composer with one parent catalogue. */
 function composer(parents: readonly CommandParent[]) {
@@ -157,12 +167,12 @@ it('copies no branch for a child session, in the prompt or the command', async (
   const user = userEvent.setup();
   render(composer([parent]));
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
-  const branch = `Branch: ${workContext().branch.value}`;
+  const branch = `Work branch: ${workContext().branch.value}`;
   expect(prompt.value).toContain(branch);
 
   await user.selectOptions(parentSelect(), 'public');
-  expect(prompt.value).not.toContain('Branch:');
-  expect(preview()).not.toContain('Branch:');
+  expect(prompt.value).not.toContain('Work branch:');
+  expect(preview()).not.toContain('Work branch:');
 
   await user.selectOptions(parentSelect(), '');
   expect(prompt.value).toContain(branch);

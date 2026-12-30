@@ -1544,7 +1544,7 @@ members = ["ishiban/mcp_composer_command.py", "ishiban/mcp_composer_prompts.py"]
 reason = "Only imports of the shared composer validators match. Command and prompt fields have different schemas. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/mcp_sessions_ops.py::require_revision", "ishiban/mcp_studio.py::_positive_integer"]
+members = ["ishiban/mcp_sessions_ops.py::require_revision", "ishiban/mcp_studio_inputs.py::positive_integer"]
 reason = "Issue numbers start at one, whereas journal revisions include zero and have a SQLite upper bound. Keep these different domain checks separate. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1562,10 +1562,6 @@ reason = "These declarations describe independent repository, prompt and session
 [[tool.duplication_gate.allow]]
 members = ["ishiban/board_views.py::__init__", "tests/studio_support.py::__init__"]
 reason = "The exception retains a batch size while the Studio test double binds fixture state. Only the assignment shape matches. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["ishiban/enrichment_candidates.py::EnrichmentProjection", "ishiban/mcp_composer_prompts.py::_Issue"]
-reason = "These are independent record field declarations for enrichment candidates and issue input. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/mcp_sessions_details.py", "ishiban/session_history_api.py"]
@@ -1586,3 +1582,31 @@ reason = "Both decoders import the same work bounds and graph types from roadmap
 [[tool.duplication_gate.allow]]
 members = ["ishiban/mcp_portfolio.py", "ishiban/mcp_unlocks.py"]
 reason = "Only imports of the shared tool contracts and roadmap helpers match. The evidence and what-if tools have separate inputs. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/issue-studio/codex-controls.tsx::select", "src/ui/session-viewer/viewer.tsx::select"]
+reason = "These native selects validate a task verb and toggle archived session visibility respectively. Sharing them would couple unrelated state transitions. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/issue-studio/dispatch-builder.tsx::p", "src/ui/issue-studio/issue-composer.tsx::p"]
+reason = "The status paragraphs explain the starting ref and warn about an edited prompt respectively. Only the accessible HTML element is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/inspector_api.py", "ishiban/studio_github_readers.py"]
+reason = "An explicit session ID and a selected coding plan both take precedence over a fallback. The shared two-line early return has no common validation or data contract. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py", "ishiban/mcp_composer_command.py", "ishiban/mcp_composer_prompts.py", "ishiban/studio_responses.py"]
+reason = "Only an absent-value guard matches. Base PRs, command projects, cursors, key paths and cache entries have separate validation contracts. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/event_log.py::LogEntry", "ishiban/issue_codex_composer.py::Issue", "ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]
+reason = "Issue evidence, log records, cached configuration and mock reader options share field declaration syntax. Their fields have independent meanings and lifetimes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/issue_codex_composer.py", "ishiban/roadmap_documents.py", "src/ui/gist/revisions.tsx"]
+reason = "Empty issue bundles, absent YAML settings and missing repository names each return an empty string. These guards span languages and have distinct inputs. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_candidates.py::EnrichmentProjection", "ishiban/issue_codex_composer.py::CodexSettings"]
+reason = "Prompt choices and persisted session evidence have independent schemas. Only the sequence of typed fields coincides. See docs/developers-guide.md#duplication-review."

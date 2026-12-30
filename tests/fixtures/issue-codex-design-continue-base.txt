@@ -1,0 +1,31 @@
+Please load the codegraph-mcp, rust-router and hexagonal-architecture skills.
+
+Use firecrawl-mcp to fill any gaps in your knowledge about open source tooling.
+
+Please continue designing Design O'Neil's cache (#42).
+
+Resume the existing ExecPlan where available; otherwise write one with observable milestones and validation evidence.
+
+Repository: leynos/ishiban
+Work branch: existing-work
+Starting ref: feature/cache
+
+Use $github-stacks to stack this work directly on #42 (head `feature/cache`). Target `feature/cache` with the dependent PR and preserve the existing stack.
+
+Reuse the existing work branch, work and any existing PR.
+
+Use `lody session rename --title 'Design O'\''Neil'\''s cache (#42)'` to set the Lody session title.
+
+Run `echo ${LODY_SESSION_ID}` and add a link to the Lody session (`https://lody.ai/leynos/sessions/${LODY_SESSION_ID}`) in a comment on the issue.
+
+---
+
+Design this cache.
+
+---
+
+Issue: https://github.com/leynos/ishiban/issues/42
+
+---
+
+Deliver the design and its validation evidence without implementing the proposed changes.

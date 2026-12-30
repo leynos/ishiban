@@ -27,7 +27,7 @@ _ALLOWED = {
     "event_log": _RECORDS,
     "github_facts": {"dataclasses", "typing"},
     "history_time": {"datetime", "re"},
-    "issue_prompt": {"re"},
+    "issue_prompt": {"html", "re"},
     "log_wording": {"ishiban.event_log", "typing"},
     "observation": _RECORDS | {"contextlib"},
     "observation_journal": {

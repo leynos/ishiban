@@ -1,7 +1,7 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
 import {useState} from 'react';
 import type {Schema} from 'effect';
-import {useRead} from '../use-studio-read';
+import {catalogueNotice, useRead} from '../use-studio-read';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Repositories} from '../../studio-contracts';
 import {matchingSessions, repositoryParents} from './command-parents';
@@ -59,12 +59,6 @@ function inWorkspace<T extends {workspaceId: string}>(value: T | undefined, id: 
 function quotaText(remaining: number | null | undefined) {
   return remaining == null ? '' : `${String(remaining)} GraphQL points left`;
 }
-/** Keep catalogue errors independent of GitHub issue results. */
-function catalogueNotice(configs: Projection<typeof Catalogues.Type>, catalogue: typeof Catalogues.Type | undefined) {
-  if (configs.failed) return 'Lody catalogue unavailable';
-  if (configs.data && !catalogue) return 'Lody catalogue unavailable';
-  return catalogue?.errorCategory;
-}
 /** Combine independent access and catalogue notices. */
 function workspaceNotice({
   isDemo,
@@ -79,7 +73,7 @@ function workspaceNotice({
   if (isDemo) return 'Demo · illustrative data';
   return [
     repos.failed ? 'Repositories unavailable' : repos.data?.errorCategory,
-    catalogueNotice(configs, catalogue),
+    catalogueNotice(configs, catalogue, 'Lody catalogue unavailable'),
     current?.accessStatus,
     quotaText(current?.graphqlRemaining)
   ]

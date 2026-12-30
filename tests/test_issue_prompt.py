@@ -9,7 +9,10 @@ from ishiban.issue_prompt import (
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
-from ishiban.studio_github_readers import decode_graphql_comments
+from ishiban.studio_github_readers import (
+    choose_issue_agent_prompt,
+    decode_graphql_comments,
+)
 
 
 @pytest.mark.parametrize(
@@ -257,6 +260,96 @@ def test_newest_coderabbit_comment_supplies_the_prompt() -> None:
     )
     assert [row.has_combined_agent_prompt for row in rows] == [True, True, False], (
         "Never mark another author's comment as an agent prompt."
+    )
+
+
+def test_clean_body_removes_source_details_without_duplicate_plan() -> None:
+    """A combined prompt embedded in the issue body appears only once."""
+    body = (
+        "# Issue heading\n\nRequirement.\n\n"
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        "```text\nDo one thing.\n```\n</details>\n"
+    )
+    plan = extract_combined_agent_prompt(body)
+    cleaned = clean_issue_markdown(body, combined_agent_prompt=plan)
+    assert cleaned.count("Do one thing.") == 1, "Keep one copy of the plan."
+    assert "<details>" not in cleaned, "Remove source disclosure markup."
+    assert "### Detailed process\n\nDo one thing." in cleaned, "Label the plan."
+
+
+def test_issue_body_plan_is_used_only_without_a_newer_comment_plan() -> None:
+    """Prefer a qualifying separate comment, then the issue body's own plan."""
+    issue: dict[str, object] = {
+        "body": (
+            "<details><summary>Prompt to implement full plan</summary>\n"
+            "```\nBody plan.\n```\n</details>"
+        )
+    }
+    assert choose_issue_agent_prompt(issue, None) == "Body plan.", "Use body fallback."
+    assert choose_issue_agent_prompt(issue, "Comment plan.") == "Comment plan.", (
+        "Prefer a newer separate comment."
+    )
+
+
+def test_clean_body_preserves_fenced_whitespace_and_marker_text() -> None:
+    """Normalize outside fences without altering code or treating it as boilerplate."""
+    fenced = "```python\nx = 1\n\n\n## Implementation Steps\n  y = 2\n```"
+    cleaned = clean_issue_markdown(f"Intro.\n\n\n\n{fenced}\n\n\nOutside.\n")
+    assert cleaned == f"Intro.\n\n{fenced}\n\nOutside.", (
+        "Keep fenced whitespace and normalize outside it."
+    )
+
+
+def test_clean_body_omits_source_chrome_but_keeps_fallback() -> None:
+    """Discard only known control markup from a raw issue body."""
+    body = (
+        "Requirement.\n\n"
+        '<div class="js-render-enrichment-target">Rendered graph</div>\n'
+        '<div class="zeroclipboard-container">Copy control</div>\n'
+        '<div class="markdown-alert markdown-alert-tip">'
+        "For best results, initiate chat on the files or code changes."
+        "</div>\n"
+        "Fallback source stays.\n"
+    )
+    cleaned = clean_issue_markdown(body)
+    assert cleaned == "Requirement.\n\nFallback source stays.", (
+        "Remove known control chrome while retaining the source fallback."
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("<pre><code>One &amp; two.</code></pre>", "One & two."),
+        ("<pre>Plain text.</pre>", "Plain text."),
+        (
+            '<clipboard-copy value="Copy &amp; paste."></clipboard-copy>',
+            "Copy & paste.",
+        ),
+    ],
+)
+def test_combined_plan_accepts_preformatted_and_clipboard_fallback(
+    source: str, expected: str
+) -> None:
+    """Match the userscript's pre-code, pre, then clipboard fallback order."""
+    details = (
+        f"<details><summary>Prompt to implement full plan</summary>{source}</details>"
+    )
+    assert extract_combined_agent_prompt(details) == expected, (
+        "Decode preformatted text."
+    )
+
+
+def test_first_usable_combined_details_follows_source_order() -> None:
+    """An outer qualifying details block precedes its nested child in the DOM."""
+    body = (
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        "```\nOuter first.\n```\n"
+        "<details><summary>Prompt to implement full plan</summary>\n"
+        "```\nNested later.\n```\n</details>\n</details>"
+    )
+    assert extract_combined_agent_prompt(body) == "Outer first.", (
+        "Choose the first qualifying details block in source order."
     )
 
 

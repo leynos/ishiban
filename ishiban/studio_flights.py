@@ -2,11 +2,13 @@
 
 import asyncio
 import dataclasses as dc
+import functools
 import typing as typ
 
 from sqlalchemy import exc as sa_exc
 
 from ishiban.storage.remote_cache import is_cache_damage
+from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_responses import cached_outcome
 
 if typ.TYPE_CHECKING:
@@ -14,7 +16,6 @@ if typ.TYPE_CHECKING:
 
     from ishiban.diagnostics import LoggerSink
     from ishiban.storage.remote_cache import RemoteCacheStore
-    from ishiban.studio_lody import SyncOutcome
 
 
 def _observe(task: asyncio.Task[SyncOutcome]) -> None:
@@ -49,6 +50,49 @@ def log_failed_sync(
         category = "unexpected"
     if category is not None:
         logger.warning(f"{log_prefix} category={category}")
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SyncLog:
+    """Bind one Studio-owned logger to its redacted failure wording."""
+
+    logger: LoggerSink
+    prefix: str
+
+
+async def run_logged_sync(
+    flights: SyncFlights,
+    log: SyncLog,
+    key: tuple[str, str],
+    runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
+) -> SyncOutcome:
+    """Run one shared sync with redacted storage and completion diagnostics.
+
+    For example, a damaged cache raises for the caller to rebuild, while an
+    ordinary storage failure returns a stale result with its category.
+
+    Returns
+    -------
+    SyncOutcome
+        The executed or stale result.
+
+    Raises
+    ------
+    SQLAlchemyError
+        If the cache file is damaged.
+    OSError
+        For the same damage reported outside SQLAlchemy.
+    """
+    try:
+        return await flights.run(
+            key, runner, functools.partial(log_failed_sync, log.logger, log.prefix)
+        )
+    except InterruptedError:
+        log.logger.warning(f"{log.prefix} category=storage")
+    except (sa_exc.SQLAlchemyError, OSError) as error:
+        if is_cache_damage(error):
+            raise
+    return SyncOutcome(freshness="stale", error_category="storage")
 
 
 class SyncFlights:

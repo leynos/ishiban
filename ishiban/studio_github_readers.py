@@ -195,6 +195,24 @@ def decode_graphql_comments(
     return writes, cr_prompt, cr_comment_id
 
 
+def choose_issue_agent_prompt(
+    issue_node: dict[str, object], comment_prompt: str | None
+) -> str | None:
+    """Prefer the latest separate plan, falling back to the issue's own block.
+
+    Returns
+    -------
+    str or None
+        One combined plan, or None when neither source supplies one.
+    """
+    if comment_prompt is not None:
+        return comment_prompt
+    body = issue_node.get("body")
+    return issue_prompt.extract_combined_agent_prompt(
+        body if isinstance(body, str) else ""
+    )
+
+
 def _comment_facts(
     item: dict[str, object],
     extracted: str | None,

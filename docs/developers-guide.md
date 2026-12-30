@@ -2999,6 +2999,36 @@ never imports `studio_lody_decoders`, so the Lody wire format cannot reach SQL.
 
 `ishiban/issue_prompt.py` holds pure text functions for untrusted Markdown.
 
+`ishiban/issue_codex_composer.py` renders the script-default Issue-to-Codex
+instructions for MCP without I/O. The browser's
+`src/ui/issue-studio/prompt-composer.ts` implements the same pure contract;
+`tests/fixtures/issue-codex-*` are shared golden outputs. Keep the verb,
+ExecPlan, continuation, base PR, skills and bundle semantics aligned when
+changing either renderer. `ishiban/studio_open_prs.py` is the sole Studio
+reader for open PR heads. It reads at most three GitHub App REST pages of 100
+PRs and caches them for five minutes in the API worker. A full third page marks
+the list truncated. Only open same-repository heads enter the selector; forks
+cannot be used as local branch refs. A failure retains a stale list and honours
+rate-limit Retry-After with at least five minutes of backoff. The UI rejects
+selected bases from stale or replaced lists. This small catalogue is an
+ephemeral read projection, not observation evidence or journal data.
+`mcp_composer_roadmap.py` owns the separate pure roadmap preview entry point;
+`mcp_composer_prompts.py` owns issue prompts. `mcp_studio_inputs.py` validates
+shared MCP request fields, while `studio_flights.run_logged_sync` owns
+single-flight completion and redacted failure handling for Studio syncs. The
+`studio_pr_catalogue` architecture group limits its reader to the GitHub
+transport, cache clock, protocol errors and Studio response boundary. The
+validated `Issue` and `CodexSettings` records, `issue_source_body` and
+`skill_sentence` are shared by the default and legacy MCP issue recipes.
+`mcp_composer_support.shell_quote` serves both copied command operands and the
+session rename instruction. `issue_prompt._details_spans` is local to Markdown
+cleanup and extraction; it never fetches or renders a remote document.
+`StudioCheckbox` and `PromptOptions` in
+`src/ui/issue-studio/common-controls.tsx` share labelled choices and semantic
+fieldsets across Studio controls. `catalogueNotice` in
+`src/ui/use-studio-read.ts` shares refusal and freshness wording across the
+Studio catalogues after caller scope checks.
+
 - `extract_combined_agent_prompt` returns CodeRabbit's combined prompt from one
   comment, or `None` when the comment has none.
 - `clean_issue_markdown` prepares an issue body for a prompt.
