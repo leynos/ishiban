@@ -12,7 +12,7 @@ queries and stored exports, and this module imports none of them.
 import typing as typ
 
 from ishiban import diagnostics
-from ishiban.issue_prompt import clean_issue_markdown
+from ishiban.issue_prompt import choose_combined_prompt, clean_issue_markdown
 from ishiban.roadmap_picker import decode_publication, picker_fields
 
 if typ.TYPE_CHECKING:
@@ -87,6 +87,17 @@ def _shared_fields(issue: IssueRecord) -> dict[str, object]:
     }
 
 
+def _combined_prompt(issue: IssueRecord) -> str | None:
+    """Prefer a proven comment plan, then derive a body plan without storing it.
+
+    Returns
+    -------
+    str or None
+        The combined plan for this issue, if one exists in either source.
+    """
+    return choose_combined_prompt(issue.body_markdown, issue.coderabbit_prompt_markdown)
+
+
 def issue_payload(issue: IssueRecord) -> dict[str, object]:
     """Summarize one issue for the list, without the extracted prompt text.
 
@@ -95,7 +106,7 @@ def issue_payload(issue: IssueRecord) -> dict[str, object]:
     dict[str, object]
         CamelCase JSON-ready issue summary.
     """
-    has_prompt = issue.coderabbit_prompt_markdown is not None
+    has_prompt = _combined_prompt(issue) is not None
     return {**_shared_fields(issue), "hasCoderabbitPrompt": has_prompt}
 
 
@@ -108,14 +119,15 @@ def issue_detail_payload(detail: IssueDetailRecord) -> dict[str, object]:
         CamelCase JSON-ready issue detail.
     """
     issue = detail.issue
+    combined_prompt = _combined_prompt(issue)
     return {
         **_shared_fields(issue),
         "promptMarkdown": clean_issue_markdown(
             issue.body_markdown,
-            combined_agent_prompt=issue.coderabbit_prompt_markdown,
+            combined_agent_prompt=combined_prompt,
         ),
         "commentsSyncedAt": issue.comments_synced_at,
-        "coderabbitPromptMarkdown": issue.coderabbit_prompt_markdown,
+        "coderabbitPromptMarkdown": combined_prompt,
         "comments": [_comment_payload(comment) for comment in detail.comments],
     }
 

@@ -63,6 +63,7 @@ def issue_branch(issue: Issue) -> str:
     normalized = unicodedata.normalize("NFKD", issue.title)
     without_marks = "".join(c for c in normalized if not unicodedata.combining(c))
     slug = re.sub(r"[^a-z0-9]+", "-", without_marks.lower().strip()).strip("-")
+    slug = slug[:70].rstrip("-")
     return f"issue-{issue.number}-{slug or 'issue'}"
 
 

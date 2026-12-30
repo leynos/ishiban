@@ -201,6 +201,7 @@ class OpenPullRequests:
                 TimeoutError,
                 ProtocolError,
                 json.JSONDecodeError,
+                UnicodeDecodeError,
             ) as error:
                 return self._failed(repository, cached, now, error)
             self._retry_at.pop(repository, None)

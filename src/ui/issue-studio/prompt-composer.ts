@@ -68,7 +68,9 @@ export function issueBranch(issue: StudioIssueInput) {
     .toLowerCase()
     .trim()
     .replaceAll(/[^a-z0-9]+/gu, '-')
-    .replaceAll(/^-+|-+$/gu, '');
+    .replaceAll(/^-+|-+$/gu, '')
+    .slice(0, 70)
+    .replace(/-$/u, '');
   return `issue-${issue.issueNumber}-${slug || 'issue'}`;
 }
 /**

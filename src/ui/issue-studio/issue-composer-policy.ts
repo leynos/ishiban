@@ -1,6 +1,6 @@
 /** @file Keep copy safety and continuation branch choices independent of React. */
 import type {ComposerState} from './composer-memory';
-import type {BasePullRequest} from './prompt-composer';
+import {type BasePullRequest, promptBranchMismatch} from './prompt-composer';
 
 interface DraftBase {
   basePr: BasePullRequest | null;
@@ -25,24 +25,27 @@ export function hasStaleDraftBase({basePr, draft, prompt}: DraftBase) {
  * @param state Current recipe controls.
  * @param draft Manual draft, when present.
  * @param prompt Current prompt text.
- * @param hasExplicitBranch Whether the user chose a branch.
+ * @param branch Session branch, when present.
+ * @param hasExplicitBranch Whether the user supplied the branch.
  * @returns Whether the draft still describes creating a different branch.
  */
 export function hasStaleContinuation({
   state,
   draft,
   prompt,
-  hasExplicitBranch
+  hasExplicitBranch,
+  branch
 }: {
   state: ComposerState;
   draft: string | null;
   prompt: string;
   hasExplicitBranch: boolean;
+  branch: string | null;
 }) {
   if (state.recipeId !== 'codex') return false;
   if (!state.shouldContinue || draft === null) return false;
   if (/^Rename this branch\b/mu.test(prompt)) return true;
-  return !hasExplicitBranch && /^Work branch:/mu.test(prompt);
+  return promptBranchMismatch(prompt, hasExplicitBranch ? branch : null);
 }
 
 /**
@@ -74,9 +77,11 @@ export function canCopyContinuedCommand({
  * @param state Current recipe controls.
  * @param hasExplicitBranch Whether the user chose a branch.
  * @param branch Current work branch.
- * @returns Explicit branch or an empty command operand.
+ * @param basePr Verified prerequisite PR.
+ * @returns The editable branch and optional starting ref for new stacked work.
  */
-export function commandWorkBranch({
+export function commandBranches({
+  basePr,
   state,
   hasExplicitBranch,
   branch
@@ -84,10 +89,12 @@ export function commandWorkBranch({
   state: ComposerState;
   hasExplicitBranch: boolean;
   branch: string;
+  basePr: BasePullRequest | null;
 }) {
-  if (state.recipeId !== 'codex') return branch;
-  if (state.shouldContinue && !hasExplicitBranch) return '';
-  return branch;
+  const startingRef = basePr?.headRef;
+  if (state.recipeId !== 'codex' || !state.shouldContinue) return {branch, startingRef};
+  if (hasExplicitBranch) return {branch, startingRef: undefined};
+  return {branch: '', startingRef};
 }
 
 /**

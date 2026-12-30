@@ -349,3 +349,13 @@ def test_runtime_conditions_keep_transport_imports(condition: str) -> None:
     """A condition containing the guard can still run the import."""
     source = f"if {condition}:\n    import ishiban.github_transport"
     assert _roadmap_adapters(source) == {"ishiban.github_transport"}, source
+
+
+def test_open_pr_catalogue_cannot_import_studio_orchestration() -> None:
+    """The catalogue can construct responses without depending on its caller."""
+    with (_ROOT / "architecture.toml").open("rb") as policy:
+        groups = tomllib.load(policy)["tool"]["hecate"]["groups"]
+    allowed = {group["name"]: group["allowed"] for group in groups}
+    assert "studio" not in allowed["studio_pr_catalogue"], (
+        "The catalogue must not depend on the service that composes it."
+    )

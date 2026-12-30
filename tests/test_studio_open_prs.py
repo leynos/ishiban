@@ -152,6 +152,26 @@ async def test_open_prs_refusal_retains_stale_rows_and_respects_retry_after() ->
 
 
 @pytest.mark.asyncio
+async def test_invalid_utf8_retains_stale_prs_and_backs_off() -> None:
+    """Malformed provider bytes must follow the redacted protocol-failure path."""
+    catalogue, transport, _ = _subject()
+    malformed = GitHubRESTResponse(
+        status_code=200,
+        body=b"\xff",
+        etag=None,
+        rate_limit=GitHubRateLimitSnapshot(),
+    )
+    transport.get_rest.side_effect = [_response([_pr(12)]), malformed]
+    await _read(catalogue, transport, refresh=False)
+    failed = await _read(catalogue, transport, refresh=True)
+    assert failed.payload["freshness"] == "stale", "Keep the last dated page."
+    assert failed.payload["errorCategory"] == "protocol", "Redact bad bytes."
+    assert failed.payload["pullRequests"], "Retain last-known entries."
+    await _read(catalogue, transport, refresh=True)
+    assert transport.get_rest.await_count == 2, "Back off after a bad page."
+
+
+@pytest.mark.asyncio
 async def test_open_prs_cap_and_concurrent_read_share_one_catalogue() -> None:
     """Three full pages mark a partial list while concurrent callers share it."""
     catalogue, transport, _ = _subject()

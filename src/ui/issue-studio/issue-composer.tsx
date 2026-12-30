@@ -5,7 +5,7 @@ import type {CommandParent} from './command-parents';
 import {CommonControls} from './common-controls';
 import {
   canCopyContinuedCommand,
-  commandWorkBranch,
+  commandBranches,
   copyablePrompt,
   hasStaleContinuation,
   hasStaleDraftBase
@@ -126,8 +126,13 @@ function deliveryTail(template: string) {
   const tail = template.split(SECTION_BREAK).at(-1) ?? '';
   return /^(?:Following implementation|Deliver the design)/u.test(tail) ? tail : '';
 }
+interface DraftRevision {
+  draft: string;
+  oldTemplate: string;
+  newTemplate: string;
+}
 /** Replace generated delivery text while preserving any operator suffix. */
-function replaceDelivery(draft: string, oldTemplate: string, newTemplate: string) {
+function replaceDelivery({draft, oldTemplate, newTemplate}: DraftRevision) {
   const oldDelivery = deliveryTail(oldTemplate);
   const newDelivery = deliveryTail(newTemplate);
   if (oldDelivery)
@@ -135,10 +140,10 @@ function replaceDelivery(draft: string, oldTemplate: string, newTemplate: string
   return newDelivery ? `${draft}${SECTION_BREAK}${newDelivery}` : draft;
 }
 /** Replace only generated bookends, leaving issue text and operator additions alone. */
-function replaceGeneratedSections(draft: string, oldTemplate: string, newTemplate: string) {
+function replaceGeneratedSections({draft, oldTemplate, newTemplate}: DraftRevision) {
   const oldOpening = oldTemplate.split(SECTION_BREAK)[0] ?? '';
   const newOpening = newTemplate.split(SECTION_BREAK)[0] ?? '';
-  return replaceDelivery(draft.replace(oldOpening, newOpening), oldTemplate, newTemplate);
+  return replaceDelivery({draft: draft.replace(oldOpening, () => newOpening), oldTemplate, newTemplate});
 }
 /** Update known generated paragraphs in a manual draft, retaining all other edits. */
 function updateCodexDraft({
@@ -175,7 +180,7 @@ function updateCodexDraft({
   try {
     const oldTemplate = templateFor(issues, memory.state, {branch, basePr: oldBase.basePr, hasExplicitBranch});
     const newTemplate = templateFor(issues, nextState, {branch, basePr: newBase.basePr, hasExplicitBranch});
-    const revised = replaceGeneratedSections(draft, oldTemplate, newTemplate);
+    const revised = replaceGeneratedSections({draft, oldTemplate, newTemplate});
     memory.update({...change, drafts: new Map([...memory.state.drafts, [bundle, revised]])});
   } catch {
     memory.update(change);
@@ -299,7 +304,7 @@ export function IssueComposer({
   if (!issue) return <EmptyIssueSelection />;
   const branch = branches.get(bundle) ?? issueBranch(issue);
   const sessionBranch = parent.externalId ? null : branch;
-  const hasExplicitBranch = branches.has(bundle);
+  const hasExplicitBranch = Boolean(branches.get(bundle)?.trim());
   const {basePr, error: baseError} = selectedBase(memory.state, bundle, openPrs, arePrsCurrent);
   const {template, error: composeError} = composedTemplate({
     issues,
@@ -312,7 +317,8 @@ export function IssueComposer({
   const prompt = draft ?? template;
   const isDraftUnsafe =
     hasStaleDraftBase({basePr, draft, prompt}) ||
-    hasStaleContinuation({state: memory.state, draft, prompt, hasExplicitBranch});
+    hasStaleContinuation({state: memory.state, draft, prompt, hasExplicitBranch, branch: sessionBranch});
+  const command = commandBranches({state: memory.state, hasExplicitBranch, branch, basePr});
   const canCopyCommand = canCopyContinuedCommand({
     state: memory.state,
     hasExplicitBranch,
@@ -359,9 +365,8 @@ export function IssueComposer({
         parents={parents}
         parent={parent}
         setParent={setParent}
-        branch={commandWorkBranch({state: memory.state, hasExplicitBranch, branch})}
+        {...command}
         setBranch={setBranch}
-        startingRef={basePr?.headRef}
         canCopyCommand={canCopyCommand}
       />
     </>

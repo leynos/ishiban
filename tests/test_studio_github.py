@@ -4,8 +4,14 @@ import typing as typ
 
 import httpx2
 import pytest
+import sqlalchemy as sa
 from diagnostic_assertions import assert_warning_contract
-from studio_support import LEAK_MARKER, app_transport, studio_transport
+from studio_support import (
+    LEAK_MARKER,
+    altered_issue_transport,
+    app_transport,
+    studio_transport,
+)
 from test_github_pr_support import make_installation_payload
 
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
@@ -161,6 +167,59 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
             assert marker not in raw_db_bytes, (
                 "Private key material must never enter remote-cache.sqlite3."
             )
+    finally:
+        await transport.close()
+        await cache.close()
+
+
+@pytest.mark.asyncio
+async def test_body_plan_survives_detail_persistence_without_comment_provenance(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A body plan stays available while the comment-only cache field stays null."""
+    body = (
+        "Requirement.\n"
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        "```text\nBody plan.\n```\n</details>"
+    )
+    cache = RemoteCacheStore(tmp_path / "cache")
+    await cache.initialize()
+    transport = altered_issue_transport({
+        "body": body,
+        "comments": {"totalCount": 0, "nodes": []},
+    })
+    try:
+        await replace_workspace_repositories(
+            cache,
+            _WS,
+            [CachedWorkspaceRepoLink("leynos/ishiban", 1, is_private=False)],
+            _NOW,
+        )
+        sync = StudioGitHubSync(cache, transport)
+        await sync.sync_installations(_WS)
+        outcome = await sync.sync_issue_detail("leynos/ishiban", 104)
+        assert outcome.freshness == "refreshed", "Persist a body-only plan."
+        record = await read_cached_issue_detail(cache, "leynos/ishiban", 104)
+        assert record is not None, "Keep the saved detail."
+        assert record.issue.coderabbit_prompt_markdown is None, (
+            "Do not label body text as a comment plan."
+        )
+        async with cache.engine.connect() as connection:
+            provenance = await connection.scalar(
+                sa.text(
+                    "SELECT coderabbit_comment_id FROM github_issues "
+                    "WHERE repository = :repo AND issue_number = :number"
+                ),
+                {"repo": "leynos/ishiban", "number": 104},
+            )
+        assert provenance is None, "Persist no invented comment identity."
+        detail = issue_detail_payload(record)
+        assert detail["coderabbitPromptMarkdown"] == "Body plan.", (
+            "Expose the body plan to both Studio composers."
+        )
+        assert "Body plan." in str(detail["promptMarkdown"]), (
+            "Keep the body plan in the composed prompt."
+        )
     finally:
         await transport.close()
         await cache.close()

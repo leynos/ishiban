@@ -5,14 +5,12 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ishiban.issue_prompt import (
+    choose_combined_prompt,
     clean_issue_markdown,
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
-from ishiban.studio_github_readers import (
-    choose_issue_agent_prompt,
-    decode_graphql_comments,
-)
+from ishiban.studio_github_readers import decode_graphql_comments
 
 
 @pytest.mark.parametrize(
@@ -285,10 +283,12 @@ def test_issue_body_plan_is_used_only_without_a_newer_comment_plan() -> None:
             "```\nBody plan.\n```\n</details>"
         )
     }
-    assert choose_issue_agent_prompt(issue, None) == "Body plan.", "Use body fallback."
-    assert choose_issue_agent_prompt(issue, "Comment plan.") == "Comment plan.", (
-        "Prefer a newer separate comment."
+    assert choose_combined_prompt(str(issue["body"]), None) == "Body plan.", (
+        "Use body fallback."
     )
+    assert (
+        choose_combined_prompt(str(issue["body"]), "Comment plan.") == "Comment plan."
+    ), "Prefer a newer separate comment."
 
 
 def test_clean_body_preserves_fenced_whitespace_and_marker_text() -> None:
