@@ -1,6 +1,5 @@
 """Verify disposable remote-cache.sqlite3 isolation, schema constraints, and resets."""
 
-import datetime as dt
 import hashlib
 import json
 import logging
@@ -20,7 +19,6 @@ from ishiban.storage.remote_cache import (
     RemoteCacheStore,
     truncate_utf8_bytes,
 )
-from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_schema import SCHEMA_VERSION
 from ishiban.storage.store import Store
 
@@ -89,25 +87,29 @@ async def test_deleting_cache_preserves_state_and_recreates_schema(
     before_digest = _sha256(journal_db)
 
     cache = RemoteCacheStore(cache_dir)
-    await cache.initialize()
-    assert (cache_dir / REMOTE_CACHE_FILENAME).is_file(), (
-        "Remote cache file must exist in XDG_CACHE_HOME/ishiban."
-    )
-    assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
-        "Cache must record schema_version = 1."
-    )
-    await cache.close()
+    try:
+        await cache.initialize()
+        assert (cache_dir / REMOTE_CACHE_FILENAME).is_file(), (
+            "Remote cache file must exist in XDG_CACHE_HOME/ishiban."
+        )
+        assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
+            "Cache must record the current schema_version."
+        )
+    finally:
+        await cache.close()
 
     for path in list(cache_dir.glob("*")):
         path.unlink()
     cache_dir.rmdir()
 
     reopened = RemoteCacheStore(cache_dir)
-    await reopened.initialize()
-    assert await reopened.meta_value("schema_version") == str(SCHEMA_VERSION), (
-        "Reopened cache must recreate schema cleanly."
-    )
-    await reopened.close()
+    try:
+        await reopened.initialize()
+        assert await reopened.meta_value("schema_version") == str(SCHEMA_VERSION), (
+            "Reopened cache must recreate schema cleanly."
+        )
+    finally:
+        await reopened.close()
     assert _sha256(journal_db) == before_digest, (
         "Deleting remote-cache.sqlite3 must never alter observatory.sqlite3."
     )
@@ -129,7 +131,7 @@ async def test_corrupt_cache_resets_automatically_and_logs_redacted_warning(
         await cache.initialize()
     try:
         assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
-            "Corrupt cache must be recreated at schema_version = 1."
+            "Corrupt cache must be recreated at the current schema_version."
         )
     finally:
         await cache.close()
@@ -334,7 +336,12 @@ async def test_identity_change_purges_cached_private_repo_issues(
         assert stored == [str(part) for part in identity], "Bind the new identity."
         assert_warning_contract(
             caplog,
-            [("ishiban.storage.remote_cache", "Remote cache purged reason=identity")],
+            [
+                (
+                    "ishiban.storage.remote_cache",
+                    "Remote cache purged reason=identity rows=1",
+                )
+            ],
             secrets=("secret-repo", *(str(part) for part in identity)),
         )
     finally:
@@ -379,15 +386,3 @@ async def test_busy_cache_is_never_discarded(
     with pytest.raises(sqlite3.OperationalError):
         await cache.initialize()
     assert cache.db_path.read_bytes() == b"existing data", "Preserve a busy cache."
-
-
-def test_default_clock_stamps_cache_rows_in_utc() -> None:
-    """Cache timestamps keep the Z suffix that stored rows compare against."""
-    before = dt.datetime.now(dt.UTC)
-    stamp = CacheClock().now_iso()
-    after = dt.datetime.now(dt.UTC)
-
-    assert stamp.endswith("Z"), f"expected a Z suffix: {stamp!r}"
-    parsed = dt.datetime.fromisoformat(stamp)
-    assert parsed.utcoffset() == dt.timedelta(0), f"expected UTC: {stamp!r}"
-    assert before <= parsed <= after, f"expected the current time: {stamp!r}"

@@ -104,6 +104,26 @@ Report the build, operation and category to the maintainer. Compare the
 configured owner with the previous installation before restarting. Never delete
 the journal or edit bindings to make an identifier available.
 
+## Roadmap prompts
+
+**Roadmap → Prompt** is a new page at `/studio/roadmap`. It turns one task from
+a linked repository's roadmap into a prompt and a command to copy. It never
+starts a session. Existing boards and saved preferences are unaffected.
+
+The page needs two things that earlier versions did not use:
+
+- The GitHub App installation needs read access to repository contents. Without
+  it, the page reports that the roadmap is unavailable.
+- The structured view needs a `mapsplice` executable with version 2 JSON export
+  on the path of `ishiban serve`. Without one, the page shows a simpler
+  numbered outline of the same Markdown.
+
+Saved templates and project settings are Markdown files under
+`~/.config/ishiban`, or the directory given by `--config-directory`. Back them
+up with the rest of that directory. They can contain private instructions. The
+cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
+[Turn a roadmap task into a prompt](users-guide.md#turn-a-roadmap-task-into-a-prompt).
+
 ## Keep the upgraded state
 
 Treat migration as one-way. Reverse 0006 first in development. This drops live

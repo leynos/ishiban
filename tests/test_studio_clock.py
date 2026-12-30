@@ -74,3 +74,15 @@ async def test_studio_reads_github_again_only_when_due(
     cache = tmp_path / "cache"
     seen = await _issue_reads(cache, tuple(steps), rate_limited=rate_limited)
     assert seen == list(steps.values()), "Wait for the exact expiry or retry time."
+
+
+def test_default_clock_stamps_cache_rows_in_utc() -> None:
+    """Cache timestamps keep the Z suffix that stored rows compare against."""
+    before = dt.datetime.now(dt.UTC)
+    stamp = CacheClock().now_iso()
+    after = dt.datetime.now(dt.UTC)
+
+    assert stamp.endswith("Z"), f"expected a Z suffix: {stamp!r}"
+    parsed = dt.datetime.fromisoformat(stamp)
+    assert parsed.utcoffset() == dt.timedelta(0), f"expected UTC: {stamp!r}"
+    assert before <= parsed <= after, f"expected the current time: {stamp!r}"

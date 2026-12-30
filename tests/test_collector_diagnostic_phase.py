@@ -25,6 +25,7 @@ from sqlalchemy.exc import OperationalError
 from ishiban import collector as observation
 from ishiban import lody_source
 from ishiban.collector import CollectorOptions
+from ishiban.collector_health import SourceHealth
 from ishiban.observation import CataloguePage as Catalogue
 from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.observation import ProtocolError
@@ -237,8 +238,19 @@ async def test_diagnostic_after_reconciliation_reports_following(
 ) -> None:
     """A diagnostic after the first reconciliation reports following."""
     stdout, catalogue = _ready_with_background(monkeypatch)
+    # The store reports ``following`` just before the collector changes phase. A
+    # diagnostic sent between the two is correctly discarded as stale.
+    promoted = asyncio.Event()
+    promote = SourceHealth.promote
+
+    def signal_promotion(health: SourceHealth) -> None:
+        """Change phase, then release the test."""
+        promote(health)
+        promoted.set()
+
+    monkeypatch.setattr(SourceHealth, "promote", signal_promotion)
     async with _following(tmp_path, monkeypatch, stdout, catalogue) as store:
-        await _wait_for_health_state(store, "following")
+        await asyncio.wait_for(promoted.wait(), timeout=2)
         stdout.feed_data(_diagnostic())
         snapshot = await _wait_for_headline(store, "following")
         assert snapshot["collector"]["state"] == "following", (

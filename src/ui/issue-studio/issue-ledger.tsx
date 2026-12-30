@@ -3,7 +3,7 @@ import {useEffect, useRef, useState} from 'react';
 import type {SnapshotSchema} from '../../contracts';
 import {type Catalogues, Detail, Issues, readStudio, type Issue} from '../../studio-contracts';
 import {useRead} from '../use-studio-read';
-import {commandParents} from './command-parents';
+import {repositoryParents} from './command-parents';
 import type {ComposerMemory} from './composer-memory';
 import {IssueComposer} from './issue-composer';
 import {demoIssues} from './issue-studio-demo';
@@ -106,14 +106,6 @@ function useIssues(scope: IssueScope) {
   const rows = results ?? [];
   const status = issueStatus(frame, list?.failed, results);
   return {rows, status, loading: enabled && !list};
-}
-/** Exclude archived sessions from repository activity and the parent selector. */
-function matchingSessions(snapshot: LedgerProps['snapshot'], repository: string) {
-  return snapshot?.sessions.filter((item) => !item.archived && !item.removed && item.repoFullName === repository) ?? [];
-}
-/** Offer no parents until a snapshot proves their upstream identities. */
-function parentChoices(snapshot: LedgerProps['snapshot'], repository: string) {
-  return snapshot ? commandParents(matchingSessions(snapshot, repository), snapshot) : [];
 }
 /** Gather searchable issue fields once for consistent case-insensitive matching. */
 function issueSearchText(item: Issue): string {
@@ -222,7 +214,7 @@ export function Ledger({repository, isDemo, refresh, catalogue, snapshot, worksp
           issues={bundle}
           workspace={catalogue?.workspaceId ?? workspaceSlug}
           catalogue={catalogue}
-          parents={parentChoices(snapshot, repository)}
+          parents={repositoryParents(snapshot, repository)}
           scope={workspaceSlug}
           memory={memory}
         />

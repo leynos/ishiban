@@ -9,8 +9,10 @@ import pytest
 from sqlalchemy import event
 from studio_support import linked_reader, studio_service
 
+from ishiban.roadmap_resolution import RoadmapKey
 from ishiban.storage.remote_cache import REMOTE_CACHE_FILENAME, RemoteCacheStore
 from ishiban.storage.remote_cache_clock import CacheClock
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -89,9 +91,13 @@ async def test_every_studio_write_reserves_the_writer(tmp_path: pathlib.Path) ->
     event.listen(engine, "before_cursor_execute", record)
     try:
         await service.get_issues(repository="leynos/ishiban", force_refresh=True)
+        key = RoadmapKey("leynos/ishiban", "1" * 40, "a" * 64)
+        await SharedPublications(service.cache).save(key, None)
     finally:
         event.remove(engine, "before_cursor_execute", record)
         await service.close()
-    assert writes, "Fill the cache."
+    assert any("roadmap_exports" in statement for _, statement in writes), (
+        "Fill the cache."
+    )
     late = {statement for mode, statement in writes if mode != "BEGIN IMMEDIATE"}
     assert not late, "Reserve the writer before the first statement."

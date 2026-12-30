@@ -7,6 +7,7 @@ without advancing the cursor.
 
 import asyncio
 import dataclasses as dc
+import os
 import typing as typ
 
 import falcon
@@ -43,6 +44,8 @@ from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResourc
 from ishiban.lazy_activity import LazyActivity
 from ishiban.lody_links import is_native_linkable
 from ishiban.pull_request_details import PullRequestTitles
+from ishiban.roadmap_files import BankFiles
+from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
@@ -51,6 +54,7 @@ from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.session_queries import session_queries
 from ishiban.studio_api import mount_studio
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
+from ishiban.xdg_paths import resolve_config_path
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -283,6 +287,16 @@ def _mount_pull_requests(
     app.add_route("/api/v1/session-pull-requests", resource)
 
 
+def _mount_prompts(app: asgi.App, cfg: AppConfig, workspace_id: str) -> None:
+    """Serve portable prompt files from the operator's configuration root."""
+    try:
+        bank = BankFiles(resolve_config_path(cfg.config_directory, environ=os.environ))
+    except ValueError:
+        # Prompt requests report the missing directory. The board needs none.
+        bank = None
+    app.add_route("/api/v1/roadmap-prompts", RoadmapPrompts(bank, workspace_id))
+
+
 def _mount_board(
     app: asgi.App, store: Store, board: BoardPresentation, cfg: AppConfig
 ) -> None:
@@ -348,6 +362,7 @@ def create_app(
         ),
     )
     _mount_pull_requests(app, store, github)
+    _mount_prompts(app, cfg, store.workspace_id)
     mount_studio(app, studio)
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())

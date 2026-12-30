@@ -1,0 +1,318 @@
+/* Scoped to the GIST page, adapted from the Studio reference. */
+.gist {
+  --paper: #f1eee5;
+  --sheet: #faf9f4;
+  --ledger: #eae9df;
+  --header-tint: #e5e6dc;
+  --ink: #17201c;
+  --pine: #173f35;
+  --pine-hover: #1f5346;
+  --oxide: #8a302f;
+  --line: #b3b7aa;
+  --line-soft: #d4d7cb;
+  --muted: #59635b;
+  --sage: #dce5da;
+  --sage-border: #71816f;
+  --amber: #f0dfbb;
+  --amber-ink: #694614;
+  --amber-border: #9b742c;
+  --blue: #d9e3e7;
+  --blue-ink: #304c5b;
+  --blue-border: #748a96;
+  --font-display: Georgia, "Times New Roman", serif;
+  --font-mono: "Courier New", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px / 1.48 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--oxide);
+    outline-offset: 2px;
+  }
+
+  .mono {
+    font-family: var(--font-mono);
+  }
+
+  .eyebrow {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .eyebrow--oxide {
+    color: var(--oxide);
+  }
+
+  .eyebrow--pine {
+    color: var(--pine);
+  }
+  .obs-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 22px 14px;
+    border-bottom: 1px solid var(--ink);
+    background: var(--paper);
+  }
+
+  .obs-heading h1 {
+    margin: 4px 0 4px;
+    font: italic 30px / 1.1 var(--font-display);
+    letter-spacing: -0.9px;
+  }
+
+  .obs-heading p {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .obs-edition {
+    text-align: right;
+    font: 10px / 1.65 var(--font-mono);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  /* Shared Buttons, Inputs, Tags, Badges */
+  .gist-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 11px;
+    min-height: 30px;
+    border: 1px solid #7e887d;
+    background: var(--sheet);
+    color: var(--ink);
+    font-size: 12px;
+    cursor: pointer;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+
+  .gist-btn:hover:not(:disabled) {
+    background: #e4e7dd;
+  }
+
+  .gist-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .gist-btn--primary {
+    background: var(--pine);
+    border-color: var(--pine);
+    color: var(--sheet);
+  }
+
+  .gist-btn--primary:hover:not(:disabled) {
+    background: var(--pine-hover);
+  }
+
+  .gist-btn--sm {
+    min-height: 24px;
+    padding: 3px 8px;
+    font-size: 11px;
+  }
+
+  .gist-btn--active {
+    background: var(--pine);
+    border-color: var(--pine);
+    color: var(--sheet);
+  }
+
+  .field-input,
+  .field-select,
+  .field-textarea {
+    width: 100%;
+    border: 1px solid #7e887d;
+    background: var(--sheet);
+    padding: 6px 8px;
+    font-size: 12px;
+  }
+
+  .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 6px;
+    border: 1px solid var(--sage-border);
+    background: var(--sage);
+    color: var(--pine);
+    font: 10px / 1.2 var(--font-mono);
+    white-space: nowrap;
+  }
+
+  .tag--running {
+    background: var(--pine);
+    border-color: var(--pine);
+    color: var(--sheet);
+  }
+
+  .tag--amber {
+    background: var(--amber);
+    border-color: var(--amber-border);
+    color: var(--amber-ink);
+  }
+
+  .tag--blue {
+    background: var(--blue);
+    border-color: var(--blue-border);
+    color: var(--blue-ink);
+  }
+
+  .tag--oxide {
+    background: color-mix(in oklab, var(--oxide) 12%, var(--sheet));
+    border-color: var(--oxide);
+    color: var(--oxide);
+  }
+
+  .seg-group {
+    display: inline-flex;
+  }
+
+  .seg-group .gist-btn + .gist-btn {
+    border-left: 0;
+  }
+
+  /* Three-pane workspace shell */
+  .studio-shell {
+    display: grid;
+    grid-template-columns: 272px minmax(0, 1fr) 310px;
+    min-height: calc(100vh - 152px);
+  }
+
+  .studio-rail {
+    background: var(--ledger);
+    border-right: 1px solid var(--ink);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .studio-inspector {
+    background: var(--ledger);
+    border-left: 1px solid var(--ink);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .studio-main {
+    background: var(--sheet);
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .pane-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 14px;
+    background: var(--header-tint);
+    border-bottom: 1px solid var(--line);
+    font: 10px / 1.2 var(--font-mono);
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .pane-scroll {
+    overflow-y: auto;
+    flex: 1 1 auto;
+  }
+
+  /* CLI Preview Box */
+  .cli-box {
+    background: #1b2420;
+    color: #e9eee6;
+    border: 1px solid var(--ink);
+    padding: 10px 12px;
+    font: 11px / 1.55 var(--font-mono);
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .cli-box .cli-cmd {
+    color: #9ed4b8;
+    font-weight: 700;
+  }
+
+  .cli-box .cli-flag {
+    color: #f0dfbb;
+  }
+
+  .cli-box .cli-val {
+    color: #d9e3e7;
+  }
+
+  /* Footer */
+  .obs-foot {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 18px;
+    border-top: 1px solid var(--ink);
+    background: var(--header-tint);
+    font: 10px / 1.3 var(--font-mono);
+    color: var(--muted);
+    flex-wrap: wrap;
+  }
+
+  .obs-foot strong {
+    color: var(--pine);
+    font-weight: 700;
+  }
+
+  @media (max-width: 1160px) {
+    .studio-shell {
+      grid-template-columns: 240px minmax(0, 1fr);
+    }
+
+    .studio-inspector {
+      grid-column: 1 / -1;
+      border-left: 0;
+      border-top: 1px solid var(--ink);
+    }
+  }
+
+  @media (max-width: 780px) {
+    .studio-shell {
+      grid-template-columns: 1fr;
+    }
+
+    .studio-rail {
+      border-right: 0;
+      border-bottom: 1px solid var(--ink);
+    }
+
+    .obs-heading {
+      flex-direction: column;
+      align-items: flex-start;
+    }
+
+    .obs-edition {
+      text-align: left;
+    }
+  }
+}

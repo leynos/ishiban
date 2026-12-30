@@ -3,42 +3,29 @@ import {describe, expect, it} from 'bun:test';
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {Session} from '../src/contracts';
-import {createDemoSnapshot} from '../src/demo';
-import {commandParents, type CommandParent} from '../src/ui/issue-studio/command-parents';
+import {commandParents, matchingSessions, type CommandParent} from '../src/ui/issue-studio/command-parents';
 import {demoCatalogue, demoIssues} from '../src/ui/issue-studio/issue-studio-demo';
 import {useComposerMemory} from '../src/ui/issue-studio/composer-memory';
 import {IssueComposer} from '../src/ui/issue-studio/issue-composer';
 import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {
+  boardWith,
+  expectOriginalParent,
+  original,
+  owned,
+  parentSelect,
+  peer,
+  preview,
+  scope
+} from './command-parent-support';
 import {StudioPage} from './studio-page';
 
 resetStudioAfterEach();
 
-const snapshot = createDemoSnapshot();
-const scope = {workspaceId: 'ws-1', workspaceSlug: 'leynos'};
-/** Build a session as the board publishes it for the original provider. */
-function owned(overrides: Partial<Session>): Session {
-  const [sample] = snapshot.sessions;
-  if (!sample) throw new Error('The demo board needs a session');
-  return {
-    ...sample,
-    source: 'metadata',
-    archived: false,
-    removed: false,
-    repoFullName: 'leynos/ishiban',
-    providerInstance: 'lody-default',
-    isPrimarySource: true,
-    supportedActions: ['open'],
-    navigation: {kind: 'lody-web', workspace: 'leynos', externalId: 'shared'},
-    ...overrides
-  };
+/** Publish a native child for one upstream workspace. */
+function native(workspace: string) {
+  return owned({navigation: {kind: 'lody-native', workspace, externalId: 'native-child'}});
 }
-const original = owned({sessionId: 'shared', title: 'Original'});
-const peer = owned({
-  sessionId: 'opaque-peer',
-  title: 'Peer',
-  providerInstance: `source:${'a'.repeat(64)}`,
-  isPrimarySource: false
-});
 
 describe('commandParents', () => {
   it('separates two providers sharing a repository and external ID', () => {
@@ -53,8 +40,6 @@ describe('commandParents', () => {
   });
 
   it('accepts a native route only for the command workspace', () => {
-    const native = (workspace: string) =>
-      owned({navigation: {kind: 'lody-native', workspace, externalId: 'native-child'}});
     expect(commandParents([native('ws-1')], {workspaceId: 'ws-1'})).toHaveLength(1);
     expect(commandParents([native('leynos')], scope)).toEqual([]);
   });
@@ -87,15 +72,6 @@ describe('commandParents', () => {
   });
 });
 
-/** Read the preview text exactly as the operator would copy it. */
-function preview() {
-  return screen.getByText(/^lody session create/).textContent;
-}
-/** Find the control that owns the parent choice. */
-function parentSelect() {
-  return screen.getByLabelText<HTMLSelectElement>('Parent session');
-}
-
 /** Compose the first demo issue against the current parent and Lody catalogues. */
 function DemoComposer({parents, catalogue}: {parents: readonly CommandParent[]; catalogue?: typeof demoCatalogue}) {
   const memory = useComposerMemory(true);
@@ -107,16 +83,12 @@ function composer(parents: readonly CommandParent[]) {
   return <DemoComposer parents={parents} />;
 }
 /** Find the controls that a chosen parent takes over. */
-function projectSelect() {
-  return screen.getByLabelText<HTMLSelectElement>('Project');
-}
-/** Find the local worktree toggle. */
-function worktreeToggle() {
-  return screen.getByLabelText<HTMLInputElement>('Local worktree');
-}
-/** Find the shared branch field. */
-function branchField() {
-  return screen.getByLabelText<HTMLInputElement>('Branch');
+function workContext() {
+  return {
+    project: screen.getByLabelText<HTMLSelectElement>('Project'),
+    worktree: screen.getByLabelText<HTMLInputElement>('Local worktree'),
+    branch: screen.getByLabelText<HTMLInputElement>('Branch')
+  };
 }
 
 it('forgets a parent that leaves the catalogue until it is chosen again', async () => {
@@ -135,16 +107,18 @@ it('forgets a parent that leaves the catalogue until it is chosen again', async 
 });
 
 it('offers only proven parents from the live snapshot and never runs the command', async () => {
-  const fetchSpy = installStudioFetchMock({
-    snapshot: {...snapshot, ...scope, sessions: [peer, owned({sessionId: 'public', title: 'Original'})]}
-  });
+  const active = owned({sessionId: 'public', title: 'Original'});
+  const snapshot = boardWith([
+    peer,
+    active,
+    owned({sessionId: 'archived', title: 'Archived', archived: true}),
+    owned({sessionId: 'removed', title: 'Removed', removed: true})
+  ]);
+  expect(matchingSessions(snapshot, 'leynos/ishiban')).toEqual([peer, active]);
+  const fetchSpy = installStudioFetchMock({snapshot});
   render(<StudioPage isDemo={false} />);
-  await screen.findByRole('option', {name: 'Original'});
-  expect(screen.queryByRole('option', {name: 'Peer'})).toBeNull();
-  await userEvent.setup().selectOptions(parentSelect(), 'public');
-  const command = preview();
-  expect(command).toContain("--parent 'shared'");
-  expect(command).not.toContain('opaque-peer');
+  await expectOriginalParent();
+  expect([...parentSelect().options].map(({value}) => value)).toEqual(['', 'public']);
   for (const [, init] of fetchSpy.mock.calls) expect([undefined, 'GET']).toContain(init?.method);
 });
 
@@ -152,12 +126,12 @@ it('disables project, worktree and branch while a parent is chosen, then restore
   const parent: CommandParent = {sessionId: 'public', externalId: 'upstream', title: 'Original'};
   const user = userEvent.setup();
   render(<DemoComposer parents={[parent]} catalogue={demoCatalogue} />);
-  await user.selectOptions(projectSelect(), 'paper');
-  await user.clear(branchField());
-  await user.type(branchField(), 'feature-x');
+  await user.selectOptions(workContext().project, 'paper');
+  await user.clear(workContext().branch);
+  await user.type(workContext().branch, 'feature-x');
 
   await user.selectOptions(parentSelect(), 'public');
-  const [project, worktree, branch] = [projectSelect(), worktreeToggle(), branchField()];
+  const {project, worktree, branch} = workContext();
   const note = screen.getByText("A child session reuses its parent's project and branch.");
   expect([project.disabled, worktree.disabled, branch.disabled]).toEqual([true, true, true]);
   for (const control of [project, worktree, branch]) {
@@ -183,7 +157,7 @@ it('copies no branch for a child session, in the prompt or the command', async (
   const user = userEvent.setup();
   render(composer([parent]));
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
-  const branch = `Branch: ${branchField().value}`;
+  const branch = `Branch: ${workContext().branch.value}`;
   expect(prompt.value).toContain(branch);
 
   await user.selectOptions(parentSelect(), 'public');
@@ -207,8 +181,8 @@ it('warns when a manual draft names a branch that a child session will not use',
 it.each(['', '   '])('omits a cleared branch %j from both generated outputs', async (value) => {
   const user = userEvent.setup();
   render(composer([]));
-  await user.clear(branchField());
-  if (value) await user.type(branchField(), value);
+  await user.clear(workContext().branch);
+  if (value) await user.type(workContext().branch, value);
   const command = preview();
   expect(command).not.toContain('--branch');
   expect(command).not.toContain('Branch:');
@@ -220,7 +194,7 @@ it('keeps a manual branch instruction and warns when the command branch is clear
   const prompt = screen.getByLabelText<HTMLTextAreaElement>('Composed prompt');
   await user.type(prompt, ' More.');
   const draft = prompt.value;
-  await user.clear(branchField());
+  await user.clear(workContext().branch);
   expect(prompt.value).toBe(draft);
   expect(preview()).not.toContain('--branch');
   expect(screen.getByText(/command specifies no branch/).getAttribute('role')).toBe('status');

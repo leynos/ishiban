@@ -6,6 +6,7 @@ keys, automatic corruption recovery, ``github_app_id`` binding, and bounded
 LRU issue eviction while leaving ``$XDG_STATE_HOME/ishiban`` untouched.
 """
 
+import contextlib
 import dataclasses as dc
 import logging
 import sqlite3
@@ -17,11 +18,11 @@ from sqlalchemy.exc import DatabaseError
 
 from ishiban.storage.database import create_engine
 from ishiban.storage.remote_cache_clock import CacheClock
+from ishiban.storage.remote_cache_privacy import RoadmapAccess, purge_all_text
 from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
 from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
-    import contextlib
     import pathlib
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -41,7 +42,6 @@ _WRITE_META = sa.text(
     "value = excluded.value, updated_at = excluded.updated_at"
 )
 _FORGET_GITHUB = (
-    sa.text("DELETE FROM github_issues"),
     sa.text(
         "UPDATE github_repositories "
         "SET installation_id = NULL, access_status = 'not_installed'"
@@ -150,6 +150,7 @@ class RemoteCacheStore:
         self.cache_directory = cache_directory
         self.db_path = cache_directory / REMOTE_CACHE_FILENAME
         self.max_cached_issues = max_cached_issues
+        self.roadmap_access = RoadmapAccess()
         self.clock = clock or CacheClock()
         self._engine: AsyncEngine | None = None
 
@@ -209,6 +210,7 @@ class RemoteCacheStore:
                 raise
             await self.discard()
             await self._open_and_apply_schema()
+        self.roadmap_access.finish_reset()
 
     async def _open_and_apply_schema(self) -> None:
         """Open the engine, verify ``schema_version``, and apply STRICT DDL.
@@ -249,6 +251,7 @@ class RemoteCacheStore:
 
     async def discard(self) -> None:
         """Close and delete a damaged cache, for ``initialize`` to recreate."""
+        self.roadmap_access.begin_reset()
         await self.close()
         _remove_database_files(self.db_path)
         LOGGER.warning("Remote cache reset category=storage")
@@ -283,19 +286,22 @@ class RemoteCacheStore:
             ``True`` when a different App or host triggered a purge.
         """
         identity = {"github_app_id": str(app_id), "github_host": api_base_url}
-        async with self.write() as conn:
+        purged = 0
+        async with contextlib.AsyncExitStack() as purges, self.write() as conn:
             stored = {
                 key: await conn.scalar(_READ_META, {"key": key}) for key in identity
             }
             is_changed = stored["github_app_id"] is not None and stored != identity
             if is_changed:
+                self.roadmap_access.purging(purges)
+                purged = await purge_all_text(conn)
                 for statement in _FORGET_GITHUB:
                     await conn.execute(statement)
             now = self.clock.now_iso()
             for key, value in identity.items():
                 await conn.execute(_WRITE_META, {"key": key, "val": value, "now": now})
         if is_changed:
-            LOGGER.warning("Remote cache purged reason=identity")
+            LOGGER.warning("Remote cache purged reason=identity rows=%d", purged)
         return is_changed
 
     async def read_watermark(

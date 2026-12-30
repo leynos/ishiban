@@ -148,6 +148,7 @@ allowed = [
   "database",
   "background",
   "studio_rows",
+  "roadmap_facts",
 ]
 
 [[tool.hecate.groups]]
@@ -341,6 +342,7 @@ allowed = [
   "github",
   "lody",
   "export",
+  "prompt_files",
   "studio",
 ]
 
@@ -352,11 +354,47 @@ prefixes = [
 ]
 allowed = ["studio_rows", "policy", "domain", "ports", "messages", "codec"]
 
+# Roadmap and prompt decisions take plain values. They import no adapter.
+[[tool.hecate.groups]]
+name = "roadmap_facts"
+prefixes = [
+  "ishiban.roadmap_context",
+  "ishiban.roadmap_examples",
+  "ishiban.roadmap_profile",
+  "ishiban.roadmap_resolution",
+]
+allowed = ["roadmap_facts", "codec"]
+
+# Only prompt rendering and its endpoint use these engines.
+[[tool.hecate.groups]]
+name = "templates"
+prefixes = ["jinja2", "yaml"]
+allowed = ["templates"]
+
+[[tool.hecate.groups]]
+name = "prompt_rendering"
+prefixes = ["ishiban.roadmap_documents", "ishiban.roadmap_render"]
+allowed = ["prompt_rendering", "roadmap_facts", "templates", "codec"]
+
+# The bank depends on a storage port. Only composition names the files.
+[[tool.hecate.groups]]
+name = "prompt_bank"
+prefixes = ["ishiban.roadmap_bank"]
+allowed = ["prompt_bank", "prompt_rendering", "roadmap_facts", "codec"]
+
+[[tool.hecate.groups]]
+name = "prompt_files"
+prefixes = ["ishiban.roadmap_files"]
+allowed = ["prompt_files", "roadmap_facts"]
+
 [[tool.hecate.groups]]
 name = "studio"
 prefixes = [
   "ishiban.issue_prompt",
+  "ishiban.roadmap_exporter",
+  "ishiban.roadmap_prompt_api",
   "ishiban.studio_api",
+  "ishiban.studio_config",
   "ishiban.studio_flights",
   "ishiban.studio_github",
   "ishiban.studio_github_detail",
@@ -367,11 +405,18 @@ prefixes = [
   "ishiban.studio_lody_sync",
   "ishiban.studio_recovery",
   "ishiban.studio_responses",
+  "ishiban.studio_roadmap",
+  "ishiban.studio_roadmap_github",
+  "ishiban.studio_roadmap_results",
   "ishiban.studio_service",
 ]
 allowed = [
   "studio",
   "studio_rows",
+  "roadmap_facts",
+  "prompt_rendering",
+  "prompt_bank",
+  "templates",
   "policy",
   "domain",
   "ports",

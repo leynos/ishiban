@@ -65,3 +65,27 @@ export function commandParents(sessions: readonly Session[], scope: Scope): Comm
     return isCommandOperand(externalId) ? [{sessionId: session.sessionId, externalId, title: session.title}] : [];
   });
 }
+
+/**
+ * Exclude archived sessions from repository activity and the parent selector.
+ * @param snapshot Board frame for this workspace, once available.
+ * @param repository Selected GitHub repository.
+ * @returns Active sessions of every provider. Being listed grants no permission to name one as a parent.
+ */
+export function matchingSessions(snapshot: Snapshot | undefined, repository: string): Session[] {
+  // GitHub names ignore case. The Studio normalizes them, but a session keeps the provider's spelling.
+  const name = repository.toLowerCase();
+  const isMatch = ({archived, removed, repoFullName}: Session) =>
+    !archived && !removed && repoFullName?.toLowerCase() === name;
+  return snapshot?.sessions.filter(isMatch) ?? [];
+}
+
+/**
+ * Offer no parents until a snapshot proves their upstream identities.
+ * @param snapshot Board frame for this workspace, once available.
+ * @param repository Selected GitHub repository.
+ * @returns Parents that a command for this repository may name.
+ */
+export function repositoryParents(snapshot: Snapshot | undefined, repository: string): CommandParent[] {
+  return snapshot ? commandParents(matchingSessions(snapshot, repository), snapshot) : [];
+}

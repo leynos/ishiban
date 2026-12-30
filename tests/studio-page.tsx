@@ -4,9 +4,10 @@ import {useComposerMemory} from '../src/ui/issue-studio/composer-memory';
 
 /**
  * Render Studio with edits that last until the test unmounts this component.
+ * @param roadmap Whether to show the roadmap page in place of the issues.
  * @param isDemo Data mode to show.
  * @returns The Studio page for the leynos workspace.
  */
-export function StudioPage({isDemo}: {isDemo: boolean}) {
-  return <IssueStudio isDemo={isDemo} memory={useComposerMemory(isDemo)} workspaceSlug="leynos" />;
+export function StudioPage({roadmap = false, isDemo}: {roadmap?: boolean; isDemo: boolean}) {
+  return <IssueStudio roadmap={roadmap} isDemo={isDemo} memory={useComposerMemory(isDemo)} workspaceSlug="leynos" />;
 }

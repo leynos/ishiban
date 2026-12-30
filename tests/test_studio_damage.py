@@ -159,6 +159,7 @@ async def test_rebuild_releases_a_request_that_waits_for_a_sync(
     service = studio_service(tmp_path / "cache", reader)
     started = asyncio.Event()
 
+    blocked: list[bool] = []
     finish = reader.sync_workspace_repositories
 
     async def _hang_once(cache: RemoteCacheStore, ws: str, slug: str) -> SyncOutcome:
@@ -171,7 +172,11 @@ async def test_rebuild_releases_a_request_that_waits_for_a_sync(
         """
         if not started.is_set():
             started.set()
-            await asyncio.Event().wait()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                pending = cache.roadmap_access.begin_roadmap_read(_REPO)
+                blocked.append(pending.is_revoked)
         return await finish(cache, ws, slug)
 
     try:
@@ -181,6 +186,7 @@ async def test_rebuild_releases_a_request_that_waits_for_a_sync(
             await started.wait()
             await service.rebuild_cache(service.cache.engine)
             reply = await waiting
+        assert blocked == [True], "Stop reads before draining syncs."
         assert reply.payload["errorCategory"] is None, "Read again from the start."
         assert reply.payload["repositories"], "Fill the new cache."
     finally:
