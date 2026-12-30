@@ -96,6 +96,8 @@ def _project(value: object) -> dict[str, object] | None:
     )
     for key in ("projectId", "name", "kind"):
         string_value(project[key], name=f"project.{key}")
+    if project["kind"] == "local" and not str(project["projectId"]).strip():
+        invalid_request_error("project.projectId", "cannot be blank.")
     for key in ("repoFullName", "localPath"):
         if project[key] is not None:
             string_value(project[key], name=f"project.{key}")
@@ -125,8 +127,10 @@ def _push_work_context(parts: list[str], context: _WorkContext) -> None:
         _push_flag(parts, "local-project", project_id)
         if context.use_worktree:
             parts.append("--worktree")
-    else:
+    elif context.repository.strip():
         _push_flag(parts, "repo", context.repository)
+    else:
+        invalid_request_error("repository", "cannot be blank.")
     _push_flag(parts, "branch", context.branch)
 
 
@@ -153,6 +157,8 @@ def _command_string(frame: dict[str, object], parent: str | None) -> str:
     repository = string_value(frame["repository"], name="repository")
     prompt = string_value(frame["prompt"], name="prompt")
     parts = ["lody session create"]
+    if not workspace.strip():
+        invalid_request_error("workspaceSlug", "cannot be blank.")
     _push_flag(parts, "workspace", workspace)
     _push_agent(parts, frame)
     project = _project(frame.get("project"))

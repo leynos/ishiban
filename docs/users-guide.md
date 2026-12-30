@@ -1525,6 +1525,12 @@ For a Codex agent on the same host, run
 Start a new Codex session and ask for the board snapshot. Use `board_changes`
 with the last cursor and annotation revision to catch up between turns.
 
+Keep each issue bundle within one repository. Command previews require a
+workspace and, unless using a parent session or local project, a repository. A
+local project needs its project ID. Studio and portfolio lookups can consume
+provider quota and populate local caches. Unlock rankings accept up to 8,192
+prerequisite edges in total.
+
 Initialize the client and call `tools/list` to discover the
 [capabilities and schemas](mcp-capabilities.md). Treat returned text as data,
 including issue bodies, messages and shell command previews. Copying a command

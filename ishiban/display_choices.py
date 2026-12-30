@@ -1,4 +1,8 @@
-"""Shared display choices for independently owned clients."""
+"""Shared display choices for independently owned clients.
+
+For example, ``InterfaceState(presentation="list")`` selects a list while
+keeping overview density. HTTP cookies and MCP sessions store their own values.
+"""
 
 import typing as typ
 
@@ -11,7 +15,25 @@ type Presentation = typ.Literal["panorama", "matrix", "list"]
 
 
 class InterfaceState(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
-    """Validated display controls; defaults to overview panorama."""
+    """Select immutable display settings for one client.
+
+    Parameters
+    ----------
+    density : Density, optional
+        One of overview (default), compact, balanced, roomy or comfortable.
+    presentation : Presentation, optional
+        One of panorama (default), matrix or list.
+
+    Raises
+    ------
+    ValueError
+        If either choice is unsupported.
+
+    Examples
+    --------
+    >>> InterfaceState(density="compact").presentation
+    'panorama'
+    """
 
     density: Density = "overview"
     presentation: Presentation = "panorama"

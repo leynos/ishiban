@@ -1,6 +1,5 @@
 """Validate portfolio selections and apply UI dependency-ranking rules."""
 
-import asyncio
 import dataclasses as dc
 import typing as typ
 from http import HTTPStatus
@@ -12,9 +11,10 @@ from ishiban.mcp_portfolio_response import (
     encoded_result_size,
     result_frame,
 )
+from ishiban.mcp_unlocks import rank_for_tool
 from ishiban.roadmap_portfolio import Graph, binding, local_waiting, open_range
 from ishiban.roadmap_resolution import RoadmapRevision
-from ishiban.roadmap_unlocks import OpenTask, Outlook, rank_unlocks
+from ishiban.roadmap_unlocks import OpenTask, Outlook
 
 if typ.TYPE_CHECKING:
     from ishiban.roadmap_summary import ExternalSelector, RoadmapVertex
@@ -133,12 +133,7 @@ async def rank_result(request: PortfolioRequest, evidence: Evidence) -> Frame:
             HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
             "Roadmap portfolio exceeds its task limit.",
         )
-    try:
-        scored = await asyncio.to_thread(rank_unlocks, tasks, request.outlook)
-    except ValueError:
-        raise ToolError(
-            HTTPStatus.BAD_REQUEST, "Roadmap task identities are ambiguous."
-        ) from None
+    scored = await rank_for_tool(tasks, request.outlook)
     output = PortfolioResult(
         request.workspace,
         evidence.current,

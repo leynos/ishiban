@@ -266,6 +266,8 @@ def _format_issue_prompt(request: _IssueRequest) -> str:
     if not request.issues:
         return ""
     first = request.issues[0]
+    if len({issue.repository.casefold() for issue in request.issues}) > 1:
+        invalid_request_error("issues", "must belong to one repository.")
     sections = [
         _skill_sentence(request.skills),
         request.recipe,

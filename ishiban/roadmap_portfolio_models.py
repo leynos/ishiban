@@ -3,6 +3,8 @@
 import dataclasses as dc
 import typing as typ
 
+from ishiban.roadmap_unlocks import MAX_GRAPH_EDGES as MAX_GRAPH_EDGES
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -12,7 +14,6 @@ MAX_GRAPH_TASKS = 512
 MAX_GRAPH_ITEMS = 8192
 MAX_GROUPS = 2048
 MAX_GROUP_MEMBERSHIPS = 8192
-MAX_GRAPH_EDGES = 8192
 MAX_ANCHOR_LENGTH = 128
 MAX_PROJECT_LENGTH = 256
 MAX_EXPORT_VALUES = 16384

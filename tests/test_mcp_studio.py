@@ -318,3 +318,13 @@ async def test_prompt_preview_save_workspace_and_revision_contract(
         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "Prompt request exceeds 512 KiB.",
     )
+
+
+def test_studio_provider_tools_disclose_refresh_effects() -> None:
+    """Even ordinary Studio reads can populate a cache or consume quota."""
+    _, tools = _build_tools()
+    provider_tools = [
+        tool for name, tool in tools.items() if name.startswith("studio_")
+    ]
+    assert len(provider_tools) == 6, "Check every provider-backed Studio tool."
+    assert all(tool.writes for tool in provider_tools), "Disclose possible refreshes."

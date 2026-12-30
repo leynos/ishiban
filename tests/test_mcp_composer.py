@@ -131,6 +131,7 @@ def test_issue_prompt_uses_cleaned_plan_and_utf16_metrics() -> None:
         {"unexpected": "value"},
         {"branch": 9},
         {"issues": [{**_ISSUE, "issueNumber": True}]},
+        {"issues": [_ISSUE, {**_ISSUE, "repository": "leynos/another"}]},
         {"issues": [{**_ISSUE, "promptMarkdown": None}]},
     ],
 )
@@ -307,3 +308,12 @@ def test_schema_copy_does_not_mutate_shared_issue_fixture() -> None:
     original = copy.deepcopy(_ISSUE)
     compose_issue_prompt(_ISSUE_INPUT)
     assert original == _ISSUE, "Composition does not mutate caller-owned input."
+
+
+@pytest.mark.parametrize("field", ["workspaceSlug", "repository"])
+@pytest.mark.parametrize("empty", ["", "   "])
+def test_command_requires_context(field: str, empty: str) -> None:
+    """Never let the CLI silently select a workspace or repository."""
+    frame = {"workspaceSlug": "team", "repository": "team/tool", "prompt": "Work"}
+    with pytest.raises(InvalidRequestError):
+        _invoke("studio.render_lody_command", {**frame, field: empty})

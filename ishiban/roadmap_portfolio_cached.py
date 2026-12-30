@@ -12,7 +12,6 @@ from ishiban.roadmap_portfolio_models import (
     Anchor,
     Graph,
 )
-from ishiban.roadmap_portfolio_publication import _too_many_edges
 from ishiban.roadmap_summary import ExternalSelector, RoadmapVertex
 
 
@@ -31,7 +30,7 @@ def graph_from_payload(value: object) -> Graph | None:
     if not _payload_collections_are_bounded(raw_groups, raw_tasks):
         return None
     tasks = _payload_tasks(raw_tasks)
-    if tasks is None or _too_many_edges(tasks):
+    if tasks is None:
         return None
     groups = _payload_groups(raw_groups, frozenset(task.number for task in tasks))
     if groups is None:
@@ -50,7 +49,25 @@ def _payload_collections_are_bounded(
     bool
         Whether both counts fit limits. Two tasks pass at limit two.
     """
-    return len(groups) <= MAX_GROUPS and len(tasks) <= MAX_GRAPH_TASKS
+    if len(groups) > MAX_GROUPS or len(tasks) > MAX_GRAPH_TASKS:
+        return False
+    return sum(_edge_count(row) for row in tasks) <= MAX_GRAPH_EDGES
+
+
+def _edge_count(row: object) -> int:
+    """Count cached selectors without traversing either dependency list.
+
+    Returns
+    -------
+    int
+        The combined length or an over-budget count for a malformed row.
+    """
+    if not isinstance(row, dict):
+        return MAX_GRAPH_EDGES + 1
+    local, external = row.get("requires"), row.get("external_requires")
+    if not isinstance(local, list) or not isinstance(external, list):
+        return MAX_GRAPH_EDGES + 1
+    return len(local) + len(external)
 
 
 def _payload_collections(

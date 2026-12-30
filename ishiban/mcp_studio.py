@@ -58,36 +58,42 @@ def studio_tools(
             "List linked repositories and their GitHub access status.",
             STUDIO_REPOSITORIES_SCHEMA,
             lambda args: _catalogue(studio.get_repositories, args),
+            writes=True,
         ),
         Tool(
             "studio_issues",
             "List visible issues, optionally filtered by repository, label and text.",
             STUDIO_ISSUES_SCHEMA,
             lambda args: _issues(studio, args),
+            writes=True,
         ),
         Tool(
             "studio_issue_detail",
             "Read one visible issue with its comments and extracted review prompt.",
             STUDIO_ISSUE_DETAIL_SCHEMA,
             lambda args: _issue_detail(studio, args),
+            writes=True,
         ),
         Tool(
             "studio_lody_catalogues",
             "Read Lody machine, agent, role, project and MCP catalogues.",
             STUDIO_LODY_CATALOGUES_SCHEMA,
             lambda args: _catalogue(studio.get_lody_catalogues, args),
+            writes=True,
         ),
         Tool(
             "studio_roadmap",
             "Read a visible roadmap with structured or Markdown fallback data.",
             STUDIO_ROADMAP_SCHEMA,
             lambda args: _roadmap(studio, args),
+            writes=True,
         ),
         Tool(
             "studio_plan",
             "Read one visible roadmap ExecPlan by its dotted task number.",
             STUDIO_PLAN_SCHEMA,
             lambda args: _plan(studio, args),
+            writes=True,
         ),
     ]
     return [*tools, *prompt_tools(bank, workspace_id)]

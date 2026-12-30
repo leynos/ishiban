@@ -8,16 +8,17 @@ import pathlib
 import re
 import typing as typ
 
-import httpx2
 import pytest
 
 from ishiban import public_projection
 from ishiban.api import create_app
 from tests.loopback_support import served
+from tests.mcp_board_support import board_clients
 from tests.mcp_support import client_at
-from tests.storage_support import ingest_creations, opened_store
+from tests.storage_support import opened_store
 
 if typ.TYPE_CHECKING:
+    import httpx2
     from mcp import ClientSession
     from syrupy.assertion import SnapshotAssertion
 
@@ -83,19 +84,7 @@ def _fingerprints() -> dict[str, int]:
     paths = [
         *(_ROOT / "src").rglob("*.ts"),
         *(_ROOT / "src").rglob("*.tsx"),
-        *(_ROOT / "ishiban").glob("*api.py"),
-        *(_ROOT / "ishiban").glob("mcp_*.py"),
-        *(_ROOT / "ishiban").rglob("*projection*.py"),
-        *(_ROOT / "ishiban").glob("*_payloads.py"),
-        *(_ROOT / "ishiban").glob("*_views.py"),
-        *(_ROOT / "ishiban").glob("*_presentation.py"),
-        *(_ROOT / "ishiban").glob("*_fields.py"),
-        *(_ROOT / "ishiban").glob("*_frame.py"),
-        *(_ROOT / "ishiban").glob("*_results.py"),
-        _ROOT / "ishiban/session_inspection.py",
-        _ROOT / "ishiban/roadmap_picker.py",
-        _ROOT / "ishiban/storage/reader.py",
-        _ROOT / "ishiban/workspace_protocol.py",
+        *(_ROOT / "ishiban").rglob("*.py"),
     ]
     return {
         p.relative_to(_ROOT).as_posix(): int.from_bytes(
@@ -208,15 +197,28 @@ async def test_shared_response_change(
         """
         return {**original(row), "newOperatorAction": True}
 
-    async with opened_store(tmp_path, wall_clock=lambda: 10.0) as store:
-        await ingest_creations(store, await store.begin_generation(), 1)
-        async with (
-            served(create_app(store).with_mcp()) as origin,
-            client_at(origin, asyncio.Event()) as client,
-            httpx2.AsyncClient(base_url=origin) as web,
-        ):
-            _check_response(await _board_response(client, web))
-            monkeypatch.setattr(public_projection, "public_session", changed)
-            altered = await _board_response(client, web)
-            with pytest.raises(AssertionError, match="shared board response"):
-                _check_response(altered)
+    async with board_clients(tmp_path) as (client, web):
+        _check_response(await _board_response(client, web))
+        monkeypatch.setattr(public_projection, "public_session", changed)
+        altered = await _board_response(client, web)
+        with pytest.raises(AssertionError, match="shared board response"):
+            _check_response(altered)
+
+
+def test_studio_response_change_invalidates_inventory(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Detect a new shared field without changing either Studio adapter."""
+    relative = "ishiban/studio_service.py"
+    original = (_ROOT / relative).read_text(encoding="utf-8")
+    service = tmp_path / relative
+    service.parent.mkdir()
+    service.write_text(original, encoding="utf-8")
+    monkeypatch.setitem(globals(), "_ROOT", tmp_path)
+    baseline = _fingerprints()
+    changed = original.replace(
+        '"repositories": rows}', '"repositories": rows, "newField": True}', 1
+    )
+    assert changed != original, "Locate the shared repository response."
+    service.write_text(changed, encoding="utf-8")
+    assert _fingerprints() != baseline, "Require review of shared service changes."
