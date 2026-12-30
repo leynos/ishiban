@@ -186,7 +186,11 @@ class Admission:
         await self.apply(record)
 
     async def read(
-        self, lane: Lane, operation: cabc.Callable[[], cabc.Awaitable[bytes]]
+        self,
+        lane: Lane,
+        operation: cabc.Callable[[], cabc.Awaitable[bytes]],
+        *,
+        validate_success: cabc.Callable[[bytes], object] | None = None,
     ) -> bytes:
         """Account for errors, timeouts and cancellation at the shared boundary.
 
@@ -201,12 +205,12 @@ class Admission:
         try:
             raw = await operation()
             outcome = classify(raw, self.clock())
-            if lane.name == "session.list" and outcome.kind == "success":
-                page = decode_catalogue(raw)
-                if page.complete:
-                    fingerprint = catalogue_key(page)
-                else:
-                    outcome = Feedback()
+            # Refusals lack a success payload and must keep their retry hint.
+            if outcome.kind == "success":
+                if validate_success is not None:
+                    validate_success(raw)
+                if lane.name == "session.list":
+                    outcome, fingerprint = _catalogue_outcome(raw, outcome)
             result = outcome
             return raw
         finally:
@@ -219,6 +223,20 @@ class Admission:
                 state.finish(lane, token, result, (self.clock(), self.jitter()))
 
             await self.apply(finish)
+
+
+def _catalogue_outcome(raw: bytes, outcome: Feedback) -> tuple[Feedback, str]:
+    """Restrict freshness evidence to complete, validated catalogues.
+
+    Returns
+    -------
+    tuple[Feedback, str]
+        A partial list, for example, earns neither success nor a fingerprint.
+    """
+    page = decode_catalogue(raw)
+    if not page.complete:
+        return Feedback(), ""
+    return outcome, catalogue_key(page)
 
 
 def catalogue_key(page: object) -> str:

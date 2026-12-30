@@ -156,7 +156,7 @@ class _ScanProgress:
     deadline: DeadlineFactory
 
 
-def _schedule_read_options() -> JsonReadOptions:
+def _schedule_read_options(offset: int) -> JsonReadOptions:
     """Return the fixed bounds and framing for one schedule page read.
 
     Returns
@@ -169,6 +169,9 @@ def _schedule_read_options() -> JsonReadOptions:
         deadline_seconds=SCHEDULE_DEADLINE_SECONDS,
         allow_transport_logs=True,
         allow_array=False,
+        validate_success=lambda raw: _checked_next_offset(
+            msgspec.json.decode(raw, type=_ScheduleListResponse), offset
+        ),
     )
 
 
@@ -186,7 +189,7 @@ async def _read_one_page(
         ``None`` when the scan must continue from the next offset.
     """
     command = (*command_base, "--offset", str(progress.offset))
-    raw = await read_json_value(command, _schedule_read_options())
+    raw = await read_json_value(command, _schedule_read_options(progress.offset))
     page = msgspec.json.decode(raw, type=_ScheduleListResponse)
     next_offset = _checked_next_offset(page, progress.offset)
     if not _retain_page_matches(progress.sessions, page, known_session_ids):
@@ -271,7 +274,9 @@ async def advance_schedule_scan(
             command_base, progress, active.known_session_ids
         )
     except DeferredError:
-        return ScheduleAdvance(scan=active.scan)
+        return ScheduleAdvance(
+            scan=resumed.scan.checkpointed(resumed.offset, resumed.sessions)
+        )
     except TimeoutError as error:
         warn_probe_failure(LOGGER, "schedule", error)
         return ScheduleAdvance(

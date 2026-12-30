@@ -279,3 +279,43 @@ async def test_corrupt_state_stops_launch(tmp_path: pathlib.Path) -> None:
     (tmp_path / "budget.json").write_bytes(b"{")
     with pytest.raises(DeferredError):
         await Admission(tmp_path).start(Lane("session.follow"))
+
+
+@pytest.mark.asyncio
+async def test_changed_catalogue_resets_even_on_deferral(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A later return to the old catalogue cannot revive its partial matches."""
+    executable, calls = create_fake_lody(
+        tmp_path, """payload='{"schedules":[],"nextOffset":10}'"""
+    )
+    old = ScheduleScanRequest(known_session_ids=frozenset({"a"}))
+    with ACTIVE.set(Admission(tmp_path, clock=Clock())):
+        first = await advance_schedule_scan("ws", str(executable), request=old)
+        changed = ScheduleScanRequest(
+            scan=first.scan.checkpointed(10, {"a"}), known_session_ids=frozenset({"b"})
+        )
+        second = await advance_schedule_scan("ws", str(executable), request=changed)
+        third = await advance_schedule_scan(
+            "ws", str(executable), request=dc.replace(old, scan=second.scan)
+        )
+    assert second.scan.known_session_ids == changed.known_session_ids, "Adopt B."
+    assert third.scan.next_offset == 0, "Restart A at the first page."
+    assert not third.scan.matched_sessions, "Discard A's previous matches."
+    assert len(calls.read_text(encoding="utf-8").splitlines()) == 1, (
+        "Neither deferral starts a read."
+    )
+
+
+@pytest.mark.asyncio
+async def test_invalid_schedule_cannot_claim_freshness(tmp_path: pathlib.Path) -> None:
+    """A non-advancing page is a failed read even with a valid list field."""
+    executable, _ = create_fake_lody(
+        tmp_path, """payload='{"schedules":[],"nextOffset":0}'"""
+    )
+    worker = Admission(tmp_path, clock=Clock())
+    with ACTIVE.set(worker):
+        result = await advance_schedule_scan("ws", str(executable))
+    assert result.failure_kind == "protocol", "Reject the repeated offset."
+    fresh = await worker.apply(lambda state: state.fresh)
+    assert "schedule.list" not in fresh, "A rejected page has no success TTL."
