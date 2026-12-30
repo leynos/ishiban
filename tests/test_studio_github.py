@@ -22,7 +22,11 @@ from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
-from ishiban.studio_payloads import issue_detail_payload, repository_payload
+from ishiban.studio_payloads import (
+    issue_detail_payload,
+    issue_payload,
+    repository_payload,
+)
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -213,6 +217,9 @@ async def test_body_plan_survives_detail_persistence_without_comment_provenance(
                 {"repo": "leynos/ishiban", "number": 104},
             )
         assert provenance is None, "Persist no invented comment identity."
+        assert issue_payload(record.issue)["hasCoderabbitPrompt"] is True, (
+            "The list advertises the same body plan as the detail view."
+        )
         detail = issue_detail_payload(record)
         assert detail["coderabbitPromptMarkdown"] == "Body plan.", (
             "Expose the body plan to both Studio composers."

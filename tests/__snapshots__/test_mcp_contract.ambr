@@ -111,7 +111,7 @@
     ),
     'studio.compose_issue_prompt': tuple(
       True,
-      '{"additionalProperties": false, "properties": {"branch": {"type": ["string", "null"]}, "includeCoderabbitPrompt": {"type": "boolean"}, "includePostInstructions": {"type": "boolean"}, "includeRoadmapAnchors": {"type": "boolean"}, "issues": {"items": {"additionalProperties": false, "properties": {"bodyMarkdown": {"type": "string"}, "coderabbitPromptMarkdown": {"type": ["string", "null"]}, "issueNumber": {"minimum": 1, "type": "integer"}, "labels": {"items": {"type": "string"}, "type": "array"}, "promptMarkdown": {"type": "string"}, "repository": {"type": "string"}, "roadmapAnchors": {"items": {"type": "string"}, "type": "array"}, "title": {"type": "string"}, "url": {"type": "string"}}, "required": ["repository", "issueNumber", "title", "url", "labels", "bodyMarkdown", "coderabbitPromptMarkdown", "roadmapAnchors"], "type": "object"}, "type": "array"}, "recipeId": {"enum": ["execplan", "tdd", "stacked", "spike", "codex"], "type": "string"}, "selectedSkills": {"items": {"type": "string"}, "type": "array"}}, "required": ["issues", "recipeId", "selectedSkills", "includeCoderabbitPrompt", "includePostInstructions", "includeRoadmapAnchors"], "type": "object"}',
+      '{"additionalProperties": false, "properties": {"basePr": {"additionalProperties": false, "properties": {"headRef": {"type": "string"}, "number": {"minimum": 1, "type": "integer"}, "repository": {"type": "string"}, "state": {"enum": ["open", "closed"]}, "title": {"type": "string"}}, "required": ["repository", "number", "title", "headRef", "state"], "type": ["object", "null"]}, "branch": {"type": ["string", "null"]}, "execPlan": {"type": "boolean"}, "includeCoderabbitPrompt": {"type": "boolean"}, "includePostInstructions": {"type": "boolean"}, "includeRoadmapAnchors": {"type": "boolean"}, "issues": {"items": {"additionalProperties": false, "properties": {"bodyMarkdown": {"type": "string"}, "coderabbitPromptMarkdown": {"type": ["string", "null"]}, "issueNumber": {"minimum": 1, "type": "integer"}, "labels": {"items": {"type": "string"}, "type": "array"}, "promptMarkdown": {"type": "string"}, "repository": {"type": "string"}, "roadmapAnchors": {"items": {"type": "string"}, "type": "array"}, "title": {"type": "string"}, "url": {"type": "string"}}, "required": ["repository", "issueNumber", "title", "url", "labels", "bodyMarkdown", "coderabbitPromptMarkdown", "roadmapAnchors"], "type": "object"}, "type": "array"}, "recipeId": {"enum": ["execplan", "tdd", "stacked", "spike", "codex"], "type": "string"}, "selectedSkills": {"items": {"type": "string"}, "type": "array"}, "shouldContinue": {"type": "boolean"}, "verb": {"enum": ["design", "implement"]}}, "required": ["issues"], "type": "object"}',
     ),
     'studio.compose_roadmap_prompt': tuple(
       True,
@@ -132,6 +132,10 @@
     'studio_lody_catalogues': tuple(
       False,
       '{"additionalProperties": false, "properties": {"refresh": {"type": "boolean"}}, "type": "object"}',
+    ),
+    'studio_open_pull_requests': tuple(
+      False,
+      '{"additionalProperties": false, "properties": {"refresh": {"type": "boolean"}, "repo": {"minLength": 1, "type": "string"}}, "required": ["repo"], "type": "object"}',
     ),
     'studio_plan': tuple(
       False,
@@ -266,7 +270,7 @@
     'ishiban/mcp_sessions.py': 7434479922117369558,
     'ishiban/mcp_sessions_details.py': 1790776182297049287,
     'ishiban/mcp_sessions_ops.py': 2009289528086410128,
-    'ishiban/mcp_studio.py': 17450545147459139681,
+    'ishiban/mcp_studio.py': 14087934687232433730,
     'ishiban/mcp_studio_inputs.py': 11593426954605010025,
     'ishiban/mcp_studio_prompts.py': 5070355207590746756,
     'ishiban/mcp_studio_schemas.py': 13257608475477380246,
