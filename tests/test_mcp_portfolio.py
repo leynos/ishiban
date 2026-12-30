@@ -321,3 +321,31 @@ async def test_expanded_group_matches_browser() -> None:
         {"id": f"acme/app/2.0.{suffix}", **expected}
         for suffix in (1, 10, 100, 101, 102)
     ], "The browser breaks equal scores by qualified name."
+
+
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (
+            ["bar", "Zoo", "cat", "Foo", "Alpha", "bee"],
+            ["Alpha", "Foo", "Zoo", "bar", "bee"],
+        ),
+        (["\U00010000", "\ue000"], ["\ue000", "\U00010000"]),
+    ],
+    ids=["mixed-case-cutoff", "supplementary"],
+)
+def test_leader_ties_match_browser_code_point_order(
+    names: list[str], expected: list[str]
+) -> None:
+    """Mirror the browser's five-place cutoff and Unicode ordering."""
+    tasks: list[OpenTask] = []
+    for name in names:
+        root = f"acme/{name}/1.1.1"
+        tasks.extend([
+            OpenTask(root, frozenset(), unverified=False),
+            OpenTask(f"acme/{name}/1.1.2", frozenset({root}), unverified=False),
+        ])
+    leaders = rank_unlocks(tasks, "Immediate")["leaders"]
+    assert [(name, impact.score) for name, impact in leaders] == [
+        (f"acme/{name}/1.1.1", 1) for name in expected
+    ], "Use case-sensitive Unicode code point order before taking five leaders."

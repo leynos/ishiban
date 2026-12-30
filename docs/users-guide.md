@@ -1351,8 +1351,11 @@ task title and press Enter or Space.
 Turn on **Unlock potential** in the ledger or dependency graph. Warmer task
 rows and graph nodes indicate higher scores. Each coloured task also has a
 number. The inspector lists the five highest positive scores across the
-portfolio. Follow a link to inspect a candidate, or expand the lists of
-affected tasks. The browser remembers the overlay and selected outlook.
+portfolio. The browser and MCP break ties by the full task identifier
+(`owner/repository/number`) in ascending Unicode code point order. For example,
+`acme/Foo/1.1.1` precedes `acme/bar/1.1.1` in every locale. Follow a link to
+inspect a candidate, or expand the lists of affected tasks. The browser
+remembers the overlay and selected outlook.
 
 - **Immediate** (default) counts open tasks that would become ready after
   completing this one task now.
