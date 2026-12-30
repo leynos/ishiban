@@ -175,15 +175,21 @@ async def test_restored_access_requires_a_fresh_roadmap(
     reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
     github = support.scripted_github(
         support.head_frame(name=name),
+        support.release_frame("v1", support.SECOND_COMMIT, name=name),
+        support.roadmap_frame("# Private release", name=name),
         support.head_frame(support.SECOND_COMMIT, name=name),
         support.roadmap_frame("# New", name=name),
     )
-    await reader.refresh(github, name, is_forced=False, revision=RoadmapRevision.HEAD)
-    assert reader.recent(name, RoadmapRevision.HEAD) is not None, (
-        "Warm the worker copy first."
-    )
+    revisions = (RoadmapRevision.HEAD, RoadmapRevision.RELEASE)
+    for revision in revisions:
+        await reader.refresh(github, name, is_forced=False, revision=revision)
+    for revision in revisions:
+        assert reader.recent(name, revision) is not None, "Warm both private copies."
     await _sync_access(seeded, installed=False)
     await _sync_access(seeded, installed=True)
+    for revision in revisions:
+        assert reader.recent(name, revision) is None, "Retire the previous grant."
+    assert name not in await _cached(seeded), "Purge every persisted revision."
     current = await reader.refresh(
         github, name, is_forced=False, revision=RoadmapRevision.HEAD
     )
@@ -191,16 +197,20 @@ async def test_restored_access_requires_a_fresh_roadmap(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("revision", [RoadmapRevision.HEAD, RoadmapRevision.RELEASE])
 @pytest.mark.parametrize("is_hit", [True, False], ids=["lookup", "download"])
 async def test_read_cannot_outlive_its_access(
-    seeded: RemoteCacheStore, *, is_hit: bool
+    seeded: RemoteCacheStore, revision: RoadmapRevision, *, is_hit: bool
 ) -> None:
     """Revoke and restore access after the selected text has already been read."""
     name = "leynos/secret"
     reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
     commit = support.FIRST_COMMIT if is_hit else support.SECOND_COMMIT
     github = support.scripted_github(
-        support.head_frame(commit, name=name), support.roadmap_frame("# Old", name=name)
+        support.release_frame("v1", commit, name=name)
+        if revision == RoadmapRevision.RELEASE
+        else support.head_frame(commit, name=name),
+        support.roadmap_frame("# Old", name=name),
     )
     lookup = SharedPublications.lookup
 
@@ -220,11 +230,9 @@ async def test_read_cannot_outlive_its_access(
         return previous
 
     with mock.patch.object(SharedPublications, "lookup", interrupted):
-        result = await reader.refresh(
-            github, name, is_forced=False, revision=RoadmapRevision.HEAD
-        )
+        result = await reader.refresh(github, name, is_forced=False, revision=revision)
     assert name not in await _cached(seeded), "Do not republish across a purge."
-    assert reader.recent(name, RoadmapRevision.HEAD) is None, (
+    assert reader.recent(name, revision) is None, (
         "Retire every copy from the old grant."
     )
     assert result.status == "unavailable", "Do not deliver the old response."

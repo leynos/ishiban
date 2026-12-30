@@ -47,7 +47,7 @@ def head_frame(
     return _frame(None if commit is None else {"oid": commit}, name)
 
 
-def release_frame(tag: str, commit: str) -> GitHubGraphQLResponse:
+def release_frame(tag: str, commit: str, *, name: str = "a/b") -> GitHubGraphQLResponse:
     """Return the latest published release, for example ``v1.0``, at a commit.
 
     Returns
@@ -55,7 +55,7 @@ def release_frame(tag: str, commit: str) -> GitHubGraphQLResponse:
     GitHubGraphQLResponse
         The commit check for the ``release`` revision.
     """
-    return _frame({"tagName": tag, "tagCommit": {"oid": commit}}, "a/b")
+    return _frame({"tagName": tag, "tagCommit": {"oid": commit}}, name)
 
 
 def roadmap_frame(markdown: str | None, *, name: str = "a/b") -> GitHubGraphQLResponse:

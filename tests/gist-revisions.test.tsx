@@ -153,6 +153,13 @@ function showRoadmap(change: Record<string, string> = {}, refresh = false, optio
   return read;
 }
 
+it('links the full 64-character commit of a verified external roadmap', async () => {
+  const commitOid = 'a'.repeat(64);
+  showRoadmap({commitOid});
+  await screen.findByText('Upstream work');
+  expect(document.querySelector(`a[href$="/blob/${commitOid}/docs/roadmap.md"]`)).toBeTruthy();
+});
+
 it('shares the selected tag between graph and ledger and leaves the second repository alone', async () => {
   const read = showRoadmap();
   await screen.findByText('Upstream work');
@@ -182,6 +189,7 @@ it.each<[string, Record<string, string>]>([
   ['another workspace', {workspaceId: 'other'}],
   ['a branch other than main for main', {refName: 'feature'}],
   ['another revision', {revision: 'release'}],
+  ['an intermediate OID length', {commitOid: 'a'.repeat(48)}],
   ['a malformed commit', {commitOid: 'abc123'}]
 ])('treats a response for %s as unavailable', async (_reason, change) => {
   showRoadmap(change);
