@@ -1428,6 +1428,10 @@ newest first. The log lists sessions first seen or archived, turns started and
 finished, likely steering messages and errors. Filter by repository or agent
 configuration, or search titles, session IDs and details.
 
+**Load older events** keeps up to 240 events in memory. As older events arrive,
+the newest rows leave the list. Choose **Refresh log** to return to the latest
+matching events.
+
 `ishiban collect` builds the index in the background, with or without GitHub.
 The first run indexes the existing journal in batches, so early results can be
 partial. The page still works while the collector or Lody is stopped. If it
