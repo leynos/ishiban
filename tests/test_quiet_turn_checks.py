@@ -218,3 +218,44 @@ def test_active_turn_changes_invalidate_a_pending_or_settled_poll() -> None:
     assert before == replay, "Reordering the same active turns is a replay."
     assert before != after, "Recheck a permit when a sibling retires."
     assert activity_key(before) != activity_key(after), "Invalidate settled evidence."
+
+
+def test_large_active_set_keeps_one_fixed_size_revision() -> None:
+    """A hidden sibling affects the queue without retaining its identity."""
+    turns = [
+        {
+            "userTurnId": f"user-{i}",
+            "assistantTurnId": f"assistant-{i}",
+            "state": "running",
+            "durationMs": i,
+        }
+        for i in range(4096)
+    ]
+    first = session_activity({"activeTurns": turns[:1]})
+    full = session_activity({"activeTurns": turns})
+    assert len(full.active_turns_revision or "") == 64, (
+        "Retain a single 256-bit revision in the queue."
+    )
+    assert len(activity_key(full)) == len(activity_key(first)), (
+        "Retaining a full set must cost the same as retaining one turn."
+    )
+    turns.reverse()
+    turns[0]["durationMs"] = 0
+    assert session_activity({"activeTurns": turns}) == full, (
+        "Reordered replays and timing changes leave the revision alone."
+    )
+    turns[0]["assistantTurnId"] = "replacement"
+    assert session_activity({"activeTurns": turns}) != full, (
+        "Even a same-count assistant change outside the public preview matters."
+    )
+
+
+def test_empty_active_set_preserves_legacy_key() -> None:
+    """Metadata-only projections can reuse a settled answer from before revisions."""
+    row = {"lastMessageAt": 1.0}
+    assert activity_key(session_activity({**row, "activeTurns": []})) == (
+        '[2,"unknown",null,1.0,0,0]'
+    ), "An empty revision must add no field to the stored key."
+    assert session_activity(row) == session_activity({**row, "activeTurns": [None]}), (
+        "Ignore malformed non-turn entries just like an absent active set."
+    )

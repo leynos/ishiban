@@ -68,7 +68,7 @@ class SessionActivity:
     fence: int = 0
     message_revision: int = 0
     turn_state: str | None = None
-    active_turns: tuple[str, ...] = ()
+    active_turns_revision: str | None = None
 
     @property
     def has_terminal_turn(self) -> bool:

@@ -758,9 +758,13 @@ for the rules. Each module owns one part:
   shared semaphore in a `SharedAdmission` for the poll readers.
 - `ishiban/storage/settled_sessions.py` stores final answers, unless an update
   overtook them, and the last finished turn that had its check. `quiet_rows`
-  reads both back. Permit checks and stored keys include sorted active-turn
-  identities, so a sibling finishing invalidates a pending read even when the
-  latest turn stays the same. Reordering the turns leaves the key unchanged.
+  reads both back. Permit checks and stored keys use one 64-character revision
+  for all active turns. The storage adapter sums SHA256 digests of the encoded
+  user turn ID, assistant turn ID and state modulo 2²⁵⁶. Reordering turns or
+  updating duration leaves the key unchanged. A sibling finishing invalidates a
+  pending read even when the latest turn stays the same. Empty active sets keep
+  the previous key format. The public preview uses different facts under
+  [ADR 006](adrs/adr-0006-public-turn-previews-and-cursors.md).
 - `mark_finished_turn_in_place` in `session_activity.py` runs with each session
   commit. The pure `quiet_queue.observed_turn_end` requires a terminal turn
   within one observer generation. The mark lets the first scan find it behind
