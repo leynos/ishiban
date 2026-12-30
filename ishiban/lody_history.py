@@ -12,6 +12,7 @@ import typing as typ
 import msgspec
 
 from ishiban.history_facts import (
+    MAX_HISTORY_BYTES,
     MAX_HISTORY_ENTRIES,
     HistoryMessage,
     SessionHistory,
@@ -23,7 +24,6 @@ from ishiban.protocol import ProtocolError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-MAX_HISTORY_BYTES = 4 * 1024 * 1024
 HISTORY_TIMEOUT_SECONDS = 30.0
 # Reject blank and padded values, and any that the CLI could read as an option.
 _LITERAL_ARGUMENT = re.compile(r"[^\s-](?:.*\S)?", re.DOTALL)

@@ -20,6 +20,7 @@ import {
   WORKFLOW_STAGES
 } from './board-model';
 import {CodeRabbitIcon, type TaskAnnotationActions} from './session-mark';
+import {InspectorDetails, usePullRequestTitles} from './pull-request-titles';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
 import {annotationForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotation-model';
@@ -281,6 +282,16 @@ function BoardOverlays({
  * <BoardLayout {...boardLayoutProps} />
  */
 export function BoardLayout(props: BoardLayoutProps): ReactElement {
+  const details = usePullRequestTitles(props.inspectorSession?.context, props.snapshot.workspaceId);
+  return (
+    <InspectorDetails.Provider value={details}>
+      <BoardContent {...props} />
+    </InspectorDetails.Provider>
+  );
+}
+
+/** Keep display enrichment separate from the source families used by board controls. */
+function BoardContent(props: BoardLayoutProps): ReactElement {
   const {snapshot, connection, viewState, visibleSessions, inspectorSession, annotationState} = props;
   const repositories = useMemo(() => groupByRepository(visibleSessions), [visibleSessions]);
   const isDemo = snapshot.collector.state === 'demo';

@@ -5,6 +5,7 @@ import type {Session} from '../src/contracts';
 import type {PrStackFacts} from '../src/ui/pr-stack-order';
 import {usePullRequestTitles} from '../src/ui/pull-request-titles';
 import {firstSession, createBoardSnapshot} from './board-fixtures';
+import {mockDetailResponse, refreshResponse} from './inspector-fetch-fixture';
 import {deferred} from './deferred';
 
 afterEach(cleanup);
@@ -32,34 +33,6 @@ function detailResponse(session: Session, overrides: DetailOverrides): Response 
     stack: {},
     ...overrides
   });
-}
-
-/** Build the explicit refresh response for one detail response's identity. */
-async function refreshResponse(detail: Response): Promise<Response> {
-  // SAFETY: the fixture body is JSON; the identity fields stay unknown.
-  const body = (await detail.clone().json()) as {
-    workspaceId?: unknown;
-    sessionId?: unknown;
-    lastEventId?: unknown;
-  };
-  return Response.json({
-    workspaceId: body.workspaceId,
-    sessionId: body.sessionId,
-    lastEventId: body.lastEventId,
-    refresh: {isPartial: false, failure: null, defaults: 'ok'}
-  });
-}
-
-/** Install method-aware responses for the explicit refresh and read-only query. */
-function mockDetailResponse(makeResponse: () => Response) {
-  const fetchFixture = Object.assign(
-    async (_input: RequestInfo | URL, init?: RequestInit) => {
-      const detail = makeResponse();
-      return init?.method === 'POST' ? refreshResponse(detail) : detail;
-    },
-    {preconnect: () => null}
-  );
-  return spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
 }
 
 /** Render a selected source session under the real hook. */

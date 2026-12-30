@@ -138,9 +138,14 @@
 
 /* Keep the desktop board's horizontal scrollbar inside the working area. */
 @media (min-width: 901px) {
-  .ishiban-board {
+  #root:has(> .ishiban-board) {
+    display: grid;
     grid-template-rows: auto minmax(0, 1fr);
-    height: calc(100dvh - 2.75rem);
+    height: 100dvh;
+  }
+
+  .ishiban-board {
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
   }
 

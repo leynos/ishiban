@@ -10,7 +10,7 @@ import {
   sessionActivityOf,
   STAGE_LABELS
 } from './board-model';
-import {primaryPullRequest, pullRequestNumber} from './pr-stack-order';
+import {primaryPullRequest, pullRequestNumber, type PrStackFacts} from './pr-stack-order';
 
 /** Structured task facts offered by a formatted tooltip. */
 export interface TaskTooltipFacts {
@@ -49,6 +49,7 @@ function pullRequestLabel(primary: Session['pullRequests'][number] | undefined, 
  * @param family One resolved session family with root context and selected activity.
  * @param repositoryName Repository group name, already resolved from the root context.
  * @param currentGeneration Current collector generation for evidence provenance.
+ * @param stack Validated branch facts while this task is inspected.
  * @returns The task's heading (PR title, else session title) and labelled detail values.
  * @example
  * taskTooltipFacts(family, 'leynos/ishiban', 5).stage; // 'Refine'
@@ -56,10 +57,11 @@ function pullRequestLabel(primary: Session['pullRequests'][number] | undefined, 
 export function taskTooltipFacts(
   family: SessionFamily,
   repositoryName: string,
-  currentGeneration: GenerationScope
+  currentGeneration: GenerationScope,
+  stack?: Readonly<Record<string, PrStackFacts>>
 ): TaskTooltipFacts {
   const {context, activity} = family;
-  const primary = primaryPullRequest(context);
+  const primary = primaryPullRequest(context, stack);
   const prTitle = primary?.title?.trim();
   return {
     title: prTitle || context.title,
