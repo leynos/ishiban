@@ -8,6 +8,12 @@ from http import HTTPStatus
 import msgspec
 
 from ishiban.mcp_contract import Frame, Tool, ToolError
+from ishiban.mcp_portfolio_pages import (
+    CURSOR_LENGTH,
+    MAX_PAGE_SIZE,
+    PortfolioPages,
+    page_size,
+)
 from ishiban.mcp_portfolio_policy import (
     Evidence,
     PortfolioRequest,
@@ -50,6 +56,12 @@ _TOOL_SCHEMA: Frame = {
             "maxProperties": _MAX_UPSTREAM_READS,
             "additionalProperties": {"enum": ["main", "release"]},
         },
+        "pageSize": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE_SIZE},
+        "cursor": {
+            "type": "string",
+            "minLength": CURSOR_LENGTH,
+            "maxLength": CURSOR_LENGTH,
+        },
         "outlook": {"enum": ["Immediate", "Ambitious", "Ikarean"]},
     },
 }
@@ -63,16 +75,20 @@ def portfolio_tool(studio: StudioService) -> Tool:
     Tool
         A scoped read operation that never forces a roadmap refresh.
     """
+    pages = PortfolioPages()
     return Tool(
         "roadmap_portfolio",
-        "Rank roadmap unlocks from linked evidence and selected upstream revisions.",
+        "Rank linked roadmaps globally. Set pageSize to 1-128 and repeat the same "
+        "arguments with cursor=nextCursor until null. Pages expire in five minutes.",
         _TOOL_SCHEMA,
-        lambda args: _rank_portfolio(studio, args),
+        lambda args: _rank_portfolio(studio, args, pages),
         writes=True,
     )
 
 
-async def _rank_portfolio(studio: StudioService, args: Frame) -> Frame:
+async def _rank_portfolio(
+    studio: StudioService, args: Frame, pages: PortfolioPages
+) -> Frame:
     """Read bounded linked graphs and rank them with browser evidence rules.
 
     Returns
@@ -81,10 +97,14 @@ async def _rank_portfolio(studio: StudioService, args: Frame) -> Frame:
         Scores, leaders, source coverage and unverified tasks.
     """
     request = request_from_frame(args)
+    size = page_size(args)
+    if "cursor" in args:
+        return pages.resume(request, size, args["cursor"])
     inventory = await _inventory(studio, request)
     current = await _current_graph(studio, request, inventory.current)
     evidence = await _evidence(studio, request, inventory, current)
-    return await rank_result(request, evidence)
+    result = await rank_result(request, evidence)
+    return await pages.start(request, size, result)
 
 
 async def _inventory(studio: StudioService, request: PortfolioRequest) -> _Inventory:

@@ -106,6 +106,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/mcp_contract.py",
     "ishiban/mcp_families.py",
     "ishiban/mcp_portfolio.py",
+    "ishiban/mcp_portfolio_pages.py",
     "ishiban/mcp_portfolio_policy.py",
     "ishiban/mcp_portfolio_response.py",
     "ishiban/mcp_sessions.py",
