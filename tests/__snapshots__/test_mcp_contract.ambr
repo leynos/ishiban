@@ -476,7 +476,7 @@
     'src/ui/gist/use-heatmap-preferences.ts': 15708868435819634280,
     'src/ui/gist/use-heatmap.ts': 17857586741874216128,
     'src/ui/gist/views.tsx': 6197643925819858694,
-    'src/ui/gist/workspace.tsx': 3604509367821823744,
+    'src/ui/gist/workspace.tsx': 10613887312002827309,
     'src/ui/inspector-pull-requests.tsx': 3552605984786521703,
     'src/ui/inspector-queries.ts': 3125641812346582577,
     'src/ui/interface-state.ts': 15122312640602812153,
