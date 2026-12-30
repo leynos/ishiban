@@ -208,7 +208,9 @@ def _cached_rows(repo_count: int, tasks_per_repo: int) -> list[Frame]:
     ]
 
 
-def _large_tool(repo_count: int, tasks_per_repo: int) -> tuple[mock.Mock, Tool]:
+def _large_tool(
+    repo_count: int, tasks_per_repo: int, *, selected_count: int = 1
+) -> tuple[mock.Mock, Tool]:
     """Bind many cached repositories to one small selected publication.
 
     Returns
@@ -216,7 +218,9 @@ def _large_tool(repo_count: int, tasks_per_repo: int) -> tuple[mock.Mock, Tool]:
     tuple
         A recording service and its portfolio tool.
     """
-    selected = _publication("1", RoadmapNode(number="1.1.1"))
+    selected = _publication(
+        "1", *(RoadmapNode(number=f"1.1.{i}") for i in range(1, selected_count + 1))
+    )
     service, tool = _service(current=selected)
     service.get_repositories.return_value = StudioResponse({
         "workspaceId": "ws-1",
@@ -250,3 +254,21 @@ async def test_portfolio_above_new_task_bound_is_refused() -> None:
     assert error.value.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE, (
         "The selected task makes 8,193 tasks and must be refused."
     )
+
+
+@pytest.mark.asyncio
+async def test_exact_inventory_ceiling_returns_every_score() -> None:
+    """Walk all sixteen full graphs at the inclusive inventory boundary."""
+    service, tool = _large_tool(15, 512, selected_count=512)
+    args: Frame = {**_SCOPE, "pageSize": 128}
+    identities: set[str] = set()
+    for _ in range(64):
+        page = await tool.invoke(args)
+        identities.update(typ.cast("dict[str, object]", page["scores"]))
+        if page["nextCursor"] is None:
+            break
+        args["cursor"] = page["nextCursor"]
+    assert len(identities) == 8192, "Every task at the limit has a distinct score."
+    assert page["nextCursor"] is None, "Finish on the 64th full page."
+    service.get_repositories.assert_awaited_once()
+    service.get_roadmap.assert_awaited_once()

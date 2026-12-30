@@ -251,6 +251,14 @@ over Streamable HTTP at `http://127.0.0.1:8765/mcp`. Register that URL with a
 trusted local client. Keep the server on loopback because the endpoint accepts
 unauthenticated reads and local edits.
 
+Existing `roadmap_portfolio` calls still request a complete ranking. For larger
+results, opt into
+[portfolio pages](users-guide.md#connect-a-local-agent-with-mcp) with
+`pageSize` between 1 and 128. Repeat the same arguments with `cursor` set to
+`nextCursor` until it is null. Cursors expire five minutes after the ranking is
+stored. Restart the ranking after expiry, eviction or a server restart. The
+[resource limits](mcp-capabilities.md) still apply to the complete graph.
+
 ## Keep the upgraded state
 
 Treat migration as one-way. Reverse 0007 first in development, which forgets
