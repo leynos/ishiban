@@ -1,7 +1,7 @@
 /** @file Build small, schema-checked GIST roadmaps for browser unit tests. */
 import {mock} from 'bun:test';
 import {Schema} from 'effect';
-import {ExportSchema, type Data, type Task} from '../src/ui/gist/format';
+import {ExportSchema, type Data, type Step, type Task} from '../src/ui/gist/format';
 import {indexRoadmap} from '../src/ui/gist/model';
 
 /**
@@ -108,5 +108,11 @@ export function withExternalRequires(
  * gistControls(roadmapWithTasks([]), '2.0');
  */
 export function gistControls(data: Data, selected: string) {
-  return {index: indexRoadmap(data, new Map()), selected, jump: mock((_anchor: string) => {})};
+  return {
+    index: indexRoadmap(data, new Map()),
+    selected,
+    jump: mock((_anchor: string) => {}),
+    expandedSteps: new Map<string, boolean>(),
+    toggleStep: mock((_step: Step) => {})
+  };
 }

@@ -65,7 +65,8 @@ function memoryFor(pages: Map<string, PageState>, key: string, data: Data, isDem
   const page = {
     selected: initial?.number ?? '',
     drafts: new Map<string, SavedDraft>(),
-    scroll: 0
+    scroll: 0,
+    expandedSteps: new Map<string, boolean>()
   };
   pages.set(key, page);
   return page;

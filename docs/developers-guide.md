@@ -5275,6 +5275,15 @@ the production Effect schema. Its `gistControls` helper builds the `Controls`
 value over the page's own index. The graph, branch-link, entry-table and
 structural-reference suites use the fixture.
 
+`model.ts` also resolves a task or numbered detail to its owning source step
+through the existing indexed owner and task records. Keep this lookup local to
+the roadmap viewer. `step-disclosure.ts` owns only the ledger's open or closed
+presentation choice. It uses the full `index.complete` result, so filtered task
+rows never change the default. `workspace.tsx` stores explicit choices in the
+document-keyed page memory and opens the owning step when navigation targets a
+hidden task or detail. Other views consume the same task facts but do not share
+disclosure state.
+
 Accept a new Mapsplice export version in both places that check it.
 `_supported_export` in `ishiban/roadmap_exporter.py` compares an integer
 `format_version` with `FORMAT_VERSIONS`. `ExportSchema` in

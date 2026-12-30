@@ -50,7 +50,7 @@ function graph(data: Data, selected = '2.1') {
   const view = render(
     <Views
       data={data}
-      controls={{index: indexRoadmap(data, linked), selected, jump}}
+      controls={{index: indexRoadmap(data, linked), selected, jump, expandedSteps: new Map(), toggleStep: () => {}}}
       mode="Dependency Graph (DAG)"
       choose={() => {}}
       query=""
