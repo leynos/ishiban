@@ -1549,9 +1549,11 @@ configuration, or search titles, session IDs and details.
 the newest rows leave the list. Choose **Refresh log** to return to the latest
 matching events.
 
-An empty page names the workspace and the last journal entry indexed. If no
-entries have been indexed yet, the page says so. A search with no matches can
-be reset with **Clear**. Choose **Refresh log** to read the index again.
+When the log returns no events, it names the workspace and shows how far
+indexing has progressed. Checkpoint 0 cannot distinguish an empty journal from
+pending indexing. If filters match no events, the page shows the last journal
+entry indexed. Choose **Clear** to remove the filters or **Refresh log** to
+read the index again.
 
 `ishiban collect` builds the index in the background, with or without GitHub.
 The first run indexes the existing journal in batches, so early results can be

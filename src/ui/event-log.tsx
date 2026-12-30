@@ -109,11 +109,15 @@ function validateOrder(entries: readonly Row[], before: number) {
 /** Describe only what the committed checkpoint proves about this workspace. */
 function emptyNotice(page: typeof Page.Type, params: string) {
   if (page.indexedThrough === 0) {
-    return `No journal entries indexed yet for ${page.workspaceId}. Refresh after collection progresses.`;
+    return (
+      `No journal entries indexed for ${page.workspaceId}. ` +
+      'Checkpoint 0 cannot distinguish an empty journal from pending indexing.'
+    );
   }
+  const scope = `for ${page.workspaceId} through journal entry ${page.indexedThrough}.`;
   return params
-    ? 'No matching events. Clear filters to see all recorded events.'
-    : `No events recorded for ${page.workspaceId} through journal entry ${page.indexedThrough}.`;
+    ? `No matching events ${scope} Clear filters to see all recorded events.`
+    : `No events recorded ${scope}`;
 }
 
 /** Announce read outcomes without exposing request details. */
