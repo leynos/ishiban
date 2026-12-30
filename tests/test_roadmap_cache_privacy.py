@@ -1,6 +1,7 @@
 """Purge cached private roadmaps when GitHub App access changes."""
 
 import contextlib
+import datetime as dt
 import typing as typ
 from unittest import mock
 
@@ -12,6 +13,7 @@ from studio_support import studio_transport
 
 from ishiban.roadmap_resolution import CachedRoadmap, RoadmapKey, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.storage.remote_cache_privacy import RoadmapAccess
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
@@ -41,7 +43,8 @@ async def seeded(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]
     RemoteCacheStore
         A cache bound to the first GitHub App.
     """
-    cache = RemoteCacheStore(tmp_path / "cache")
+    instant = dt.datetime.fromisoformat(_NOW)
+    cache = RemoteCacheStore(tmp_path / "cache", clock=CacheClock(lambda: instant))
     await cache.initialize()
     await cache.ensure_github_app_id(6169224, _API)
     await replace_workspace_repositories(
@@ -322,4 +325,4 @@ async def test_cache_limits_distinct_exports(seeded: RemoteCacheStore) -> None:
         assert await publications.save(key, None), "Store the confirmed absence."
     cached = await _cached(seeded)
     assert len(cached) == 64, "Cap the shared cache across repositories."
-    assert names[-1] in cached, "Retain the just-written repository."
+    assert cached == set(names[1:]), "Use insertion order to break timestamp ties."
