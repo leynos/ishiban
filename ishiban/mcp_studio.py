@@ -82,6 +82,7 @@ def studio_tools(
             "List fresh open same-repository PR heads that can be used as a base.",
             STUDIO_OPEN_PULL_REQUESTS_SCHEMA,
             lambda args: _open_pull_requests(studio, args),
+            writes=True,
         ),
         Tool(
             "studio_lody_catalogues",

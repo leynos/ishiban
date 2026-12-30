@@ -157,7 +157,7 @@ async def test_tools_are_closed_and_forward_ui_equivalent_studio_arguments() -> 
     }
     assert expected_names <= tools.keys(), "Expose all Studio and prompt-bank tools."
     providers = [tool for name, tool in tools.items() if name.startswith("studio_")]
-    assert len(providers) == 7, "Check every provider-backed Studio tool."
+    assert len(providers) == 8, "Check every provider-backed Studio tool."
     assert all(tool.writes for tool in providers), "Disclose possible refreshes."
     assert len(tools) == len(expected_names), "Do not publish unexpected tools."
     repositories = await tools["studio_repositories"].invoke({"refresh": True})
