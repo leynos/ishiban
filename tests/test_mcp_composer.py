@@ -317,3 +317,45 @@ def test_command_requires_context(field: str, empty: str) -> None:
     frame = {"workspaceSlug": "team", "repository": "team/tool", "prompt": "Work"}
     with pytest.raises(InvalidRequestError):
         _invoke("studio.render_lody_command", {**frame, field: empty})
+
+
+def test_same_repository_bundle() -> None:
+    """Retain both issues in the prompt and the closing instructions."""
+    second = {
+        **_ISSUE,
+        "issueNumber": 121,
+        "title": "Test composition",
+        "url": "https://github.com/leynos/ishiban/issues/121",
+    }
+    result = compose_issue_prompt({**_ISSUE_INPUT, "issues": [_ISSUE, second]})
+    _assert_in_order(
+        str(result["prompt"]),
+        (
+            "## #120 Add MCP composer tools",
+            "## #121 Test composition",
+            "Closes #120",
+            "Closes #121",
+        ),
+    )
+
+
+@pytest.mark.parametrize("identifier", ["", "   "])
+def test_local_project_needs_an_identifier(identifier: str) -> None:
+    """Reject blank identifiers even with a valid repository fallback."""
+    project = {
+        "projectId": identifier,
+        "name": "Example",
+        "kind": "local",
+        "repoFullName": None,
+        "localPath": "/srv/example",
+    }
+    with pytest.raises(InvalidRequestError, match="projectId"):
+        _invoke(
+            "studio.render_lody_command",
+            {
+                "workspaceSlug": "team",
+                "repository": "team/tool",
+                "prompt": "Work",
+                "project": project,
+            },
+        )
