@@ -190,6 +190,17 @@ it('keeps taskless steps visible without introductory or trailing notes', () => 
   }
 });
 
+it('shows only matching taskless headings during search', () => {
+  mount();
+  const search = screen.getByPlaceholderText('Filter anchor, title, hypothesis…');
+  fireEvent.change(search, {target: {value: 'Heading alone'}});
+  expect(screen.getByRole('button', {name: /2.4 Heading alone 0\/0 tasks/})).toBeTruthy();
+  expect(screen.queryByRole('button', {name: /2.5 Question alone 0\/0 tasks/})).toBeNull();
+  fireEvent.change(search, {target: {value: 'Question alone'}});
+  expect(screen.queryByRole('button', {name: /2.4 Heading alone 0\/0 tasks/})).toBeNull();
+  expect(screen.getByRole('button', {name: /2.5 Question alone 0\/0 tasks/})).toBeTruthy();
+});
+
 it.each(['Dependency Graph (DAG)', 'Canonical JSON'])('reveals a linked task when returning from %s', async (mode) => {
   const {view, user, memory} = mount();
   await user.click(screen.getByRole('button', {name: mode}));
