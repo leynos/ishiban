@@ -1,8 +1,10 @@
 """Check the prompt bank's revision contract, storage port and size limits."""
 
+import concurrent.futures
 import contextlib
 import pathlib
 import tempfile
+import threading
 import typing as typ
 
 import pytest
@@ -279,3 +281,33 @@ def test_external_edit_during_a_save_is_replaced(tmp_path: pathlib.Path) -> None
     assert stored is not None, "The save must store a profile."
     assert "external" not in stored, "The save replaces the late edit completely."
     assert read_bank(store, _REPO) == saved, "The response describes the final file."
+
+
+def test_concurrent_saves_share_one_revision(tmp_path: pathlib.Path) -> None:
+    """Two clients loading one revision cannot both replace it."""
+    store = BankFiles(tmp_path)
+    revision = str(read_bank(store, _REPO)["revision"])
+    start = threading.Barrier(2, timeout=10)
+
+    def submit(name: str) -> str | None:
+        """Submit one edit after both clients have loaded the bank.
+
+        Returns
+        -------
+        str or None
+            Saved name or None for a stale revision.
+        """
+        update = SaveTemplate(revision, name, "{{ task.number }}")
+        start.wait()
+        try:
+            save_bank(store, _REPO, update)
+        except roadmap_bank.StaleBankError:
+            return None
+        return name
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(submit, ("Brief", "Plan")))
+    assert results.count(None) == 1, "Reject exactly one stale update."
+    assert {name for name, _ in store.templates()} == set(results) - {None}, (
+        "Persist only the winning template."
+    )

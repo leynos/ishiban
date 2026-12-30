@@ -99,7 +99,7 @@ it('indexes generated version 2 tasks in source order with exact progress totals
 it('stops the background scan when the page closes', async () => {
   let finish: ((response: Response) => void) | undefined;
   const read = mock(
-    () =>
+    (_input: RequestInfo | URL, _init?: RequestInit) =>
       new Promise<Response>((resolve) => {
         finish = resolve;
       })
@@ -107,7 +107,10 @@ it('stops the background scan when the page closes', async () => {
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   const view = render(<Host />);
   expect(await screen.findByText('Checking 1 of 2 repositories')).toBeTruthy();
+  const signal = read.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
   view.unmount();
+  expect(signal?.aborted).toBe(true);
   finish?.(roadmapResponse('org/next'));
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(read).toHaveBeenCalledTimes(1);

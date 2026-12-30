@@ -213,8 +213,12 @@ it('finds fallback tasks by title or section and shows done tasks on request', a
   expect(shown()).toEqual(['1.1.2', '2.1.1']);
   await user.click(screen.getByRole('checkbox', {name: 'Open only'}));
   expect(shown()).toEqual(['1.1.1', '1.1.2', '2.1.1']);
-  await user.type(screen.getByRole('searchbox', {name: 'Find task'}), 'build');
+  const search = screen.getByRole('searchbox', {name: 'Find task'});
+  await user.type(search, 'announce');
+  expect(shown()).toEqual(['2.1.1']);
+  await user.clear(search);
+  await user.type(search, 'build');
   expect(shown()).toEqual(['1.1.1', '1.1.2']);
-  await user.type(screen.getByRole('searchbox', {name: 'Find task'}), ' nothing');
+  await user.type(search, ' nothing');
   expect(screen.getByText('No matching numbered tasks. Check the source below.')).toBeTruthy();
 });

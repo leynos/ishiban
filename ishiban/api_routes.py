@@ -54,7 +54,7 @@ class AppConfig:
     workspace_slug: str | None = None
     cookie_secret: bytes | None = None
     github_transport: cabc.Callable[[], GitHubAppTransport] | None = None
-    config_directory: pathlib.Path | None = None
+    config_directory: pathlib.Path | None = dc.field(default=None, kw_only=True)
     cache_directory: pathlib.Path | None = None
     studio_service: StudioService | None = None
 

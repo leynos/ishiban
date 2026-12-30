@@ -139,7 +139,9 @@ function matches(task: Task, {step, phase}: {step: Step; phase: Phase}, index: I
     task.number,
     task.title,
     ...phase.entries,
+    ...phase.trailing,
     ...step.entries,
+    ...step.trailing,
     ...task.entries,
     ...task.details
   ];
@@ -165,7 +167,9 @@ function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[];
           </span>
         </span>
         {step.question && <em className="step-question">Question: {step.question}</em>}
-        {step.entries.length > 0 && <Entries entries={step.entries} />}
+        {(step.entries.length > 0 || step.trailing.length > 0) && (
+          <Entries entries={[...step.entries, ...step.trailing]} />
+        )}
       </button>
       {tasks.map((task) => (
         <Row key={task.number} {...{task, controls}} />
@@ -191,7 +195,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
         <span>
           <b className="eyebrow eyebrow--pine">Phase {phase.number}</b>
           <span className="phase-card__title">{phase.title}</span>
-          <Entries entries={phase.entries} />
+          <Entries entries={[...phase.entries, ...phase.trailing]} />
         </span>
         <span className="mono whitespace-nowrap">
           {done}/{total} complete

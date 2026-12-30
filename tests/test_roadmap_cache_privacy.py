@@ -301,3 +301,25 @@ async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> Non
         result = await reader.refresh(github, name, is_forced=False)
     assert result.status == "unavailable", "An older engine cannot supply a reply."
     assert reader.recent(name) is None, "Do not retain the discarded snapshot."
+
+
+@pytest.mark.asyncio
+async def test_cache_limits_distinct_exports(seeded: RemoteCacheStore) -> None:
+    """Protect the newest write even when timestamps tie."""
+    publications = SharedPublications(seeded)
+    names = [f"df12/repo-{index}" for index in range(65)]
+    await replace_workspace_repositories(
+        seeded,
+        _WS,
+        [
+            CachedWorkspaceRepoLink(name, index, is_private=False)
+            for index, name in enumerate(names, start=10)
+        ],
+        _NOW,
+    )
+    for name in names:
+        key = RoadmapKey(name, "1" * 40, "a" * 64)
+        assert await publications.save(key, None), "Store the confirmed absence."
+    cached = await _cached(seeded)
+    assert len(cached) == 64, "Cap the shared cache across repositories."
+    assert names[-1] in cached, "Retain the just-written repository."

@@ -75,7 +75,7 @@ class MapspliceExporter:
         ExporterIdentity or None
             SHA-256 hex digest and absolute path of the resolved binary.
         """
-        found = shutil.which(self._command)
+        found = await asyncio.to_thread(lambda: shutil.which(self._command))
         if found is None:
             return None
         try:

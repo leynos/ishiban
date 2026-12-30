@@ -1523,7 +1523,11 @@ strict `roadmap_exports` table in `ishiban/storage/remote_cache_schema.py` uses
 `(github_host, repository)` as its primary key. Each row requires `commit_oid`,
 `exporter_sha256` and `cached_at`. The path, blob ID and raw Markdown are
 either all present or all absent. Export JSON is optional. The one-mebibyte
-input and four-mebibyte output bounds apply per row.
+input and four-mebibyte output bounds apply per row. Each successful save
+retains the current write and up to 63 other rows by descending cache time,
+breaking ties by descending row ID in the same transaction. This bounds disk
+growth under repository churn. Scans of more than 64 repositories can require
+repeat downloads after eviction.
 
 The read-through exception in ADR 0009 covers roadmap reads. A first visit can
 populate disposable state without a separate refresh. Separate query and
@@ -1562,14 +1566,15 @@ hierarchy with Effect. It calculates progress from numbered tasks in the source
 document. Selection cannot change completion. The Markdown outline remains
 available on parser failure.
 
-The progress picker reads every other linked repository when the page mounts,
-serially, sharing the existing GET route. Only one read is in flight, so the
-scan cannot flood the GitHub installation and holds at most one turn at the
-worker's Mapsplice lock. Unmounting or a workspace change aborts it. Only
-summaries remain for other projects. Drafts and selected anchors are scoped to
-repository and blob within a mounted workspace. Reloading the page clears that
-memory. Persistent indexing and external vault discovery remain proposed. Both
-prompt pages share the cancellable read hook and command builder.
+When the page mounts, the progress picker reads other linked repositories with
+confirmed GitHub App contents access, serially, sharing the existing GET route.
+Only one read is in flight, so the scan cannot flood the GitHub installation
+and holds at most one turn at the worker's Mapsplice lock. Unmounting or a
+workspace change aborts it. Only summaries remain for other projects. Drafts
+and selected anchors are scoped to repository and blob within a mounted
+workspace. Reloading the page clears that memory. Persistent indexing and
+external vault discovery remain proposed. Both prompt pages share the
+cancellable read hook and command builder.
 
 ### Local prompt configuration
 

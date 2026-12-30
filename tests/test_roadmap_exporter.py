@@ -1,6 +1,7 @@
 """Identify the mapsplice binary and classify its export results."""
 
 import os
+import threading
 import typing as typ
 from unittest import mock
 
@@ -211,3 +212,19 @@ async def test_real_child_end_decides_whether_to_retry(
     _assert_rejection(caplog, f"{case.fields} exit_code={case.exit_code}")
     assert outcome == (None, "final" in case.fields), "Retry only a transient failure."
     assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary roadmap."
+
+
+@pytest.mark.asyncio
+async def test_path_probe_runs_off_loop() -> None:
+    """Even a negative PATH lookup may touch a slow mount."""
+    caller = threading.get_ident()
+    threads: list[int] = []
+
+    def missing(_command: str) -> None:
+        """Record the probing thread for an absent executable."""
+        threads.append(threading.get_ident())
+
+    with mock.patch("ishiban.roadmap_exporter.shutil.which", side_effect=missing):
+        assert await MapspliceExporter().identity() is None, "No executable."
+    assert threads, "Probe the executable path."
+    assert caller not in threads, "Keep PATH checks off the loop."

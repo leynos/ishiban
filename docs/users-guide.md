@@ -1161,15 +1161,16 @@ same number retain separate edits.
 ### Compare projects and inspect progress
 
 Expand **Repository progress** to compare projects. When the page opens,
-Ishiban checks every linked repository in the background, one at a time, and
-shows how many remain. **Markdown only** marks a roadmap that Mapsplice could
-not structure; **Unavailable** marks one it could not read. Leaving the page
-stops the scan, and reopening it checks the repositories again. Choose a row to
-return to that project. The percentage counts completed tasks divided by all
-tasks. Nested details do not add to the denominator. The catalogue shows the
-same figures for each phase and the task count for each step. A numbered detail
-retains its own source checkbox state, so a finished detail satisfies a
-prerequisite even while its parent task remains open.
+Ishiban checks linked repositories with confirmed GitHub App contents access
+one at a time in the background and shows how many remain. **Markdown only**
+marks a roadmap that Mapsplice could not structure; **Unavailable** marks one
+it could not read. Leaving the page stops the scan, and reopening it checks the
+repositories again. Choose a row to return to that project. The percentage
+counts completed tasks divided by all tasks. Nested details do not add to the
+denominator. The catalogue shows the same figures for each phase and the task
+count for each step. A numbered detail retains its own source checkbox state,
+so a finished detail satisfies a prerequisite even while its parent task
+remains open.
 
 Choose a phase or step to jump to it. The structured ledger keeps the question,
 success criteria and subtasks together. Search for a title, number or
@@ -1203,9 +1204,10 @@ between unchanged projects on this page. **Reset template** clears the current
 edit. Drafts survive a data refresh while the roadmap source is unchanged.
 Leaving the page clears them. Ishiban never runs the commands.
 
-The ledger shows activity from every session in the repository. **Parent
-session** offers only those whose Lody identity is known in this workspace, as
-in Issue → Prompt.
+The ledger excludes archived and removed sessions. It shows activity when a
+session's branch, title or pull request title matches a current task anchor in
+the repository. **Parent session** offers only those whose Lody identity is
+known in this workspace, as in Issue → Prompt.
 
 The draft shows prerequisites from the structured roadmap when it is available.
 The Markdown fallback reads each task's own `Requires` clauses and keeps its

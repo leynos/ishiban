@@ -263,3 +263,10 @@ async def _check_roadmap(client: testing.ASGIConductor) -> None:
     assert (await client.post(roadmap, json={})).status_code == 405, (
         "Roadmap access is read-only."
     )
+
+
+def test_positional_cache_directory(tmp_path: pathlib.Path) -> None:
+    """Keep prompt configuration out of a positional disposable cache."""
+    config = AppConfig(None, None, None, None, tmp_path)
+    assert config.cache_directory == tmp_path, "Keep the fifth positional argument."
+    assert config.config_directory is None, "Use the default configuration root."

@@ -12,7 +12,7 @@ from studio_support import linked_reader, studio_service
 
 from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_responses import LinkedRepositories
-from ishiban.studio_roadmap import Roadmaps
+from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
@@ -73,13 +73,26 @@ async def test_failed_access_check_makes_the_roadmap_unavailable(
     )
 
 
-@pytest.mark.asyncio
-async def test_damaged_cache_reaches_the_rebuild(tmp_path: pathlib.Path) -> None:
-    """The reader reports damage to its caller, which replaces the cache."""
-    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
+@pytest.fixture
+def damage() -> sa_exc.DatabaseError:
+    """Model corruption at either boundary of a roadmap read.
+
+    Returns
+    -------
+    DatabaseError
+        The SQLite corruption code wrapped by SQLAlchemy.
+    """
     original = sqlite3.DatabaseError("scripted")
     original.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
-    damage = sa_exc.DatabaseError("SELECT 1", {}, original)
+    return sa_exc.DatabaseError("SELECT 1", {}, original)
+
+
+@pytest.mark.asyncio
+async def test_damaged_cache_reaches_the_rebuild(
+    tmp_path: pathlib.Path, damage: sa_exc.DatabaseError
+) -> None:
+    """The reader reports damage to its caller, which replaces the cache."""
+    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
     reader = Roadmaps("w", service.cache, support.ScriptedExporter())
     try:
         await service.initialize()
@@ -92,5 +105,26 @@ async def test_damaged_cache_reaches_the_rebuild(tmp_path: pathlib.Path) -> None
             await support.read_roadmap(
                 reader, support.scripted_github(support.head_frame())
             )
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_service_retries_roadmap_after_damage(
+    tmp_path: pathlib.Path, damage: sa_exc.DatabaseError
+) -> None:
+    """The service must replace the damaged cache and repeat the read."""
+    service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
+    expected = RoadmapRead("unavailable")
+    try:
+        await service.initialize()
+        engine = service.cache.engine
+        with mock.patch.object(
+            Roadmaps, "refresh", side_effect=[damage, expected]
+        ) as refresh:
+            result = await service.get_roadmap("leynos/ishiban", refresh=True)
+        assert result is expected, "Return the retry result."
+        assert refresh.await_count == 2, "Retry the roadmap once."
+        assert service.cache.engine is not engine, "Replace the damaged cache."
     finally:
         await service.close()

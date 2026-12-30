@@ -38,6 +38,13 @@ _SAVE_IF_READABLE = sa.text(
     "raw_markdown = excluded.raw_markdown, export_json = excluded.export_json, "
     "cached_at = excluded.cached_at"
 )
+# Keep the current write even if the clock repeats or moves backwards.
+_TRIM = sa.text(
+    "DELETE FROM roadmap_exports WHERE rowid IN ("
+    "SELECT rowid FROM roadmap_exports "
+    "WHERE NOT (github_host = :host AND repository = :repo) "
+    "ORDER BY cached_at DESC, rowid DESC LIMIT -1 OFFSET 63)"
+)
 _SELECT = sa.text(
     "SELECT file_path, blob_oid, raw_markdown, export_json FROM roadmap_exports "
     "WHERE github_host = :host AND repository = :repo AND commit_oid = :commit "
@@ -100,7 +107,9 @@ class SharedPublications:
                     "now": self.store.clock.now_iso(),
                 },
             )
-        is_saved = saved.rowcount > 0
+            is_saved = saved.rowcount > 0
+            if is_saved:
+                await conn.execute(_TRIM, _key_parameters(key))
         if not is_saved:
             LOGGER.warning("Roadmap export not saved reason=access")
         return is_saved

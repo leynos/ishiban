@@ -3,7 +3,7 @@ import {describe, expect, it} from 'bun:test';
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {Session} from '../src/contracts';
-import {commandParents, type CommandParent} from '../src/ui/issue-studio/command-parents';
+import {commandParents, matchingSessions, type CommandParent} from '../src/ui/issue-studio/command-parents';
 import {demoCatalogue, demoIssues} from '../src/ui/issue-studio/issue-studio-demo';
 import {useComposerMemory} from '../src/ui/issue-studio/composer-memory';
 import {IssueComposer} from '../src/ui/issue-studio/issue-composer';
@@ -107,11 +107,18 @@ it('forgets a parent that leaves the catalogue until it is chosen again', async 
 });
 
 it('offers only proven parents from the live snapshot and never runs the command', async () => {
-  const fetchSpy = installStudioFetchMock({
-    snapshot: boardWith([peer, owned({sessionId: 'public', title: 'Original'})])
-  });
+  const active = owned({sessionId: 'public', title: 'Original'});
+  const snapshot = boardWith([
+    peer,
+    active,
+    owned({sessionId: 'archived', title: 'Archived', archived: true}),
+    owned({sessionId: 'removed', title: 'Removed', removed: true})
+  ]);
+  expect(matchingSessions(snapshot, 'leynos/ishiban')).toEqual([peer, active]);
+  const fetchSpy = installStudioFetchMock({snapshot});
   render(<StudioPage isDemo={false} />);
   await expectOriginalParent();
+  expect([...parentSelect().options].map(({value}) => value)).toEqual(['', 'public']);
   for (const [, init] of fetchSpy.mock.calls) expect([undefined, 'GET']).toContain(init?.method);
 });
 

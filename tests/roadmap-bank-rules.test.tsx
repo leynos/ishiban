@@ -21,10 +21,10 @@ interface Exchange {
   signal: AbortSignal | null | undefined;
 }
 /** Echo each template as its own preview, or refuse one that asks to fail. */
-function serve(read: () => Response = () => Response.json(bank)) {
+function serve(read: (url: RequestInfo | URL, init?: RequestInit) => Response = () => Response.json(bank)) {
   const previews: Exchange[] = [];
-  const respond = mock((_url: RequestInfo | URL, init?: RequestInit) => {
-    if (init?.method !== 'POST') return Promise.resolve(read());
+  const respond = mock((url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Promise.resolve(read(url, init));
     const {source} = JSON.parse(String(init.body));
     previews.push({source, signal: init.signal});
     if (source === 'broken') return Promise.resolve(Response.json({description: 'Bad template.'}, {status: 400}));
@@ -86,6 +86,37 @@ it('saves a changed template only under a free, shared name', async () => {
   }
   change('Template name', 'Fresh');
   expect(isDisabled('Save new template')).toBe(false);
+});
+
+it.each([
+  ['Shared', 'Update shared template'],
+  ['Fresh', 'Save new template']
+])('writes and selects the saved template %s', async (name, action) => {
+  const user = userEvent.setup();
+  const writes: unknown[] = [];
+  serve((url, init) => {
+    if (init?.method !== 'PUT') return Response.json(bank);
+    const body = JSON.parse(String(init.body));
+    writes.push({url, body});
+    return Response.json({...bank, revision: '2', templates: {...bank.templates, [body.name]: body.source}});
+  });
+  mount();
+  const selector = await screen.findByLabelText<HTMLSelectElement>('Template');
+  await user.click(screen.getByText('Template bank'));
+  change('Jinja template', 'edited body');
+  change('Template name', name);
+  await user.click(screen.getByRole('button', {name: action}));
+  await screen.findByText(/Template saved/);
+  expect(writes).toEqual([
+    {
+      url: '/api/v1/roadmap-prompts?repo=team%2Fproject',
+      body: {type: 'template', revision: bank.revision, name, source: 'edited body'}
+    }
+  ]);
+  expect(selector.value).toBe(name);
+  await user.selectOptions(selector, 'Taken');
+  await user.selectOptions(selector, name);
+  expect(screen.getByLabelText<HTMLTextAreaElement>('Jinja template').value).toBe('edited body');
 });
 
 it('never offers to update a built-in template', async () => {

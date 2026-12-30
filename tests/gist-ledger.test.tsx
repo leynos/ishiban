@@ -76,6 +76,46 @@ it('combines a query with a filter and explains an empty ledger', async () => {
   expect(screen.getByText('No tasks match these filters.').previousElementSibling).toBeNull();
 });
 
+/** Build an unlabelled note for the phase and step fixtures. */
+const entry = (value: string) => ({key: null, value, entries: []});
+
+it('renders and searches trailing phase and step entries', async () => {
+  const data = roadmapWithTasks([{number: '2.1', title: 'Tracked task', state: 'open', requires: []}]);
+  const phase = data.phases[0];
+  if (!phase) throw new Error('The roadmap fixture must contain a phase');
+  const withTrailingEntries = {
+    ...data,
+    phases: [
+      {
+        ...phase,
+        trailing: [entry('phase trailing marker')],
+        steps: phase.steps.map((step) => ({...step, trailing: [entry('step trailing marker')]}))
+      }
+    ]
+  };
+  render(
+    <Workspace
+      data={withTrailingEntries}
+      sessions={new Map()}
+      source={null}
+      path="roadmap.md"
+      memory={{selected: '2.1', drafts: new Map(), scroll: 0}}
+      renderDraft={() => null}
+    />
+  );
+  const user = userEvent.setup();
+
+  expect(screen.getByText('phase trailing marker')).toBeTruthy();
+  expect(screen.getByText('step trailing marker')).toBeTruthy();
+
+  const field = screen.getByRole('searchbox', {name: 'Filter roadmap items'});
+  await user.type(field, 'phase trailing marker');
+  expect(visibleTasks()).toEqual(['Task 2.1 complete']);
+  await user.clear(field);
+  await user.type(field, 'step trailing marker');
+  expect(visibleTasks()).toEqual(['Task 2.1 complete']);
+});
+
 it('moves focus to the ledger when the graph node that led there has gone', async () => {
   const user = mount();
   await user.click(screen.getByRole('button', {name: 'Dependency Graph (DAG)'}));

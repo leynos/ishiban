@@ -29,7 +29,7 @@ function selfLoopElements(svg: HTMLElement) {
 /** Require the eight numeric points of one cubic SVG path. */
 function cubicCoordinates(pathData: string): (index: number) => number {
   const coordinates = [...pathData.matchAll(/-?\d+(?:\.\d+)?/g)].map((match) => Number(match[0]));
-  if (coordinates.length !== 8) throw new Error('Self-dependency edge is not one cubic path');
+  if (coordinates.length !== 8) throw new Error('Dependency edge is not one cubic path');
   return (index: number): number => {
     const value = coordinates[index];
     if (value === undefined) throw new Error(`Missing path coordinate ${index}`);
@@ -80,6 +80,32 @@ it('shows solid satisfied edges, dashed unmet edges, a legend and selected empha
   expect(Number(selectedPaths[0]?.getAttribute('stroke-width'))).toBeGreaterThan(
     Number(selectedPaths[1]?.getAttribute('stroke-width'))
   );
+});
+
+it('points from each prerequisite to the task it unlocks, including both rollout dependencies', () => {
+  const {svg} = graph(roadmap(['2.1', '2.2']));
+  const ports = (number: string) => {
+    const box = svg.querySelector(`a[href="#anchor-${number}"] rect`);
+    if (!box) throw new Error(`Missing task ${number}`);
+    const left = Number(box.getAttribute('x'));
+    const middle = Number(box.getAttribute('y')) + Number(box.getAttribute('height')) / 2;
+    return {entry: [left, middle], exit: [left + Number(box.getAttribute('width')), middle]};
+  };
+  const foundation = ports('2.1');
+  const integration = ports('2.2');
+  const rollout = ports('2.3');
+  const edges = [...svg.querySelectorAll('svg > path[stroke]')].map((path) => {
+    expect(path.getAttribute('marker-end')).toMatch(/^url\(#dep-arrow-/);
+    const at = cubicCoordinates(path.getAttribute('d') ?? '');
+    return [
+      [at(0), at(1)],
+      [at(6), at(7)]
+    ];
+  });
+  expect(edges).toHaveLength(3);
+  expect(edges).toContainEqual([foundation.exit, integration.entry]);
+  expect(edges).toContainEqual([foundation.exit, rollout.entry]);
+  expect(edges).toContainEqual([integration.exit, rollout.entry]);
 });
 
 it('lays dependent tasks in later columns with status styling and selection', async () => {
