@@ -23,7 +23,7 @@ from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
 from ishiban.studio_api import mount_studio
 from ishiban.studio_lody import StudioLodyReader
-from ishiban.studio_service import StudioService, StudioServiceConfig
+from ishiban.studio_service import StudioResponse, StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -69,6 +69,7 @@ async def test_studio_routes_serve_cached_data_and_reject_writes(
             await client.get("/api/v1/studio/issues?repo=other/team")
         ).status_code == 404, "Only linked repositories are readable."
         await _check_roadmap(client)
+        await _check_plan(client, service)
         issues_resp = await client.get("/api/v1/studio/issues?repo=leynos/ishiban")
         assert issues_resp.status_code == 200, "Issues route must succeed."
         assert issues_resp.json["issues"][0]["issueNumber"] == 104, (
@@ -244,6 +245,25 @@ async def test_single_flight_coalesces_concurrent_issue_sync(
         )
     finally:
         await service.close()
+
+
+async def _check_plan(client: testing.ASGIConductor, service: StudioService) -> None:
+    """Route an exact plan selector through Falcon and preserve its response."""
+    payload: dict[str, object] = {
+        "workspaceId": _WS,
+        "repository": "leynos/ishiban",
+        "number": "1.2.4",
+        "plan": {"branch": "main", "commitOid": "b" * 40, "filename": "1.2.4-plan.md"},
+    }
+    with mock.patch.object(
+        service, "get_execplan", return_value=StudioResponse(payload)
+    ) as read:
+        response = await client.get(
+            "/api/v1/studio/roadmap?repo=leynos/ishiban&plan=1.2.4"
+        )
+    read.assert_awaited_once_with("leynos/ishiban", "1.2.4")
+    assert response.status_code == 200, "Serve a linked repository's plan."
+    assert response.json == payload, "Keep the exact filename and pinned commit."
 
 
 async def _check_roadmap(client: testing.ASGIConductor) -> None:

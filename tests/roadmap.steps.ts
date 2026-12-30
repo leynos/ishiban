@@ -82,7 +82,7 @@ const rows = [
 ] as const;
 
 /** Simulate two actionable tasks and a single matching Lody observation. */
-function appResponse(url: URL, reads: string[]) {
+function appResponse(url: URL, reads: string[], markdownOnly = false) {
   const metadata = {workspaceId: 'ws', freshness: 'cached', syncedAt: null, errorCategory: null};
   if (url.pathname.endsWith('/repositories'))
     return Response.json({
@@ -138,20 +138,24 @@ function appResponse(url: URL, reads: string[]) {
     oid: 'file',
     commitOid: revision,
     path: 'docs/roadmap.md',
-    markdown: lines.join('\n'),
-    export: data
+    markdown: markdownOnly ? '- [ ] 2.0.1 First task\n- [x] 2.0.2 Ship changes' : lines.join('\n'),
+    export: markdownOnly ? null : data
   });
 }
 
-Given('a task link to the second entry with a running session', () => {
+/** Open the same task against either a structured export or its Markdown fallback. */
+function linkedTask(markdownOnly: boolean) {
   cleanup();
   globalThis.localStorage.clear();
   const reads: string[] = [];
-  globalThis.history.replaceState(null, '', '#org/busy/2.0.2');
-  const read = async (input: RequestInfo | URL) => appResponse(new URL(String(input), 'http://localhost'), reads);
+  globalThis.history.replaceState(null, '', '/studio/roadmap#org/busy/2.0.2');
+  const read = async (input: RequestInfo | URL) =>
+    appResponse(new URL(String(input), 'http://localhost'), reads, markdownOnly);
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   return {reads};
-});
+}
+
+Given('a task link to the second entry with a running session', () => linkedTask(false));
 When('the operator opens a linked task menu', async (state) => {
   render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
@@ -317,5 +321,20 @@ Then('an explicit project link overrides the remembered project', async (state) 
   render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   await screen.findByText('Dependency Graph (DAG)');
   expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('org/busy');
+  return state;
+});
+
+Given('a Markdown-only link to a completed task', () => linkedTask(true));
+When('the operator opens that roadmap', (state) => {
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  return state;
+});
+Then('the completed task is selected despite the default filter', async (state) => {
+  expect(await screen.findByRole('button', {name: /Ship changes/, pressed: true})).toBeTruthy();
+  return state;
+});
+Then('selecting the open task updates the fragment', async (state) => {
+  fireEvent.click(screen.getByRole('button', {name: /First task/}));
+  await waitFor(() => expect(globalThis.location.hash).toBe('#org/busy/2.0.1'));
   return state;
 });

@@ -1187,7 +1187,9 @@ runs with `--no-github`. Without `mapsplice`, the page offers a simpler
 numbered checkbox outline and the original Markdown. The outline keeps edited
 briefs and the selected task when switching between repositories and returning
 to the same source revision. A changed roadmap source starts a new draft. Tasks
-with the same number retain separate edits.
+with the same number retain separate edits. Selecting a duplicate keeps that
+row selected when the address updates. A new visit to a shared number starts at
+its first occurrence.
 
 ### Compare projects and inspect progress
 

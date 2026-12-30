@@ -40,3 +40,9 @@ Feature: Roadmap progress from the collector
     When the operator visits another project and saves graph and filter choices
     Then a fresh visit restores the project and view settings
     And an explicit project link overrides the remembered project
+
+  Scenario: Follow a completed task in a Markdown-only roadmap
+    Given a Markdown-only link to a completed task
+    When the operator opens that roadmap
+    Then the completed task is selected despite the default filter
+    And selecting the open task updates the fragment
