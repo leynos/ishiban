@@ -189,6 +189,8 @@ it.each<[string, Record<string, string>]>([
   ['another workspace', {workspaceId: 'other'}],
   ['a branch other than main for main', {refName: 'feature'}],
   ['another revision', {revision: 'release'}],
+  ['a non-hexadecimal SHA-256 OID', {commitOid: 'a'.repeat(63) + 'z'}],
+  ['a non-hexadecimal SHA-1 OID', {commitOid: 'b'.repeat(39) + 'z'}],
   ['an intermediate OID length', {commitOid: 'a'.repeat(48)}],
   ['a malformed commit', {commitOid: 'abc123'}]
 ])('treats a response for %s as unavailable', async (_reason, change) => {
