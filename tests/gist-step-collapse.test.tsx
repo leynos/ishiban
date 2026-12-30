@@ -92,6 +92,14 @@ it('reveals a completed task named by a direct anchor', async () => {
   expect(finished.getAttribute('aria-expanded')).toBe('true');
 });
 
+it('reveals a nested detail named by a direct anchor', () => {
+  mount('2.1.1.1');
+  const heading = screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/});
+  expect(heading.getAttribute('aria-expanded')).toBe('true');
+  const step = within(heading.closest('section')!);
+  expect(step.getByRole('button', {name: /Detail 2\.1\.1\.1/, pressed: true})).toBeTruthy();
+});
+
 it('toggles each step with Enter and Space without changing another step', async () => {
   const {user} = mount();
   const finished = screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/});

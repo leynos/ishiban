@@ -1350,9 +1350,8 @@ In the structured ledger, steps whose tasks are all complete start collapsed.
 An empty step stays expanded. Click a step heading, or focus it and press Enter
 or Space, to show or hide its contents. The heading keeps the step number and
 full task count when closed. Counts use the full roadmap even after filtering.
-Your open or closed choice stays with that project and roadmap while the page
-is open. A link to a task inside a closed step opens the step so the task can
-be inspected.
+Each project and roadmap retains its step choices while the page is open. A
+link to a task inside a closed step opens the step so the task can be inspected.
 
 ### Find work that unlocks other tasks
 
