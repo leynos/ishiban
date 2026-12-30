@@ -522,38 +522,47 @@ schedule targeting that existing session, or native out-of-turn background work
 reported by the session's machine daemon (`lody session status` returning
 `status.type == "idle"` with `liveStatus.state == "running"`)—renders in the
 same dark green as an active running tile with an empty circle (`○`) instead of
-`↗`, and exposes its background-work provenance in the inspector. The board
-shows a brief update cue when journalled background work starts or stops,
-including when a previous on-demand activity reading remains visible. On-demand
-activity reads alone do not trigger that cue. When the last background source
-ends, a retained on-demand reading returns to idle. A schedule list longer than
-one bounded refresh remains at its last complete result until later refreshes
-finish and verify the scan. Each multi-page result is checked against a second
-complete read because Lody pages can change between offset requests. A
-single-page result is available immediately. The board summary renders the
-activity key as inert compact-scale (`12px`) tiles next to each label so every
-activity swatch remains legible at any density. On Compact and larger densities
-(and on List and workflow-exception controls), a small cut-out at the top-right
-corner marks a task whose primary PR targets a branch other than the
-repository's default branch (or `main` when the repository default branch is
-unavailable). Overview density omits the corner cut-out to preserve legibility
-at `7px`, while the accessible label and inspector retain the full PR target
-provenance, including the default target and whether `main` is an assumed
-fallback. When an idle task's primary active pull request has received a
-completed CodeRabbit review on its current head commit with no pushes since,
-Compact and larger tiles replace the idle dot (`·`) with the monochrome Noto
-Emoji 18.0 rabbit outline (and List view shows the rabbit beside the task
-title) so idle PRs ready to resume stand out; Overview density omits the rabbit
-icon at `7px` while retaining the accessible label, board legend, and inspector
-provenance and shows the idle dot. A failed latest turn keeps its oxide tile
-and a separate failure cue alongside the rabbit at Compact and larger
-densities. If a GitHub refresh fails, the prior review cue clears until a
-successful lookup can verify the current head; cached workflow and branch facts
-remain available. Labels retain the observed activity and workflow stage. A
-brief halo indicates a newly received session update, independently of outcome.
-List-view pulses stay within the updated task's button. Initial hydration,
-duplicate replay, and view changes do not trigger a pulse; reduced-motion
-preferences disable the animation. Empty placeholders are inert.
+`↗`, and exposes its background-work provenance in the inspector. When that
+idle session has an explicit Lody `automation` background source, its tile
+instead has a static green stripe and an `A` glyph. This cue also applies to an
+otherwise idle tile outside **Awaiting background**. A running tile stays solid
+green, and a schedule or native background source alone does not add the
+stripe. List view places the stripe beside the text. A failed latest turn keeps
+its oxide treatment and the accessible automation label. The activity key
+explains the stripe. The tile's accessible name says when its automation
+evidence is retained or unavailable. The cue reflects the selected family
+member and starts no new Lody read. The board shows a brief update cue when
+journalled background work starts or stops, including when a previous on-demand
+activity reading remains visible. On-demand activity reads alone do not trigger
+that cue. When the last background source ends, a retained on-demand reading
+returns to idle. A schedule list longer than one bounded refresh remains at its
+last complete result until later refreshes finish and verify the scan. Each
+multi-page result is checked against a second complete read because Lody pages
+can change between offset requests. A single-page result is available
+immediately. The board summary renders the activity key as inert compact-scale
+(`12px`) tiles next to each label so every activity swatch remains legible at
+any density. On Compact and larger densities (and on List and
+workflow-exception controls), a small cut-out at the top-right corner marks a
+task whose primary PR targets a branch other than the repository's default
+branch (or `main` when the repository default branch is unavailable). Overview
+density omits the corner cut-out to preserve legibility at `7px`, while the
+accessible label and inspector retain the full PR target provenance, including
+the default target and whether `main` is an assumed fallback. When an idle
+task's primary active pull request has received a completed CodeRabbit review
+on its current head commit with no pushes since, Compact and larger tiles
+replace the idle dot (`·`) with the monochrome Noto Emoji 18.0 rabbit outline
+(and List view shows the rabbit beside the task title) so idle PRs ready to
+resume stand out; Overview density omits the rabbit icon at `7px` while
+retaining the accessible label, board legend, and inspector provenance and
+shows the idle dot. A failed latest turn keeps its oxide tile and a separate
+failure cue alongside the rabbit at Compact and larger densities. If a GitHub
+refresh fails, the prior review cue clears until a successful lookup can verify
+the current head; cached workflow and branch facts remain available. Labels
+retain the observed activity and workflow stage. A brief halo indicates a newly
+received session update, independently of outcome. List-view pulses stay within
+the updated task's button. Initial hydration, duplicate replay, and view
+changes do not trigger a pulse; reduced-motion preferences disable the
+animation. Empty placeholders are inert.
 
 | PR association evidence                                                                                      | Workflow stage |
 | ------------------------------------------------------------------------------------------------------------ | -------------- |

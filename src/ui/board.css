@@ -302,6 +302,29 @@
   color: #fff;
 }
 
+/* Keep the stripe beside list text so its background stays legible. */
+[data-idle-automation="true"] {
+  --automation-stripe: repeating-linear-gradient(135deg, var(--color-pine) 0 3px, var(--color-sage) 3px 6px);
+}
+
+.session-mark[data-idle-automation="true"] {
+  background: var(--color-sage) var(--automation-stripe);
+  border-color: var(--color-pine);
+  color: var(--color-paper);
+}
+
+.session-list-item[data-idle-automation="true"] {
+  background-image: var(--automation-stripe);
+  background-repeat: no-repeat;
+  background-size: 0.5rem 100%;
+}
+
+.ishiban-board:not([data-density="overview"]) button.session-mark[data-idle-automation="true"] > .session-mark__glyph,
+.session-mark.session-mark--key[data-idle-automation="true"] > span {
+  background: var(--color-paper);
+  color: var(--color-pine);
+}
+
 .activity-waiting {
   background: var(--color-amber);
   border-color: #9b742c;

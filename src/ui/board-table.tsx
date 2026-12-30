@@ -91,7 +91,7 @@ function SessionMark({
 }): ReactElement {
   const {annotation} = annotationForFamily(session, taskAnnotations.annotations);
   const facts = markFacts(repository, session, currentGeneration, annotation);
-  const {activity, evidence: provenance, condition, hasCodeRabbitReview, label} = facts;
+  const {activity, evidence: provenance, condition, hasCodeRabbitReview, hasIdleAutomation, label} = facts;
   const context = useDisplayedSession(session.context);
   const tooltipFacts = taskTooltipFacts({...session, context}, repository, currentGeneration, context.inspectorStack);
   return (
@@ -119,7 +119,7 @@ function SessionMark({
           type="button"
         >
           <span aria-hidden="true" className="session-mark__glyph">
-            {activitySymbol(activity)}
+            {hasIdleAutomation ? 'A' : activitySymbol(activity)}
           </span>
           {hasCodeRabbitReview ? <CodeRabbitIcon className="session-mark__rabbit" /> : null}
           {condition.glyph === null ? null : (

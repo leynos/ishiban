@@ -238,16 +238,28 @@ export function evidenceLabel(session: Session, currentGeneration: GenerationSco
   return durableEvidenceLabel(session, currentGeneration);
 }
 
+/**
+ * Compare the session's durable evidence with its own source generation.
+ * @param session Displayed member, including any separate activity reading.
+ * @param currentGeneration Single-provider generation or complete collector.
+ * @returns Metadata refreshes carry earlier evidence even within one generation.
+ */
+export function evidenceGenerationOf(session: Session, currentGeneration: GenerationScope) {
+  if (session.lastEvidenceGeneration === null) return 'missing';
+  if (session.source === 'metadata') return 'carried';
+  const generation = generationFor(currentGeneration, session);
+  if (generation === undefined) return 'unavailable';
+  return session.lastEvidenceGeneration === generation ? 'current' : 'carried';
+}
+
 /** Use only the generation of the source that published this evidence. */
 function durableEvidenceLabel(session: Session, currentGeneration: GenerationScope): string {
-  if (session.lastEvidenceGeneration === null) {
-    return 'No durable evidence recorded';
-  }
-  const generation = generationFor(currentGeneration, session);
-  if (generation === undefined) {
+  const status = evidenceGenerationOf(session, currentGeneration);
+  if (status === 'missing') return 'No durable evidence recorded';
+  if (status === 'unavailable') {
     return `Durable evidence from generation ${session.lastEvidenceGeneration}; current generation unavailable`;
   }
-  if (session.lastEvidenceGeneration !== generation) {
+  if (status === 'carried') {
     return `Carried forward from generation ${session.lastEvidenceGeneration}`;
   }
   return `Durable evidence in generation ${session.lastEvidenceGeneration}; ${session.freshness}`;

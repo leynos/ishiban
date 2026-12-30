@@ -36,6 +36,11 @@ Table 1. Workspace operations, scopes and parity tests under `tests/`.
 
 ## Response contract
 
+`board_families` returns each selected family's member rows, including their
+`backgroundTaskSources`, `hasBackgroundTask`, activity and freshness. An agent
+can therefore identify the same idle automation evidence as the board without a
+separate Lody read.
+
 The [board response example](mcp-board-response-v1.json) records the JSON types
 and fields that both `board_snapshot` and `/api/v1/snapshot` return for a
 workspace with one newly observed session. Each leaf names its JSON type in

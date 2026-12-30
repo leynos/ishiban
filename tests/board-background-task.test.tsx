@@ -52,7 +52,7 @@ function backgroundTaskSessions(): readonly Session[] {
   ];
 }
 
-it('renders idle awaiting background task marks with active dark-green styling, empty circle glyph, and compact key tiles', () => {
+it('renders awaiting background marks with an automation cue only on the matching source', () => {
   render(<Board connection="Connected" snapshot={followingSnapshot(backgroundTaskSessions())} />);
 
   const keyTiles = [...document.querySelectorAll('.board-summary__key .session-mark--key')];
@@ -74,9 +74,11 @@ it('renders idle awaiting background task marks with active dark-green styling, 
   });
 
   expect(directMark.className).toContain('activity-awaiting-background');
-  expect(directMark.querySelector('span')?.textContent).toBe('○');
+  expect(directMark.querySelector('span')?.textContent).toBe('A');
+  expect(directMark.getAttribute('data-idle-automation')).toBe('true');
   expect(derivedMark.className).toContain('activity-awaiting-background');
   expect(derivedMark.querySelector('span')?.textContent).toBe('○');
+  expect(derivedMark.hasAttribute('data-idle-automation')).toBe(false);
   expect(runningMark.className).toContain('activity-running');
   expect(runningMark.querySelector('span')?.textContent).toBe('↗');
   expect(idleMark.className).toContain('activity-idle');

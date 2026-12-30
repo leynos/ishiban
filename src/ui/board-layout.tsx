@@ -195,6 +195,12 @@ function BoardSummary({
       </span>
       <span>Each stage has five marks across; rows expand with the work.</span>
       <ActivityKey />
+      <span className="activity-key__item">
+        <span aria-hidden="true" className="session-mark session-mark--key activity-idle" data-idle-automation="true">
+          <span>A</span>
+        </span>
+        striped idle tile: Lody automation evidence
+      </span>
       <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
       <span>Status: dashed oxide halo marked Blocked · dashed blue halo marked Prioritized</span>
       <span className="activity-key__item">

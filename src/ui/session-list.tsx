@@ -15,6 +15,7 @@ function listItemSummary(facts: ReturnType<typeof markFacts>): string {
   return [
     facts.activityLabel,
     facts.condition.label,
+    facts.automationLabel,
     facts.codeRabbitLabel,
     facts.prTarget.label,
     facts.taskStatusText,
