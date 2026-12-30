@@ -10,6 +10,7 @@ transitions are finished turns, and runtime evidence versions final answers.
 so that a turn's end is known even before the queue's first scan.
 """
 
+import hashlib
 import json
 import typing as typ
 
@@ -46,18 +47,28 @@ def _turn_identity(turn: object) -> str | None:
     return json.dumps([turn.get(key) for key in keys], separators=(",", ":"))
 
 
-def _active_identities(value: object) -> tuple[str, ...]:
-    """Ignore replay ordering and duration while tracking sibling turns.
+def _active_revision(value: object) -> str | None:
+    """Track sibling changes without sorting or keeping all turn identities.
+
+    Summing digests modulo 2**256 makes order immaterial while counting
+    repeated identities. The public preview revision omits assistant IDs,
+    which can change independently of the user turn during a poll.
 
     Returns
     -------
-    tuple[str, ...]
-        Sorted identities, or an empty tuple for a metadata-only row.
+    str or None
+        A 64-character change detector, or None without any stored turns.
     """
     if not isinstance(value, list):
-        return ()
-    identities = (_turn_identity(item) for item in value)
-    return tuple(sorted(item for item in identities if item is not None))
+        return None
+    total: int | None = None
+    for turn in value:
+        identity = _turn_identity(turn)
+        if identity is None:
+            continue
+        digest = hashlib.sha256(identity.encode()).digest()
+        total = ((total or 0) + int.from_bytes(digest)) % (1 << 256)
+    return None if total is None else f"{total:064x}"
 
 
 def _message_time(value: object) -> float | None:
@@ -89,7 +100,7 @@ def session_activity(row: cabc.Mapping[str, object]) -> SessionActivity:
         turn_state=state if isinstance(state, str) else None,
         state=projection_evidence(row).state,
         turn=_turn_identity(latest),
-        active_turns=_active_identities(row.get("activeTurns")),
+        active_turns_revision=_active_revision(row.get("activeTurns")),
         last_message_at=_message_time(row.get("lastMessageAt")),
         fence=private_execution_fence(row),
         message_revision=projection_message_revision(row),
@@ -117,8 +128,8 @@ def activity_key(activity: SessionActivity) -> str:
         activity.message_revision,
     ]
     # Keep existing settled keys reusable for rows with no active turns.
-    if activity.active_turns:
-        facts.append(activity.active_turns)
+    if activity.active_turns_revision:
+        facts.append(activity.active_turns_revision)
     return json.dumps(facts, separators=(",", ":"))
 
 
