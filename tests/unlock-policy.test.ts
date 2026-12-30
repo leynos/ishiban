@@ -126,3 +126,18 @@ it('gives each task the lowest credit that reaches it, halved for every outside 
     })
   );
 });
+
+it.each([
+  {names: ['bar', 'Zoo', 'cat', 'Foo', 'Alpha', 'bee'], expected: ['Alpha', 'Foo', 'Zoo', 'bar', 'bee']},
+  {names: ['\u{10000}', '\uE000'], expected: ['\uE000', '\u{10000}']}
+])('breaks equal scores by Unicode code point before taking five leaders from $names', ({names, expected}) => {
+  const tasks = names.flatMap((name) => {
+    const id = `acme/${name}/1.1.1`;
+    return [
+      {id, waiting: new Set<string>(), isUnverified: false},
+      {id: `acme/${name}/1.1.2`, waiting: new Set([id]), isUnverified: false}
+    ];
+  });
+  const {leaders} = rankUnlocks(tasks, 'Immediate');
+  expect(leaders.map(([id, {score}]) => [id, score])).toEqual(expected.map((name) => [`acme/${name}/1.1.1`, 1]));
+});

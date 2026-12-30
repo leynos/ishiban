@@ -68,6 +68,16 @@ dense groups. For example, 65 consumers waiting on 128 open tasks use 8,320
 edges across 193 tasks and fit the budget. Overlapping selectors count each
 distinct prerequisite once per consumer.
 
+Both rankings break equal scores by Unicode code point in the qualified task
+identity. This keeps the top five independent of the browser locale.
+
+The portfolio resource limits are a functional parity exception pending
+maintainer review. MCP may refuse a graph that the browser can rank. The API
+worker serves other requests while ranking, so the portfolio tool limits
+provider fan-out to 32 direct upstream reads, the inventory to 2,048 tasks,
+traversal to the work budget above, and output to one MiB. An oversized ranking
+returns a tool error instead of silently dropping tasks or leaders.
+
 The six Studio provider tools and `roadmap_portfolio` advertise
 `readOnlyHint=false` because even a cache miss may contact a provider, consume
 quota and update local state. Clients should request consent accordingly. These
