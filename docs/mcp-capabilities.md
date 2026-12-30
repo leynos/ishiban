@@ -58,7 +58,15 @@ selection of upstream revisions and the optional inclusion of archived sessions
 do not grant access to any other workspace. Use `roadmap_portfolio` to rank the
 visible linked projects from Studio evidence. For a what-if calculation,
 `roadmap_unlocks` uses the outstanding dependencies supplied by the client.
-Demo fixtures belong to the browser and never join the live workspace.
+Both ranking paths enforce a combined limit of 8,192 prerequisite edges before
+tracing descendants. Cached graphs count local and external selectors before
+decoding any vertices.
+
+The six Studio provider tools and `roadmap_portfolio` advertise
+`readOnlyHint=false` because even a cache miss may contact a provider, consume
+quota and update local state. Clients should request consent accordingly. These
+calls cannot change remote issues, repositories or sessions. Demo fixtures
+belong to the browser and never join the live workspace.
 
 Version 1 uses object arguments and structured results. Add optional fields
 compatibly. Keep old names, required inputs, revision meanings and subscription

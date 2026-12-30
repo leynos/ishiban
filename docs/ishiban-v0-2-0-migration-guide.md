@@ -243,6 +243,14 @@ The **Sessions** page reads messages only for a selected session. Opening the
 page reads none, and Ishiban does not store messages on disk. See
 [Inspect a Lody session](users-guide.md#inspect-a-lody-session).
 
+## Connect a local agent
+
+The server now offers
+[Model Context Protocol (MCP)](users-guide.md#connect-a-local-agent-with-mcp)
+over Streamable HTTP at `http://127.0.0.1:8765/mcp`. Register that URL with a
+trusted local client. Keep the server on loopback because the endpoint accepts
+unauthenticated reads and local edits.
+
 ## Keep the upgraded state
 
 Treat migration as one-way. Reverse 0007 first in development, which forgets

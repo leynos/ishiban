@@ -68,6 +68,7 @@ def portfolio_tool(studio: StudioService) -> Tool:
         "Rank roadmap unlocks from linked evidence and selected upstream revisions.",
         _TOOL_SCHEMA,
         lambda args: _rank_portfolio(studio, args),
+        writes=True,
     )
 
 

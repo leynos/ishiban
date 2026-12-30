@@ -5468,16 +5468,27 @@ deliberate exception and seek maintainer review.
 Start at the application operation. Bind its dependencies once in `create_app`.
 Use `Tool` for named operations with closed JSON input schemas and asynchronous
 handlers. Signal expected rejections with `ToolError` and a safe explanation.
+Use `tests.mcp_board_support.board_clients` for parity tests that need a single
+task and a fixed clock. Use `tests.mcp_support.client_at` when the test owns
+its server or needs a notification callback.
+
 Keep protocol objects inside `mcp_transport`. Test browser and MCP output
 against the same fixture and exercise rejected requests, including races for
 writes. Refer to the applicable test file in the matrix.
+
+Both MCP ranking paths call `mcp_unlocks.rank_for_tool` to run the pure ranker
+off the event loop and translate invalid graph sizes to a bounded client error.
+Cached graphs count dependency lists before decoding rows. The domain ranker
+checks the combined edge count before tracing descendants.
 
 The ordinary pytest suite in continuous integration (CI) runs
 `tests/test_mcp_contract.py`. It compares registered paths and discovered tools
 with the matrix, calls every tool with invalid input and checks schema, write
 classification and source snapshots. These cover browser actions, HTTP routes,
-MCP adapters, shared projections and response builders. The network test also
-checks a populated HTTP and MCP response against the
+all Python modules under `ishiban/`, including shared services that construct
+responses outside the HTTP and MCP adapters. This deliberately includes
+internal changes so that a new service cannot escape the review by its name.
+The network test also checks a populated HTTP and MCP response against the
 [versioned field inventory](mcp-board-response-v1.json). Review changed fields,
 including nullability, update the inventory and matrix, and exercise their
 meaning in a parity test. A negative control injects a new field into both

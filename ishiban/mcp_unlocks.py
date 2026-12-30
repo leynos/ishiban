@@ -7,7 +7,13 @@ from http import HTTPStatus
 import msgspec
 
 from ishiban.mcp_contract import Frame, Tool, ToolError
-from ishiban.roadmap_unlocks import OpenTask, Outlook, rank_unlocks
+from ishiban.roadmap_unlocks import (
+    EdgeLimitError,
+    OpenTask,
+    Outlook,
+    Ranking,
+    rank_unlocks,
+)
 
 _NAME = {"type": "string", "minLength": 1, "maxLength": 256}
 _TASK = {
@@ -38,11 +44,6 @@ async def _rank(args: Frame) -> Frame:
     -------
     dict
         Guaranteed and conditional unlocks for each candidate.
-
-    Raises
-    ------
-    ToolError
-        For repeated public task identities.
     """
     tasks = [
         OpenTask(
@@ -52,13 +53,29 @@ async def _rank(args: Frame) -> Frame:
         )
         for row in typ.cast("list[Frame]", args["tasks"])
     ]
+    outlook = typ.cast("Outlook", args.get("outlook", "Immediate"))
+    return msgspec.to_builtins(await rank_for_tool(tasks, outlook))
+
+
+async def rank_for_tool(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
+    """Share off-loop ranking and safe errors between both MCP ranking tools.
+
+    Returns
+    -------
+    Ranking
+        Scores and leaders for the chosen outlook.
+
+    Raises
+    ------
+    ToolError
+        For repeated task identities or excessive prerequisite counts.
+    """
     try:
-        result = await asyncio.to_thread(
-            rank_unlocks, tasks, typ.cast("Outlook", args.get("outlook", "Immediate"))
-        )
+        return await asyncio.to_thread(rank_unlocks, tasks, outlook)
+    except EdgeLimitError as error:
+        raise ToolError(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, str(error)) from error
     except ValueError:
         raise ToolError(HTTPStatus.BAD_REQUEST, "Duplicate task identity.") from None
-    return msgspec.to_builtins(result)
 
 
 UNLOCKS = Tool(

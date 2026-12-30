@@ -4,6 +4,13 @@ import collections
 import dataclasses as dc
 import typing as typ
 
+MAX_GRAPH_EDGES = 8192
+
+
+class EdgeLimitError(ValueError):
+    """The combined dependency count exceeds the ranking budget."""
+
+
 type Outlook = typ.Literal["Immediate", "Ambitious", "Ikarean"]
 
 
@@ -175,6 +182,30 @@ class Ranking(typ.TypedDict):
     outlook: Outlook
 
 
+def _validated_dependencies(tasks: list[OpenTask]) -> dict[str, frozenset[str]]:
+    """Bound work before tracing the same graph from multiple roots.
+
+    Returns
+    -------
+    dict
+        One waiting set per unique qualified task identity.
+
+    Raises
+    ------
+    EdgeLimitError
+        When more than 8,192 dependencies would enter the ranker.
+    ValueError
+        When identities repeat.
+    """
+    if sum(len(task.waiting) for task in tasks) > MAX_GRAPH_EDGES:
+        message = "Too many roadmap dependency edges."
+        raise EdgeLimitError(message)
+    waiting = {task.identity: task.waiting for task in tasks}
+    if len(waiting) != len(tasks):
+        raise ValueError
+    return waiting
+
+
 def rank_unlocks(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
     """Score every available task and list the five best positive results.
 
@@ -182,15 +213,8 @@ def rank_unlocks(tasks: list[OpenTask], outlook: Outlook) -> Ranking:
     -------
     Ranking
         For example, a single remaining prerequisite earns one immediate unlock.
-
-    Raises
-    ------
-    ValueError
-        When task identities are ambiguous.
     """
-    waiting = {task.identity: task.waiting for task in tasks}
-    if len(waiting) != len(tasks):
-        raise ValueError
+    waiting = _validated_dependencies(tasks)
     edges = _children(tasks)
     scores = {
         name: _trace(name, edges, waiting, outlook)
