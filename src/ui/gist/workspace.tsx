@@ -141,11 +141,11 @@ function useControls({data, sessions, memory, scope}: Props) {
   }
   const anchor = scope?.anchor;
   useEffect(() => {
-    if (anchor && index.nodes.has(anchor)) {
-      const shouldExpandStep = localHeadingJump.current !== anchor;
-      localHeadingJump.current = null;
-      reveal(anchor, mode === 'Structured Ledger', shouldExpandStep);
-    }
+    // Changing views repeats the same address. Only navigation supersedes
+    // a heading toggle, including an explicit catalogue jump to that step.
+    if (localHeadingJump.current === anchor) return;
+    localHeadingJump.current = null;
+    if (anchor && index.nodes.has(anchor)) reveal(anchor, mode === 'Structured Ledger');
   }, [anchor, mode]);
   return {
     revisions,

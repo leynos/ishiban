@@ -3,10 +3,16 @@ import {afterEach, expect, it} from 'bun:test';
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
+import {saveChoice} from '../src/ui/gist/preferences';
 import {Workspace, type PageState} from '../src/ui/gist/workspace';
 import {roadmapDetail, roadmapWithTasks} from './gist-roadmap-fixtures';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  globalThis.localStorage.clear();
+});
+
+const otherViews = ['Dependency Graph (DAG)', 'Canonical JSON'] as const;
 
 /** Put a completed task, an open task and a taskless step in separate sections. */
 function roadmap() {
@@ -147,7 +153,7 @@ it('keeps disclosure choices inside the page memory for one project', async () =
   expect(screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/}).getAttribute('aria-expanded')).toBe('false');
 });
 
-it('does not toggle on a context menu or reopen a heading closed during navigation', async () => {
+it.each(otherViews)('keeps a heading closed across a context menu and a round trip through %s', async (mode) => {
   const memory: PageState = {selected: '2.2.1', drafts: new Map(), scroll: 0};
   function Navigating() {
     const [anchor, setAnchor] = useState('');
@@ -181,6 +187,13 @@ it('does not toggle on a context menu or reopen a heading closed during navigati
   await user.click(open);
   await user.click(finished);
   expect(finished.getAttribute('aria-expanded')).toBe('false');
+  await user.click(screen.getByRole('button', {name: mode}));
+  await user.click(screen.getByRole('button', {name: 'Structured Ledger'}));
+  const returned = screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/});
+  expect(returned.getAttribute('aria-expanded')).toBe('false');
+  const rail = screen.getByRole('complementary', {name: 'Roadmap catalogue'});
+  await user.click(within(rail).getByRole('button', {name: /2.1 Step/}));
+  expect(returned.getAttribute('aria-expanded')).toBe('true');
 });
 
 it('keeps taskless steps visible without introductory or trailing notes', () => {
@@ -201,7 +214,7 @@ it('shows only matching taskless headings during search', () => {
   expect(screen.getByRole('button', {name: /2.5 Question alone 0\/0 tasks/})).toBeTruthy();
 });
 
-it.each(['Dependency Graph (DAG)', 'Canonical JSON'])('reveals a linked task when returning from %s', async (mode) => {
+it.each(otherViews)('reveals a linked task when returning from %s', async (mode) => {
   const {view, user, memory} = mount();
   await user.click(screen.getByRole('button', {name: mode}));
   view.rerender(
@@ -217,4 +230,24 @@ it.each(['Dependency Graph (DAG)', 'Canonical JSON'])('reveals a linked task whe
   );
   await user.click(screen.getByRole('button', {name: 'Structured Ledger'}));
   expect(screen.getByRole('button', {name: /2.1 Step 1\/1 tasks/}).getAttribute('aria-expanded')).toBe('true');
+});
+
+it.each(otherViews)('reveals a directly linked detail without graph edges after starting in saved %s', async (mode) => {
+  const scope = {workspace: 'saved-view', repository: 'team/project', options: [], isDemo: false, refresh: false};
+  saveChoice(scope, 'view', mode);
+  const user = userEvent.setup();
+  render(
+    <Workspace
+      data={roadmap()}
+      sessions={new Map()}
+      source={null}
+      path="roadmap.md"
+      memory={{selected: '2.2.1', drafts: new Map(), scroll: 0}}
+      scope={{...scope, anchor: '2.1.1.1'}}
+      renderDraft={() => null}
+    />
+  );
+  expect(screen.getByRole('button', {name: mode, pressed: true})).toBeTruthy();
+  await user.click(screen.getByRole('button', {name: 'Structured Ledger'}));
+  expect(screen.getByRole('button', {name: /Detail 2\.1\.1\.1/, pressed: true})).toBeTruthy();
 });
