@@ -50,6 +50,7 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
     state = row.get("state")
     revision = projection_revision(row) if "lastEventId" in row else 0
     generation = row.get("lastEvidenceGeneration")
+    config_id = row.get("_agentConfigId")
     return domain.SessionProjection(
         session_id=str(row["sessionId"]),
         state=state if isinstance(state, str) else None,
@@ -63,6 +64,7 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
         title=str(row.get("title", "")),
         archived=row.get("archived") is True,
         last_evidence_generation=generation if type(generation) is int else None,
+        agent_config_id=config_id if isinstance(config_id, str) else None,
     )
 
 

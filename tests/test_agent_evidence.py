@@ -1,0 +1,244 @@
+"""Prove that agent labels come from local evidence before Lody (#211)."""
+
+import asyncio
+import functools
+import typing as typ
+
+import httpx2
+import pytest
+
+from ishiban import agent_evidence
+from ishiban.agent_evidence import LocalAgentEvidence
+from ishiban.api import create_app
+from ishiban.api_routes import AppConfig
+from ishiban.domain import CatalogueEntry
+from ishiban.session_agent import AgentDetails, SessionAgentDetails
+from ishiban.storage.remote_cache_lody import replace_lody_catalogues
+from ishiban.storage.session_queries import session_queries
+from ishiban.studio_lody_rows import CachedAgentConfigRow, LodyCatalogueBatch
+from ishiban.studio_service import StudioService
+from ishiban.studio_config import StudioServiceConfig
+from tests.catalogue_refresh_support import RefreshRig
+from tests.lody_process_support import create_fake_lody
+from tests.loopback_support import served
+from tests.mcp_support import client_at
+from tests.storage_support import opened_store
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import pathlib
+
+    from ishiban.storage.store import Store
+
+_ANSWER = """
+import json
+if args[0] == 'session':
+    payload = json.dumps({'ok': True, 'workspace': {'id': 'w1'},
+        'latestHistoryAt': None, 'session': {'id': args[-1],
+        'agentType': 'codex', 'agentConfigId': 'c1'}})
+else:
+    payload = json.dumps({'ok': True, 'workspaceId': 'w1', 'agentConfig':
+        {'id': args[2], 'name': 'Online ' + args[2], 'agentType': 'codex'}})
+"""
+
+
+class _Rig:
+    """Serve one journal and one Studio cache to a reader with a fake CLI."""
+
+    def __init__(self, directory: pathlib.Path, store: Store) -> None:
+        """Write the executable without opening the cache."""
+        self.store = store
+        executable, self._calls = create_fake_lody(directory / "cli", _ANSWER)
+        self.executable = str(executable)
+        self.studio = StudioService(
+            StudioServiceConfig(
+                workspace_id="w1",
+                workspace_slug="leynos",
+                cache_directory=directory / "cache",
+            )
+        )
+
+    def reader(self) -> SessionAgentDetails:
+        """Compose a reader as a new process would, over the same files.
+
+        Returns
+        -------
+        SessionAgentDetails
+            Reader with empty caches of its own.
+        """
+        evidence = LocalAgentEvidence(session_queries(self.store), self.studio)
+        return SessionAgentDetails("w1", "leynos", self.executable, evidence=evidence)
+
+    @property
+    def started(self) -> list[str]:
+        """Commands that ran, in order.
+
+        Returns
+        -------
+        list of str
+            For example, ``agent-config c1``.
+        """
+        if not self._calls.exists():
+            return []
+        lines = self._calls.read_text(encoding="utf-8").splitlines()
+        return [
+            f"{args[0]} {args[2] if args[0] == 'agent-config' else args[-1]}"
+            for args in (line.split("\t") for line in lines)
+        ]
+
+    async def assign(self, session: str, config: str | None) -> None:
+        """Observe a catalogue row, as the collector does."""
+        generation = await self.store.begin_generation()
+        await self.store.catalogue(
+            CatalogueEntry(session, "m1", "Task", agent_config_id=config), generation
+        )
+
+    async def cache(self, name: str, *, age: int = 0, workspace: str = "w1") -> None:
+        """Publish a Studio snapshot that names configuration c1."""
+        await self.studio.initialize()
+        row = CachedAgentConfigRow("c1", name, "m1", "codex", "codex", {}, {}, None)
+        stamp = self.studio.cache.clock.after_iso(-age)
+        batch = LodyCatalogueBatch((), (row,), (), (), ())
+        await replace_lody_catalogues(self.studio.cache, workspace, batch, stamp)
+
+
+@pytest.fixture
+async def rig(tmp_path: pathlib.Path) -> cabc.AsyncIterator[_Rig]:
+    """Provide an observed session that uses configuration c1.
+
+    Yields
+    ------
+    _Rig
+        Journal, cache and command log.
+    """
+    async with opened_store(tmp_path / "state") as store:
+        live = _Rig(tmp_path, store)
+        await live.assign("s1", "c1")
+        try:
+            yield live
+        finally:
+            await live.studio.close()
+
+
+def _named(name: str | None, agent_type: str | None = "codex") -> AgentDetails:
+    """Describe the expected labels for configuration c1.
+
+    Returns
+    -------
+    AgentDetails
+        Labels with the given name.
+    """
+    return AgentDetails(agent_type, "c1", name)
+
+
+@pytest.mark.asyncio
+async def test_a_warm_cache_needs_no_command(rig: _Rig) -> None:
+    """The journal and Studio's cache answer without starting Lody."""
+    await rig.cache("Reviewer")
+    assert await rig.reader().read("s1") == _named("Reviewer"), "Use the cached name."
+    assert not rig.started, "Sufficient local evidence starts nothing."
+
+
+@pytest.mark.asyncio
+async def test_a_cold_cache_reads_one_name_for_every_session(rig: _Rig) -> None:
+    """Sessions that share a configuration share its only command."""
+    await rig.assign("s2", "c1")
+    reader = rig.reader()
+    details = await asyncio.gather(*(reader.read(s) for s in ("s1", "s2", "s1")))
+    assert details == [_named("Online c1")] * 3, "Every session gets the name."
+    assert rig.started == ["agent-config c1"], "No session read is needed."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("age", "workspace"), [(90_000, "w1"), (0, "other")], ids=["old", "foreign"]
+)
+async def test_an_unsuitable_snapshot_is_not_used(
+    rig: _Rig, age: int, workspace: str
+) -> None:
+    """Old rows and rows of another workspace cannot name a configuration."""
+    await rig.cache("Wrong", age=age, workspace=workspace)
+    assert await rig.reader().read("s1") == _named("Online c1"), "Ask Lody instead."
+
+
+@pytest.mark.asyncio
+async def test_a_changed_assignment_takes_effect_at_once(rig: _Rig) -> None:
+    """A newer catalogue row replaces the configuration, not only its name."""
+    await rig.cache("Reviewer")
+    reader = rig.reader()
+    await reader.read("s1")
+    await rig.assign("s1", "c2")
+    changed = await reader.read("s1")
+    assert changed == AgentDetails("codex", "c2", "Online c2"), "Follow the journal."
+    assert rig.started == ["agent-config c2"], "Read only the name that is missing."
+
+
+@pytest.mark.asyncio
+async def test_a_reconnected_source_reuses_names(rig: _Rig) -> None:
+    """A new observer generation does not invalidate configuration names."""
+    reader = rig.reader()
+    await reader.read("s1")
+    await rig.assign("s1", "c1")
+    await reader.read("s1")
+    assert rig.started == ["agent-config c1"], "Reconnection reads nothing again."
+
+
+@pytest.mark.asyncio
+async def test_a_session_without_an_assignment_asks_lody(rig: _Rig) -> None:
+    """Missing evidence is not evidence that no configuration exists."""
+    await rig.assign("s3", None)
+    assert await rig.reader().read("s3") == _named("Online c1"), "Confirm it online."
+    assert rig.started == ["session s3", "agent-config c1"], "Use both commands."
+
+
+@pytest.mark.asyncio
+async def test_a_deferred_name_resolves_on_a_later_request(
+    rig: _Rig, tmp_path: pathlib.Path
+) -> None:
+    """The first opportunity after the spacing completes the labels."""
+    budget = RefreshRig(tmp_path / "budget")
+    with budget.budget() as gate:
+        await gate.reserve("session.list")
+        reader = rig.reader()
+        assert await reader.read("s1") == _named(None, None), "The name must wait."
+        assert not rig.started, "A deferred read starts nothing."
+        await rig.cache("Reviewer")
+        assert await reader.read("s1") == _named("Reviewer"), (
+            "A name that arrives locally ends the wait."
+        )
+        budget.now += 11
+        assert await rig.reader().read("s1") == _named("Reviewer"), "It stays known."
+
+
+@pytest.mark.asyncio
+async def test_http_and_mcp_share_one_command(
+    rig: _Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent requests through both entry points agree and cost one start."""
+    bound = functools.partial(SessionAgentDetails, executable=rig.executable)
+    monkeypatch.setattr(agent_evidence, "SessionAgentDetails", bound)
+    app = create_app(
+        rig.store, AppConfig(studio_service=rig.studio, workspace_slug="leynos")
+    )
+    async with (
+        served(app.with_mcp()) as origin,
+        client_at(origin, asyncio.Event()) as mcp,
+        httpx2.AsyncClient(base_url=origin) as http,
+    ):
+        row = await rig.store.session_projection("s1")
+        assert row is not None, "The session was observed."
+        scope = {
+            "workspaceId": "w1",
+            "sessionId": "s1",
+            "lastEventId": row["lastEventId"],
+        }
+        first, second, tool = await asyncio.gather(
+            http.get("/api/v1/sessions/s1/agent"),
+            http.get("/api/v1/sessions/s1/agent"),
+            mcp.call_tool("session_agent", scope),
+        )
+    assert first.json()["agent"]["configurationName"] == "Online c1", first.text
+    assert tool.structuredContent, tool.content
+    assert first.json()["agent"] == second.json()["agent"], "HTTP requests agree."
+    assert tool.structuredContent["agent"] == first.json()["agent"], "MCP agrees."
+    assert rig.started == ["agent-config c1"], "Three requests share one command."

@@ -343,6 +343,13 @@ class AgentDetails(ms.Struct, rename="camel"):
     configuration_name: str | None = None
 
 
+class ConfigurationLabel(typ.NamedTuple):
+    """What one agent configuration is called and which agent it runs."""
+
+    name: str
+    agent_type: str | None = None
+
+
 @dc.dataclass(frozen=True, slots=True)
 class SessionShowMetadata:
     """Retain verified recency and labels without private session payloads."""
@@ -373,6 +380,7 @@ class SessionProjection:
     title: str = dc.field(default="", repr=False)
     archived: bool = False
     last_evidence_generation: int | None = None
+    agent_config_id: str | None = dc.field(default=None, repr=False)
 
 
 def retain_activity(
