@@ -23,15 +23,19 @@ function pause(seconds: number, signal: AbortSignal) {
 }
 
 /** Read and show frames until the server reports no unfinished refresh. */
-async function follow(url: string, signal: AbortSignal, show: (data: Catalogue) => void): Promise<void> {
-  const data = await readStudio(url, Catalogues, signal);
-  signal.throwIfAborted();
-  show(data);
-  if (!data.refresh) return;
-  await pause(data.refresh.retryAfterSeconds, signal);
-  signal.throwIfAborted();
-  // Repeating `refresh=1` would start five more Lody reads after the first set.
-  return follow(ROUTE, signal, show);
+async function follow(isRefresh: boolean, signal: AbortSignal, show: (data: Catalogue) => void) {
+  let url = isRefresh ? `${ROUTE}?refresh=1` : ROUTE;
+  let isUnfinished = true;
+  while (isUnfinished) {
+    const data = await readStudio(url, Catalogues, signal);
+    signal.throwIfAborted();
+    show(data);
+    // Repeating `refresh=1` would start five more Lody reads after the first set.
+    url = ROUTE;
+    isUnfinished = Boolean(data.refresh);
+    if (data.refresh) await pause(data.refresh.retryAfterSeconds, signal);
+    signal.throwIfAborted();
+  }
 }
 
 /**
@@ -45,11 +49,9 @@ export function useCatalogues(isEnabled: boolean, isRefresh: boolean): Catalogue
   useEffect(() => {
     if (!isEnabled) return;
     const control = new AbortController();
-    follow(isRefresh ? `${ROUTE}?refresh=1` : ROUTE, control.signal, (data) => setRead({data, failed: false})).catch(
-      () => {
-        if (!control.signal.aborted) setRead((current) => ({...current, failed: true}));
-      }
-    );
+    follow(isRefresh, control.signal, (data) => setRead({data, failed: false})).catch(() => {
+      if (!control.signal.aborted) setRead((current) => ({...current, failed: true}));
+    });
     return () => control.abort();
   }, [isEnabled, isRefresh]);
   return isEnabled ? read : NOTHING;
