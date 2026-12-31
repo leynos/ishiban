@@ -30,6 +30,7 @@ prefixes = [
   "ishiban.cache_entries",
   "ishiban.history_time",
   "ishiban.pr_identity",
+  "ishiban.pr_inference",
   "ishiban.primary_pr",
   "ishiban.pure",
   "ishiban.refresh_policy",
@@ -250,6 +251,11 @@ allowed = [
 ]
 
 [[tool.hecate.groups]]
+name = "worktrees"
+prefixes = ["ishiban.worktree_upstreams"]
+allowed = ["worktrees", "policy", "domain", "commands", "messages", "ports"]
+
+[[tool.hecate.groups]]
 name = "observer_health"
 prefixes = ["ishiban.observer_diagnostics"]
 allowed = [
@@ -281,6 +287,7 @@ prefixes = [
   "ishiban.github_app_lookup",
   "ishiban.github_app_transport",
   "ishiban.github_pr",
+  "ishiban.github_branch_prs",
   "ishiban.github_query",
   "ishiban.github_reviews",
   "ishiban.github_translation",
@@ -375,6 +382,7 @@ prefixes = [
   "ishiban.workspace_console",
 ]
 allowed = [
+  "worktrees",
   "usage_http",
   "composition",
   "protocol_transport",
@@ -742,6 +750,7 @@ prefixes = [
   "ishiban.collector_catalogue",
   "ishiban.collector_defaults",
   "ishiban.collector_enrichment",
+  "ishiban.inferred_pull_requests",
   "ishiban.collector_polls",
   "ishiban.collector_publication",
   "ishiban.collector_wiring",

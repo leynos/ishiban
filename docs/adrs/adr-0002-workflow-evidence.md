@@ -112,3 +112,29 @@ Merged even if other PRs closed without merge. A wholly closed set without a
 merge remains Closed. Historical terminal PRs are ignored while any associated
 PR is active. When all associations are terminal, the merged/closed rule
 applies. Activity and evidence freshness remain independent of workflow stage.
+
+### 2026-12-31: pull requests inferred from a tracked upstream
+
+A successful catalogue row without an association no longer always means
+Planning. Lody sometimes omits a pull request that exists. For such a session,
+the collector may associate the most recently created pull request from the
+branch that the session's worktree tracks. That association then follows the
+same primary-PR and stage rules, and carries `inferredFrom` so that no surface
+presents it as Lody's own.
+
+Only Git's tracking configuration proves the upstream. Lody reports a local
+branch name and whether commits are unpushed, but not what the branch tracks. A
+new worktree branch often tracks `origin/main`, so neither fact identifies a
+branch on GitHub. The collector therefore reads worktrees on its own machine
+and infers nothing for sessions elsewhere. A branch that tracks the
+repository's default branch has not been published under its own name and is
+excluded too.
+
+The evidence has three outcomes. A found pull request is associated. A
+confirmed absence, or a different upstream, removes an earlier inference.
+Anything else, such as a GitHub failure, a hidden repository, a list that
+continues past one page or a removed worktree, keeps the last inference.
+
+Asking Lody for the missing association would spend its budget and could not
+return a fact that it does not hold. Matching GitHub by local branch name would
+cover more sessions, but could attach unrelated work to a task.

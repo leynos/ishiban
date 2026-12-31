@@ -35,6 +35,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.domain import PullRequestStackFacts
+    from ishiban.inferred_pull_requests import InferredPullRequests
     from ishiban.observation import DiscoveredSession
 
 
@@ -185,8 +186,14 @@ def cached_pull_requests(
     urls = [record.url for record in session.pull_requests]
     defaults = resolved_defaults(default_branch_cache, urls)
     return [
-        merge_pull_request_facts(
-            record.url, record.status, pr_cache.get(record.url), defaults[record.url]
+        msgspec.structs.replace(
+            merge_pull_request_facts(
+                record.url,
+                record.status,
+                pr_cache.get(record.url),
+                defaults[record.url],
+            ),
+            inferred_from=record.inferred_from,
         )
         if pr_repository(record.url) is not None
         else PullRequest(url="", status="unknown")
@@ -201,6 +208,7 @@ class SessionEvidence:
     pr_cache: cabc.Mapping[str, PullRequest]
     stack_facts: cabc.Mapping[str, PullRequestStackFacts]
     default_branch_cache: DefaultBranchCache
+    inferred: InferredPullRequests | None = None
 
 
 def resolve_session_entry(
@@ -217,6 +225,8 @@ def resolve_session_entry(
     CatalogueEntry
         The entry after target and per-PR fact retention.
     """
+    if evidence.inferred is not None and persisted is not None:
+        session = evidence.inferred.retained(session, persisted.pull_requests.values())
     entry = CatalogueBuilder(
         stack_facts=evidence.stack_facts,
         default_branch_cache=evidence.default_branch_cache,
@@ -226,4 +236,7 @@ def resolve_session_entry(
         cached_pull_requests(session, evidence.pr_cache, evidence.default_branch_cache),
         background_task_sources=background_task_sources,
     )
-    return resolve_catalogue_entry(persisted, entry)
+    resolved = resolve_catalogue_entry(persisted, entry)
+    if evidence.inferred is not None:
+        evidence.inferred.note(resolved)
+    return resolved

@@ -39,6 +39,7 @@ function pullRequestLabel(primary: Session['pullRequests'][number] | undefined, 
   if (primary === undefined) return NO_PULL_REQUEST;
   const number = pullRequestNumber(primary.url);
   const name = number === null ? 'Number not supplied' : `#${number}`;
+  if (primary.inferredFrom) return `${name} (inferred from branch)`;
   return count > 1 ? `${name} (+${count - 1} more)` : name;
 }
 

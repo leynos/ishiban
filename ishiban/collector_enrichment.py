@@ -5,9 +5,11 @@ import typing as typ
 
 import msgspec
 
+from ishiban.collector_catalogue import SessionEvidence
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.collector_health import ENRICHMENT_WARNING
 from ishiban.github_translation import to_domain_stack_facts
+from ishiban.inferred_pull_requests import InferredPullRequests
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.storage.collector_boundary import storage_call
 
@@ -47,12 +49,25 @@ async def read_catalogue_facts(
 class EnrichmentCaches:
     """Own one collector's bounded PR and stack enrichment caches."""
 
-    def __init__(self) -> None:
+    def __init__(self, inferred: InferredPullRequests | None = None) -> None:
         """Start with empty caches and no enrichment warning."""
+        self.inferred = inferred or InferredPullRequests()
         self.pr_cache: dict[str, PullRequest] = {}
         self.pr_stack_cache: dict[str, PullRequestStackFacts] = {}
         self.enrichment_error: str | None = None
         self.defaults_status = SharedDefaultsStatus.OK
+
+    def evidence(self, default_branches: DefaultBranchCache) -> SessionEvidence:
+        """Present the current facts for building catalogue entries.
+
+        Returns
+        -------
+        SessionEvidence
+            A view of these caches, not a copy.
+        """
+        return SessionEvidence(
+            self.pr_cache, self.pr_stack_cache, default_branches, self.inferred
+        )
 
     def retain(self, urls: cabc.Iterable[str]) -> None:
         """Drop facts for PRs outside the current catalogue.

@@ -35,6 +35,7 @@ if typ.TYPE_CHECKING:
 
 __all__ = [
     "GH",
+    "GIT",
     "ISHIBAN_CATALOGUE",
     "LODY",
     "MAPSPLICE",
@@ -50,6 +51,7 @@ __all__ = [
 
 LODY = cuprum.Program("lody")
 GH = cuprum.Program("gh")
+GIT = cuprum.Program("git")
 MAPSPLICE = cuprum.Program("mapsplice")
 
 # A cancelled or timed-out read gives the child the same three-second grace the
@@ -74,6 +76,11 @@ ISHIBAN_CATALOGUE = cuprum.ProgramCatalogue(
         cuprum.ProjectSettings(
             name="github-cli",
             programs=(GH,),
+            documentation_locations=("docs/cuprum-users-guide.md",),
+        ),
+        cuprum.ProjectSettings(
+            name="git-cli",
+            programs=(GIT,),
             documentation_locations=("docs/cuprum-users-guide.md",),
         ),
         cuprum.ProjectSettings(

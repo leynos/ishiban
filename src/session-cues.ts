@@ -54,7 +54,8 @@ function pullRequestFactKey(pullRequest: PullRequestFact): string {
     pullRequest.status,
     pullRequest.baseRefName ?? null,
     pullRequest.defaultBranchName ?? null,
-    pullRequest.hasCodeRabbitReview ?? false
+    pullRequest.hasCodeRabbitReview ?? false,
+    pullRequest.inferredFrom ?? null
   ]);
 }
 

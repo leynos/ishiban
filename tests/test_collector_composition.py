@@ -18,12 +18,14 @@ from ishiban.collector import Collector
 from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import CollectorOptions, collector_lock
 from ishiban.event_log import LogQuery, LogUnavailableError
+from ishiban.github_branch_prs import BranchPullRequests
 from ishiban.lody_admission import DeferredError
 from ishiban.observation import CataloguePage
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.task_ownership import cancel_and_reap
+from ishiban.worktree_upstreams import WorktreeUpstreams
 from tests.studio_roadmap_support import link_repository
 
 if typ.TYPE_CHECKING:
@@ -161,11 +163,20 @@ async def test_collect_binds_the_worker_to_the_selected_directories(
     services.return_value.close = mock.AsyncMock()
     monkeypatch.setattr(collector_roadmaps, "StudioService", services)
     monkeypatch.setattr(collector_roadmaps, "collect_pass", mock.AsyncMock())
+    monkeypatch.setenv("LODY_DATA_DIR", str(tmp_path / "lody"))
     observed: list[int] = []
 
-    async def run(_worker: Collector, _catalogue: CataloguePage) -> None:
+    async def run(worker: Collector, _catalogue: CataloguePage) -> None:
         """Let any companion start, then record how many are running."""
         await asyncio.sleep(0)
+        expected = (
+            (WorktreeUpstreams(tmp_path / "lody"), BranchPullRequests(transport))
+            if has_github
+            else None
+        )
+        assert worker.enrichment.inferred.sources == expected, (
+            "Without GitHub, infer nothing new."
+        )
         observed.append(_workers())
 
     monkeypatch.setattr(Collector, "run", run)

@@ -39,6 +39,13 @@ it('announces the primary PR when its URL sorts after the prerequisite', async (
   await expectTip(markByTitle(session.title));
 });
 
+it('says when the primary PR was inferred from a branch', async () => {
+  const inferred = {...base, inferredFrom: 'leynos/axinite:rollout'};
+  render(<Board connection="demo" snapshot={{...snapshot, sessions: [{...session, pullRequests: [inferred]}]}} />);
+  await act(async () => markByTitle(session.title).focus());
+  expect(tooltipElement()?.textContent).toContain('#1 (inferred from branch)');
+});
+
 it('shares the proven stack tip with the inspector without a persisted primary URL', async () => {
   const identity = {workspaceId: snapshot.workspaceId, sessionId: session.sessionId, lastEventId: session.lastEventId};
   const stack = {[base.url]: {...AXINITE_PREREQUISITE_FACTS, mergedAt: null}, [tip.url]: AXINITE_DEPENDENT_FACTS};

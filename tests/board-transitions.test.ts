@@ -69,6 +69,18 @@ it('carries matching local activity through metadata only and rejects obsolete r
   expect(newer.sessions[0]?.state).toBe('unknown');
 });
 
+it('cues when a branch is found behind an unchanged pull request', () => {
+  const link = {url: 'https://github.com/leynos/ishiban/pull/3', title: 'Fix it', status: 'open'};
+  const inferred = {...link, inferredFrom: 'leynos/ishiban:fix'};
+  const before = {...snapshot, sessions: [{...session, pullRequests: [link]}]};
+  const cues = (pullRequest: typeof link) => {
+    const next = {...before, cursor: 2, sessions: [{...session, lastEventId: 2, pullRequests: [pullRequest]}]};
+    return [...cuesForSnapshot(before, next, new Map(), 0).keys()];
+  };
+  expect(cues(link)).toEqual([]);
+  expect(cues(inferred)).toHaveLength(1);
+});
+
 const linked = {
   supportedActions: ['activity', 'open'],
   navigation: {kind: 'lody-web', workspace: 'team', externalId: 'owner-id'}

@@ -27,6 +27,8 @@ class PullRequestSummary:
 
     url: str
     status: str = "unknown"
+    # The upstream branch that implied this link, or None for Lody's own.
+    inferred_from: str | None = None
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)

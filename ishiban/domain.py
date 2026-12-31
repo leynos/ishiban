@@ -125,6 +125,7 @@ class PullRequest(ms.Struct, rename="camel"):
     base_ref_name: str | None = None
     default_branch_name: str | None = None
     has_coderabbit_review: bool = False
+    inferred_from: str | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -231,9 +232,8 @@ def merge_pull_request_facts(
     A terminal catalogue status supersedes a cached active status while
     preserving a known title; a freshly supplied repository default branch
     replaces a stale cached value for active and terminal PRs without
-    discarding cached metadata. For example, a merged catalogue transition
-    keeps the cached PR title while adopting the new status and the refreshed
-    default branch.
+    discarding cached metadata. For example, a merged transition keeps the cached
+    title with the new status and default branch.
 
     Returns
     -------

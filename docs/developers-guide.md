@@ -4045,6 +4045,7 @@ transition warning.
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
 | `ishiban.studio_roadmap`                | The files beside a roadmap could not be listed; the roadmap is still served       | `Studio document listing unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>`                                                                             |
 | `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage>`                                                                                      |
+| `ishiban.inferred_pull_requests`        | A branch lookup failed or was refused                                             | `Inferred PR lookup <unavailable\|paused> category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|cli>`                                                                                |
 | `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
 | `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
 | `ishiban.collector_roadmaps`            | A retry could improve the export, or a later check stored its result              | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
@@ -5672,6 +5673,25 @@ bounded reads continue. The two scopes also differ: the budget follows the
 selector, so aliases of one workspace still have separate allowances. Code that
 runs outside `shared_budget` is not restricted. A composition that adds its own
 Lody observer for another workspace must hold `observer_ownership` for it.
+
+### Inferred pull requests
+
+`InferredPullRequests.fill` runs at the start of `Collector.reconcile`, before
+GitHub enrichment. It gives a session without associations a
+`PullRequestSummary` whose `inferred_from` names the upstream. Enrichment,
+primary selection and stage rules need no special case. `resolve_session_entry`
+restores a stored inference when there is no newer evidence, which covers a
+restart and `--no-github`.
+
+`Inference` separates "no upstream", "upstream without an answer" and
+"answered". Keep that distinction in new adapters. A missing dictionary entry
+means unknown, and None means a confirmed absence. Reading is bounded: 40
+worktrees and two GitHub queries of 20 branches in each reconciliation, in
+rotation. Attached peer providers do not infer, because their worktrees are on
+other machines. See [ADR 002](adrs/adr-0002-workflow-evidence.md).
+
+`GIT` is in the command catalogue for this read only. The two queries,
+`for-each-ref` and `remote get-url`, run no hooks and change nothing.
 
 ### Local evidence before a Lody read
 
