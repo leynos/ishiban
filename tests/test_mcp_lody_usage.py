@@ -1,6 +1,7 @@
 """Check the shared command counts and their HTTP and MCP report."""
 
 import asyncio
+import operator
 import typing as typ
 
 import httpx2
@@ -20,7 +21,6 @@ from tests.storage_support import opened_store
 if typ.TYPE_CHECKING:
     import pathlib
 
-    from ishiban.lody_budget import Budget
 
 _SESSION = "session-that-must-stay-private"
 _LIST = Lane("session.list")
@@ -38,15 +38,7 @@ async def _reply(payload: bytes) -> bytes:
     return await asyncio.sleep(0, result=payload)
 
 
-def _usage(state: Budget) -> Usage:
-    """Read the stored counts.
-
-    Returns
-    -------
-    Usage
-        Totals for every operation so far.
-    """
-    return state.usage
+_usage = operator.attrgetter("usage")
 
 
 @pytest.mark.asyncio
@@ -68,17 +60,11 @@ async def test_each_outcome_is_counted_once(tmp_path: pathlib.Path) -> None:
     )
     restarted = Admission(tmp_path, clock=lambda: now)
     rows = (await restarted.apply(_usage)).rows()
-    assert rows == [
-        {
-            "operation": "session.show",
-            "starts": 3,
-            "completed": 1,
-            "failed": 1,
-            "refused": 1,
-            "deferred": 1,
-            "reused": 0,
-        }
-    ], "A restart keeps one total per outcome."
+    (row,) = rows
+    assert row.pop("operation") == "session.show", "Name only the operation."
+    assert list(row.values()) == [3, 1, 1, 1, 1, 0], (
+        "A restart keeps one total per outcome."
+    )
 
 
 @pytest.mark.asyncio

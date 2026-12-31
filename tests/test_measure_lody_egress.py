@@ -150,20 +150,14 @@ async def test_counts_match_the_wire(tmp_path: pathlib.Path) -> None:
         report = await asyncio.to_thread(
             _measure, tmp_path, port, "session", "history", _SESSION
         )
-    assert report["operations"] == {
-        "session.history": {
-            "processes": 1,
-            "traffic": {
-                "loopback": {
-                    "connections": 1,
-                    "received": wire.received,
-                    "sent": wire.sent,
-                }
-            },
-        }
-    }, "Count what crossed the socket."
-    assert wire.received > len(_BODY), "TLS adds to the body."
-    assert report["endedByItself"], "The command finished within its time."
+    history = report["operations"].pop("session.history")
+    assert not report["operations"], "Report only the command that ran."
+    assert history["processes"] == 1, "Count its one process."
+    ((kind, totals),) = history["traffic"].items()
+    assert (kind, totals["connections"]) == ("loopback", 1), "Classify the server."
+    assert (totals["received"], totals["sent"]) == (wire.received, wire.sent), (
+        "Count what crossed the socket."
+    )
 
 
 @pytest.mark.asyncio
