@@ -187,7 +187,7 @@ check-fmt: check-python-sources build $(MDTABLEFIX) check-fmt-js ## Verify forma
 	}
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
-lint: lint-python architecture dead-code duplication lint-actions lint-js ## Run linters
+lint: lint-python architecture dead-code duplication lint-actions lint-js yamllint ## Run linters
 
 architecture: build ## Check Python dependency boundaries and exercise the policy
 	$(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) --from '$(HECATE_SPEC)' -- \
@@ -244,7 +244,6 @@ duplication: install-nose ## Check every duplication family with the shared gate
 # ships.
 lint-actions: build $(ACTIONLINT) $(ACTION_VALIDATOR) ## Validate workflows and local actions
 	$(call ensure_tool,shellcheck)
-	$(UV_ENV) $(UV_GATE) tool --from 'yamllint==1.38.0' -- yamllint --strict .github
 	$(ACTIONLINT) -ignore 'unexpected key "queue" for "concurrency" section'
 	@set -eu; tmpdir=$$(mktemp -d /tmp/template-actions-XXXXXX); \
 	workflow="$$tmpdir/workflow.yml"; actions="$$tmpdir/actions"; \
@@ -261,3 +260,12 @@ lint-actions: build $(ACTIONLINT) $(ACTION_VALIDATOR) ## Validate workflows and 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
 	awk 'BEGIN {FS=":.*##"; printf "Available targets:\n"} {gsub(/^[[:space:]]+/, "", $$2); printf "  %-20s %s\n", $$1, $$2}'
+
+YAMLLINT := $(UV_GATE) tool --from 'yamllint==1.38.0' -- yamllint
+
+# yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
+# resolves that path against the working directory, so it runs from the root.
+.PHONY: yamllint
+yamllint: ## Lint every tracked YAML file strictly
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
+	git ls-files -z '*.yml' '*.yaml' | $(UV_ENV) xargs -0 -r $(YAMLLINT) --strict --
