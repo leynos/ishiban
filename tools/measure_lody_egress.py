@@ -62,7 +62,9 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.wait(STOP_SECONDS)
     with contextlib.suppress(ProcessLookupError):
         os.killpg(process.pid, signal.SIGKILL)
-    process.wait()
+    # A child in uninterruptible sleep outlives SIGKILL. Report without it.
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(STOP_SECONDS)
 
 
 def _run(workload: Workload, reports: pathlib.Path) -> tuple[bool, float]:

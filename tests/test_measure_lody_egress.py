@@ -30,6 +30,18 @@ socket.on('data', () => {});
 socket.on('end', () => { if (!process.argv.includes('--follow')) process.exit(0); });
 if (process.argv.includes('--follow')) setInterval(() => {}, 1000);
 """
+# A helper that Lody starts, using the positional forms of ``connect``.
+_HELPED = """#!/usr/bin/env node
+import {spawnSync} from 'node:child_process';
+const code = `
+const net = require('node:net');
+net.connect(PORT, 'localhost').on('error', () => {}).end('hello');
+new net.Socket().on('error', () => {}).connect(PORT, '127.0.0.1').end('hello');
+net.connect('/nonexistent/socket').on('error', () => {});
+new net.Socket().on('error', () => {}).connect(9, 'streams.invalid.loro.dev');
+`;
+spawnSync(process.execPath, ['-e', code]);
+"""
 
 
 class _Wire:
@@ -98,8 +110,10 @@ async def _counted_server() -> cabc.AsyncIterator[tuple[int, _Wire]]:
         yield relay.sockets[0].getsockname()[1], wire
 
 
-def _measure(directory: pathlib.Path, port: int, *arguments: str) -> dict[str, typ.Any]:
-    """Run the script against a fake CLI that opens one TLS connection.
+def _measure(
+    directory: pathlib.Path, port: int, *arguments: str, client: str = _CLIENT
+) -> dict[str, typ.Any]:
+    """Run the script against a fake CLI, which opens one TLS connection.
 
     Returns
     -------
@@ -110,7 +124,7 @@ def _measure(directory: pathlib.Path, port: int, *arguments: str) -> dict[str, t
     executable.parent.mkdir()
     (executable.parent / "package.json").write_text('{"type":"module"}')
     executable.write_text(
-        _CLIENT.replace("PORT", str(port)).replace("KEY", _KEY.decode())
+        client.replace("PORT", str(port)).replace("KEY", _KEY.decode())
     )
     executable.chmod(0o700)
     command = (sys.executable, str(_TOOL), "--label", "fixture", "--seconds", "3")
@@ -159,6 +173,24 @@ async def test_a_stopped_follower_keeps_its_counts(tmp_path: pathlib.Path) -> No
     assert not report["endedByItself"], "The deadline stopped the follower."
     traffic = report["operations"]["session.follow"]["traffic"]["loopback"]
     assert traffic["received"] == wire.received, "Keep the last report."
+
+
+@pytest.mark.asyncio
+async def test_a_helper_counts_under_its_command(tmp_path: pathlib.Path) -> None:
+    """A child process and each form of ``connect`` keep the right labels."""
+    async with _counted_server() as (port, _wire):
+        report = await asyncio.to_thread(
+            _measure, tmp_path, port, "session", "status", client=_HELPED
+        )
+    status = report["operations"].pop("session.status")
+    assert not report["operations"], "Name the helper after its command."
+    assert status["processes"] == 2, "Count the command and its helper."
+    connections = {
+        kind: totals["connections"] for kind, totals in status["traffic"].items()
+    }
+    assert connections == {"local": 1, "loopback": 2, "streams": 1}, (
+        "Classify positional hosts and paths."
+    )
 
 
 def test_an_unknown_program_is_refused() -> None:

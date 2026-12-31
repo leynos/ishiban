@@ -46,10 +46,16 @@ function operationName() {
   return isFollowing ? 'session.follow' : name;
 }
 
+/** Let Node read every `connect` form: options, a path, or a port and host. */
+function connectOptions(args) {
+  // `net.connect` passes one normalized array on; a direct call does not.
+  return (Array.isArray(args[0]) ? args[0] : net._normalizeArgs(args))[0];
+}
+
 /** Reduce a destination to a class before anything stores it. */
 function destination(options) {
-  if (options?.path) return 'local';
-  const host = String(options?.host ?? 'localhost').toLowerCase();
+  if (options.path) return 'local';
+  const host = String(options.host ?? 'localhost').toLowerCase();
   return DESTINATIONS.find(([pattern]) => pattern.test(host))?.[1] ?? 'other';
 }
 
@@ -81,8 +87,7 @@ function report() {
 
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function measuredConnect(...args) {
-  const options = Array.isArray(args[0]) ? args[0][0] : args[0];
-  const kind = destination(options);
+  const kind = destination(connectOptions(args));
   totals[kind] ??= {connections: 0, received: 0, sent: 0};
   totals[kind].connections += 1;
   const entry = {kind, received: 0, sent: 0, socket: this};

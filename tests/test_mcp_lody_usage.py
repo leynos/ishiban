@@ -9,6 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ishiban.api import create_app
+from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.lody_admission import ACTIVE, Admission, DeferredError, shared_budget
 from ishiban.lody_budget import Lane
 from ishiban.lody_usage import MAX_OPERATIONS, OVERFLOW, Usage, note_reuse
@@ -126,6 +127,35 @@ async def test_cache_hits_join_the_next_write(tmp_path: pathlib.Path) -> None:
         assert tally.reused == 2, "The hits wait for a write that succeeds."
         tally = (await admission.apply(_usage)).operations["session.show"]
         assert tally.reused == 2, "Each hit counts once."
+
+
+@pytest.mark.asyncio
+async def test_a_cached_reader_reports_its_hits(tmp_path: pathlib.Path) -> None:
+    """A repeated read runs the loader once and counts one reuse."""
+    loads: list[str] = []
+
+    async def load(key: str) -> str:
+        """Record one provider read.
+
+        Returns
+        -------
+        str
+            The value for this key.
+        """
+        loads.append(key)
+        return await asyncio.sleep(0, result=key)
+
+    policy = CachedReadPolicy(4, 1, 300.0, 30.0, operation="session.show")
+    reader = CachedLodyReads[str, str](policy, lambda: 0.0, load)
+    with shared_budget(tmp_path / "state", "leynos"):
+        admission = ACTIVE.get()
+        assert admission is not None, "The scope binds an admission."
+        await reader.read("one")
+        await reader.read("one")
+        usage = await admission.apply(_usage)
+    await reader.close()
+    assert loads == ["one"], "The second read needs no provider."
+    assert usage.operations["session.show"].reused == 1, "Count the second read."
 
 
 def test_a_hit_outside_a_budget_is_ignored() -> None:
