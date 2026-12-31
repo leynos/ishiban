@@ -176,12 +176,14 @@ class CatalogueRefresh:
             self.parked.clear()
         self._retry_at = None
         if attempt.failures:
-            raise next(iter(attempt.failures.values()))
+            failure = next(iter(attempt.failures.values()))
+            raise failure
         return dict(self._parts)
 
-    def discard(self) -> None:
-        """Drop the parts once the snapshot that they form is stored."""
+    def finish(self) -> None:
+        """Forget the parts and their count once their snapshot is stored."""
         self._parts.clear()
+        self._total = 0
 
     async def _fill(self, attempt: _Attempt) -> None:
         """Alternate between offered starts and waits until nothing is due."""
@@ -236,12 +238,8 @@ class CatalogueRefresh:
         Returns
         -------
         float
-            Seconds waited.
-
-        Raises
-        ------
-        DeferredError
-            Without a retry time, or beyond either waiting limit.
+            Seconds waited. The deferral itself is raised again without a retry
+            time, or beyond either waiting limit.
         """
         if error.retry_after is None:
             self._retry_at = None

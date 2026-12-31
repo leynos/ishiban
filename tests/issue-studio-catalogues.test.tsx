@@ -2,6 +2,7 @@
 import {expect, it, mock} from 'bun:test';
 import {act, render, renderHook, screen, waitFor} from '@testing-library/react';
 import {useCatalogues} from '../src/ui/issue-studio/use-catalogues';
+import type {Catalogue} from '../src/studio-contracts';
 import {catalogueFrame, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
 import {StudioPage} from './studio-page';
 
@@ -9,7 +10,7 @@ resetStudioAfterEach();
 const ROUTE = '/api/v1/studio/lody-catalogues';
 
 /** Describe a refresh that has some components left. */
-function pending(completed: number) {
+function pending(completed: number): Partial<Catalogue> {
   return {
     machines: [],
     errorCategory: 'deferred',

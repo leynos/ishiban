@@ -70,6 +70,19 @@ async def _payload(
         return (await service.get_lody_catalogues(force_refresh=refresh)).payload
 
 
+async def _finished(rig: RefreshRig, service: StudioService) -> dict[str, typ.Any]:
+    """Start a refresh and grant the slots for its other four components.
+
+    Returns
+    -------
+    dict
+        The payload once nothing is left to wait for.
+    """
+    await _payload(service)
+    rig.grant(4)
+    return await settled(lambda: _payload(service))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry", ["http", "mcp"])
 async def test_a_cold_refresh_completes_through_each_entry_point(
@@ -141,9 +154,7 @@ async def test_the_last_snapshot_stays_until_its_replacement_is_whole(
     rig: RefreshRig, service: StudioService
 ) -> None:
     """A refresh in progress shows old rows with their own time."""
-    await _payload(service)
-    rig.grant(4)
-    first = await settled(lambda: _payload(service))
+    first = await _finished(rig, service)
     rig.answer(machine=machine("b"))
     rig.now += 60
     pending = await _payload(service, refresh=True)
@@ -165,9 +176,7 @@ async def test_a_failed_part_is_read_again_alone(
 ) -> None:
     """Validated parts survive another component's failure."""
     rig.answer(**{"agent-role": _BROKEN})
-    await _payload(service)
-    rig.grant(4)
-    failed = await settled(lambda: _payload(service))
+    failed = await _finished(rig, service)
     assert (failed["freshness"], failed["errorCategory"]) == ("stale", "protocol"), (
         "A provider failure is not a deferral."
     )
@@ -223,9 +232,7 @@ async def test_restart_and_cancellation_keep_the_last_snapshot(
     rig: RefreshRig, service: StudioService
 ) -> None:
     """Closing during a refresh loses unpublished parts, never the snapshot."""
-    await _payload(service)
-    rig.grant(4)
-    first = await settled(lambda: _payload(service))
+    first = await _finished(rig, service)
     rig.now += 700
     await _payload(service)
     await service.close()
@@ -248,9 +255,7 @@ async def test_a_foreign_part_is_never_published(
 ) -> None:
     """An answer for another workspace fails like any malformed one."""
     rig.answer(machine=machine("theirs", workspace="ws-2"))
-    await _payload(service)
-    rig.grant(4)
-    done = await settled(lambda: _payload(service))
+    done = await _finished(rig, service)
     assert (done["machines"], done["errorCategory"]) == ([], "protocol"), (
         "Reject the other workspace's machine."
     )

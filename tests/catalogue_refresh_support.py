@@ -147,7 +147,9 @@ class RefreshRig:
         self.now += seconds
 
 
-async def settled(read: cabc.Callable[[], cabc.Awaitable[dict[str, typ.Any]]]) -> dict:
+async def settled(
+    read: cabc.Callable[[], cabc.Awaitable[dict[str, typ.Any]]],
+) -> dict[str, typ.Any]:
     """Repeat a read as a client would until no refresh is unfinished.
 
     Returns
@@ -156,6 +158,8 @@ async def settled(read: cabc.Callable[[], cabc.Awaitable[dict[str, typ.Any]]]) -
         The first payload with a null ``refresh``.
     """
     async with asyncio.timeout(30):
-        while (payload := await read())["refresh"] is not None:
+        while True:
+            payload = await read()
+            if payload["refresh"] is None:
+                return payload
             await asyncio.sleep(0.01)
-    return payload

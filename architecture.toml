@@ -524,6 +524,7 @@ prefixes = [
   "ishiban.studio_lody_sync",
 ]
 allowed = [
+  "cache_clock",
   "studio_providers",
   "studio_config",
   "github_decoding",

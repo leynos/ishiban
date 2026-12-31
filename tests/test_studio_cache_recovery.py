@@ -1,6 +1,5 @@
 """Prove that Studio's cache reports and recovers from writes it could not keep."""
 
-import asyncio
 import contextlib
 import logging
 import typing as typ
@@ -226,16 +225,9 @@ async def test_catalogue_limit_keeps_the_last_complete_snapshot(
     offered = {_RESOURCES[catalogue]: rows[:-1]}
     reader = StudioLodyReader()
 
-    async def read(resource: str, *_binding: object) -> tuple[object, ...]:
-        """Answer each catalogue from memory instead of running Lody.
-
-        Returns
-        -------
-        tuple[object, ...]
-            The offered rows, or none for another resource.
-        """
-        return await asyncio.sleep(0, result=offered.get(resource, ()))
-
+    read = mock.AsyncMock(
+        side_effect=lambda resource, *_binding: offered.get(resource, ())
+    )
     monkeypatch.setattr(reader, "_read_catalogue", read)
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()

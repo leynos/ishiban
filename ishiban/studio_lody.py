@@ -41,6 +41,8 @@ from ishiban.studio_lody_sync import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.storage.remote_cache import RemoteCacheStore
 
 __all__ = [
@@ -83,7 +85,7 @@ class StudioLodyReader:
         self, *, executable: str = "lody", refresh: CatalogueRefresh | None = None
     ) -> None:
         """Create one bounded Lody catalogue reader."""
-        self.refresh = refresh or CatalogueRefresh()
+        self.refresh: CatalogueRefresh = refresh or CatalogueRefresh()
         self._executable = executable
         self._semaphore = asyncio.Semaphore(LODY_CATALOGUE_MAX_CONCURRENCY)
 
@@ -237,7 +239,7 @@ class StudioLodyReader:
         outcome = await refreshed_lody_outcome(
             store, workspace_id, _DISPATCH, (oldest.fetched_at, oldest.expires_at)
         )
-        self.refresh.discard()
+        self.refresh.finish()
         return outcome
 
     def _dispatch_sources(

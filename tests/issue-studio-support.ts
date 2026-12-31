@@ -2,6 +2,7 @@
 import {afterEach, expect, mock} from 'bun:test';
 import {cleanup} from '@testing-library/react';
 import type {Snapshot} from '../src/contracts';
+import type {Catalogue} from '../src/studio-contracts';
 
 /** Return a linked repository with confirmed access. */
 function repositoryFrame() {
@@ -35,7 +36,7 @@ function repositoryFrame() {
  * @param changes Fields to replace, for example an unfinished refresh.
  * @returns Catalogue response.
  */
-export function catalogueFrame(changes: Readonly<Record<string, unknown>> = {}) {
+export function catalogueFrame(changes: Partial<Catalogue> = {}) {
   return Response.json({
     workspaceId: 'ws-1',
     freshness: 'cached',
