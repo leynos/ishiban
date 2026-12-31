@@ -21,6 +21,9 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+# Each test starts two or more interpreters, which is slow on a busy machine.
+pytestmark = pytest.mark.timeout(120)
+
 _COLLECT = (
     sys.executable,
     *("-c", "from ishiban.cli import app; app()", "collect", "--no-github"),
@@ -181,22 +184,18 @@ def test_simultaneous_collectors_attach_once(host: _Host) -> None:
 
 
 def test_a_late_collector_leaves_the_incumbent_alone(host: _Host) -> None:
-    """The refusal names the incumbent, which hands over when it stops."""
+    """The refusal names the incumbent, which keeps observing."""
     first = host.incumbent()
     reason = _refusal(host.collect("two"))
     assert f"process {first.pid}" in reason, "Say which process to look at."
     assert first.poll() is None, "Contention does not stop the incumbent."
-    first.send_signal(signal.SIGINT)
-    first.communicate(timeout=30)
-    host.collect("three", selector="alias")
-    host.wait_for_attachments(2)
 
 
-def test_a_crashed_collector_leaves_no_lock(host: _Host) -> None:
-    """The operating system releases ownership when the process dies."""
-    first = host.incumbent()
-    os.kill(first.pid, signal.SIGKILL)
-    first.wait(timeout=10)
+@pytest.mark.parametrize("ending", [signal.SIGINT, signal.SIGKILL])
+def test_a_finished_collector_hands_over(host: _Host, ending: signal.Signals) -> None:
+    """An interrupt and a crash both free the workspace at once."""
+    with host.incumbent() as first:
+        first.send_signal(ending)
     host.collect("two", selector="alias")
     host.wait_for_attachments(2)
 
@@ -204,7 +203,7 @@ def test_a_crashed_collector_leaves_no_lock(host: _Host) -> None:
 def test_distinct_workspaces_run_together(host: _Host) -> None:
     """Ownership covers one workspace, not the whole machine."""
     pair = [host.collect("one"), host.collect("two", "w2", "other")]
-    host.wait_for_attachments(2)
+    host.wait_for_attachments(len(pair))
     assert [process.poll() for process in pair] == [None, None], "Both continue."
 
 
