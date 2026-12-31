@@ -267,4 +267,6 @@ YAMLLINT ?= yamllint
 # resolves that path against the working directory, so it runs from the root.
 .PHONY: yamllint
 yamllint: ## Lint every tracked YAML file strictly
+	$(call ensure_tool,$(YAMLLINT))
+	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
 	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --
