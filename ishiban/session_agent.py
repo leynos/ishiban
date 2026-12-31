@@ -179,7 +179,7 @@ class SessionAgentDetails:
         return AgentDetails(
             agent_type=agent_type or configured_type,
             configuration_id=config_id,
-            configuration_name=name,
+            configuration_name=name and name[:MAX_CONFIGURATION_NAME_LENGTH],
         )
 
     async def _label(self, config_id: str) -> ConfigurationLabel | None:
@@ -316,5 +316,7 @@ class SessionAgentDetails:
             return None
         if response.agent_config.id != config_id:
             return None
-        name = response.agent_config.name[:MAX_CONFIGURATION_NAME_LENGTH]
-        return ConfigurationLabel(name, response.agent_config.agent_type)
+        return ConfigurationLabel(
+            response.agent_config.name[:MAX_CONFIGURATION_NAME_LENGTH],
+            response.agent_config.agent_type,
+        )

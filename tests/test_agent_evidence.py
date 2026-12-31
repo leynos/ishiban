@@ -159,6 +159,14 @@ async def test_a_warm_cache_needs_no_command(rig: _Rig) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_cached_name_is_bounded_for_display(rig: _Rig) -> None:
+    """Local names obey the same limit as names that Lody returns."""
+    limit = session_agent.MAX_CONFIGURATION_NAME_LENGTH
+    await rig.cache("n" * (limit + 1))
+    assert await rig.reader().read("s1") == _named("n" * limit), "Shorten the name."
+
+
+@pytest.mark.asyncio
 async def test_a_cold_cache_reads_one_name_for_every_session(rig: _Rig) -> None:
     """Sessions that share a configuration share its only command."""
     await rig.assign("s2", "c1")
@@ -196,9 +204,10 @@ async def test_a_changed_assignment_takes_effect_at_once(rig: _Rig) -> None:
 async def test_a_reconnected_source_reuses_names(rig: _Rig) -> None:
     """A new observer generation does not invalidate configuration names."""
     reader = rig.reader()
-    await reader.read("s1")
+    before = await reader.read("s1")
     await rig.assign("s1", "c1")
-    await reader.read("s1")
+    after = await reader.read("s1")
+    assert (before, after) == (_named("Online c1"),) * 2, "Both reads name it."
     assert rig.started == ["agent-config c1"], "Reconnection reads nothing again."
 
 

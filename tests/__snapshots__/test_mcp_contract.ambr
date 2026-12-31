@@ -332,7 +332,7 @@
     'ishiban/roadmap_summary.py': 4066780462155802945,
     'ishiban/roadmap_unlocks.py': 14324737887965711094,
     'ishiban/runtime_evidence.py': 18183979576937121557,
-    'ishiban/session_agent.py': 16128530868186454077,
+    'ishiban/session_agent.py': 15319113265465010816,
     'ishiban/session_batch.py': 14622985948514338704,
     'ishiban/session_conversations.py': 16431869852978679275,
     'ishiban/session_history.py': 16939488967742015886,
