@@ -20,6 +20,10 @@ import subprocess  # ruff: ignore[suspicious-subprocess-import] - own a process 
 import sys
 import tempfile
 import time
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 PROBE = pathlib.Path(__file__).with_name("lody-socket-probe.mjs")
 PROGRAMS = ("ishiban", "lody")
@@ -67,15 +71,17 @@ def _stop(process: subprocess.Popen[bytes]) -> None:
         process.wait(STOP_SECONDS)
 
 
-def _run(workload: Workload, reports: pathlib.Path) -> tuple[bool, float]:
-    """Run the workload without keeping any of its output.
+@contextlib.contextmanager
+def _started(
+    workload: Workload, reports: pathlib.Path
+) -> cabc.Iterator[subprocess.Popen[bytes]]:
+    """Own the workload's process group and discard all of its output.
 
-    Returns
-    -------
-    tuple
-        Whether it ended by itself, and the seconds observed.
+    Yields
+    ------
+    subprocess.Popen
+        The running workload, which stops when the block ends.
     """
-    began = time.monotonic()
     process = subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - _workload accepts two programs only.
         workload.command,
         env=_environment(reports),
@@ -84,14 +90,27 @@ def _run(workload: Workload, reports: pathlib.Path) -> tuple[bool, float]:
         stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
-    is_finished = False
     try:
+        yield process
+    finally:
+        _stop(process)
+
+
+def _run(workload: Workload, reports: pathlib.Path) -> tuple[bool, float]:
+    """Run the workload until it ends or its time is up.
+
+    Returns
+    -------
+    tuple
+        Whether it ended by itself, and the seconds observed.
+    """
+    began = time.monotonic()
+    is_finished = False
+    with _started(workload, reports) as process:
         with contextlib.suppress(subprocess.TimeoutExpired):
             process.wait(workload.seconds)
             is_finished = True
         elapsed = time.monotonic() - began
-    finally:
-        _stop(process)
     return is_finished, elapsed
 
 

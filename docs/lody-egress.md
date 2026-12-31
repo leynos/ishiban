@@ -29,7 +29,8 @@ that it creates. The probe reads the counters of each TCP socket.
 | Excluded    | IP and TCP headers, retransmissions, DNS and the Lody daemon  |
 
 The report holds no hosts, arguments, identifiers, credentials, transcripts or
-command output. Tests cover this.
+command output. Tests cover this. It does repeat your `--label`, so choose one
+that you can publish.
 
 A known transfer through a counting relay matched exactly: 503,789 bytes
 received and 1,886 sent, in two runs.
@@ -38,7 +39,9 @@ received and 1,886 sent, in two runs.
 
 1. Note the Lody version, the Ishiban commit and whether another collector is
    running for the workspace.
-2. Check that `lody-usage` shows no cooldown. A cooldown changes the workload.
+2. Read `cooldown` in the shared budget file, whose location is in the
+   [developers' guide](developers-guide.md). A time in the future means that
+   live reads are deferred, which changes the workload.
 3. Run one workload at a time from the repository root:
 
    ```shell
@@ -95,15 +98,15 @@ attachments:
 | 120                 | 42,389,481       | 36          |
 | 150                 | 62,192,932       | 50          |
 | 180                 | 74,416,148       | 56          |
-| 220                 | 82,350,627       | 68          |
+| 240                 | 87,159,698       | 71          |
 
 The total was still rising when the run ended, so the cost of a complete
 attachment and of a quiet, attached observer are both unknown.
 
 ## What the baseline shows
 
-- Attaching the observer costs far more than any other operation. In 220
-  seconds it received as much as about 1,750 online session lists. A second
+- Attaching the observer costs far more than any other operation. In 240
+  seconds it received as much as about 1,850 online session lists. A second
   observer or an avoidable restart is the most expensive thing to prevent.
 - The 45-second rows vary by a factor of two. They cannot show whether a second
   attachment is cheaper than the first.
@@ -120,7 +123,7 @@ commands moved in these windows, and nothing about other clients or past use.
 
 | Question                                | Status                                                    |
 | --------------------------------------- | --------------------------------------------------------- |
-| A complete attachment, and quiet uptime | Unknown. Traffic had not settled after 220 seconds        |
+| A complete attachment, and quiet uptime | Unknown. Traffic had not settled after 240 seconds        |
 | Billable bytes                          | Unknown. The provider's own accounting is not available   |
 | Bytes from the Lody daemon and apps     | Not counted. They share the account but not the workload  |
 | Useful and duplicate payload            | Unknown. TLS totals cannot separate them                  |

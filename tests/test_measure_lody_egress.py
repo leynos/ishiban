@@ -35,6 +35,9 @@ _HELPED = """#!/usr/bin/env node
 import {spawnSync} from 'node:child_process';
 const code = `
 const net = require('node:net');
+// Never resolve or contact the provider's domain.
+require('node:dns').lookup = (_host, options, done) =>
+  done(null, options.all ? [{address: '127.0.0.1', family: 4}] : '127.0.0.1', 4);
 net.connect(PORT, 'localhost').on('error', () => {}).end('hello');
 new net.Socket().on('error', () => {}).connect(PORT, '127.0.0.1').end('hello');
 net.connect('/nonexistent/socket').on('error', () => {});
