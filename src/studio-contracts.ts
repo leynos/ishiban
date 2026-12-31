@@ -49,8 +49,14 @@ const machineQuota = S.Struct({
   resetsAt: S.optional(nullable)
 });
 const machineQuotas = S.Array(machineQuota);
+const refresh = S.Struct({
+  completed: S.Number,
+  total: S.Number,
+  retryAfterSeconds: S.Number.check(S.isGreaterThan(0))
+});
 export const Catalogues = S.Struct({
   ...meta,
+  refresh: S.optionalKey(S.NullOr(refresh)),
   workspaceId: S.String,
   machines: S.Array(
     S.Struct({

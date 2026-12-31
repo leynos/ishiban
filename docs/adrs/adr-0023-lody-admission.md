@@ -68,6 +68,10 @@ releases its start reservation on output and keeps following.
   existing complete-scan verification. A change of catalogue discards partial
   matches even when admission defers the next page. Reconnect can lose page
   progress but cannot reset the admission deadline.
+- A deferred caller learns the earliest useful retry time. Studio's catalogue
+  refresh waits for that time and keeps validated parts, because five starts
+  can never be admitted together. See the
+  [Studio cache design](../studio-remote-cache-design.md).
 - The CLI collector has no visible-family witness. Start zero autonomous
   recency reads. Preserve explicit owner-routed reads, revision fences and
   cached results. A turn can change history without advancing catalogue message

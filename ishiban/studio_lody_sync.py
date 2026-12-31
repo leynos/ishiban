@@ -9,6 +9,7 @@ from ishiban.storage.remote_cache_watermarks import put_failed_watermark
 
 MAX_BACKOFF_SECONDS = 900
 PARTIAL_ACCESS = "partial"
+DEFERRED = "deferred"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -55,9 +56,9 @@ async def refreshed_lody_outcome(
     store: RemoteCacheStore,
     workspace_id: str,
     target: LodySyncTarget,
-    fetched_at: str,
+    period: tuple[str, str],
 ) -> SyncOutcome:
-    """Record a successful cache replacement using its observation timestamp.
+    """Record a cache replacement that holds from its read until its expiry.
 
     Returns
     -------
@@ -68,8 +69,8 @@ async def refreshed_lody_outcome(
         SyncWatermark(
             resource_kind=target.resource_kind,
             scope_key=workspace_id,
-            fetched_at=fetched_at,
-            expires_at=store.clock.after_iso(target.ttl_seconds),
+            fetched_at=period[0],
+            expires_at=period[1],
             last_status="ok",
         )
     )

@@ -37,6 +37,7 @@ from ishiban.studio_responses import (
     ReadableRepositories,
     StudioResponse,
     access_evidence,
+    catalogue_response,
     missing_issue_response,
     studio_response,
 )
@@ -73,6 +74,8 @@ class StudioService:
         self._initialized = False
         self._init_lock = asyncio.Lock()
         self._flights = SyncFlights(self.cache)
+        dispatch = ("lody_machines", config.workspace_id)
+        self._flights.release_when(dispatch, self._lody.refresh.parked)
 
     async def initialize(self) -> None:
         """Ensure the disposable ``remote-cache.sqlite3`` schema is ready."""
@@ -383,12 +386,14 @@ class StudioService:
             Dispatch catalogue payload with freshness metadata.
         """
         ws_id, ws_slug = self._config.workspace_id, self._config.workspace_slug
+        refresh = self._lody.refresh
         outcome = await self._refresh_lody(
             "lody_machines",
             lambda: self._lody.sync_dispatch_catalogues(self.cache, ws_id, ws_slug),
-            force=force_refresh,
+            force=force_refresh or refresh.is_unfinished,
         )
         catalogues = await read_cached_lody_catalogues(self.cache, ws_id)
-        payload = {"workspaceId": ws_id, **catalogues}
-        is_empty = not any(catalogues.values())
-        return studio_response(payload, (outcome,), is_empty=is_empty)
+        progress = refresh.progress(self.cache.clock)
+        return catalogue_response(
+            {"workspaceId": ws_id, **catalogues}, outcome, progress
+        )

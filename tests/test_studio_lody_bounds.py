@@ -9,7 +9,6 @@ import asyncio
 import json
 import sys
 import typing as typ
-from unittest import mock
 
 import msgspec
 import pytest
@@ -251,33 +250,32 @@ async def test_unlisted_catalogue_failure_propagates(
     cmd_mox: CmdMox,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An error outside the listed categories escapes as the task group error."""
+    """An error outside the listed categories is a defect, not a stale read."""
     stub_lody_catalogues(cmd_mox)
     monkeypatch.setattr(
         studio_lody, "decode_machines", _decoder_raising(RuntimeError("bug"))
     )
-    with pytest.raises(ExceptionGroup) as raised:
+    with pytest.raises(RuntimeError, match="bug"):
         await StudioLodyReader().sync_dispatch_catalogues(cache, WORKSPACE_ID, "leynos")
-    assert any(isinstance(error, RuntimeError) for error in raised.value.exceptions), (
-        "The unlisted RuntimeError must reach the caller inside the group."
-    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("step", [1, -1], ids=["listed-first", "unlisted-first"])
 async def test_a_listed_failure_cannot_hide_an_unlisted_one(
-    cache: RemoteCacheStore, step: int
+    cache: RemoteCacheStore,
+    cmd_mox: CmdMox,
+    monkeypatch: pytest.MonkeyPatch,
+    step: int,
 ) -> None:
-    """Two reads can fail together, so the first error alone decides nothing."""
+    """Reads continue after a listed failure, so a later defect still escapes."""
+    stub_lody_catalogues(cmd_mox)
     errors = [OSError("pipe broke"), RuntimeError("bug")][::step]
-    reader = StudioLodyReader()
-    batch = mock.AsyncMock(side_effect=ExceptionGroup("reads", errors))
-    with (
-        mock.patch.object(reader, "_read_dispatch_batch", batch),
-        pytest.raises(ExceptionGroup) as raised,
+    for decoder, error in zip(
+        ("decode_machines", "decode_mcp_servers"), errors, strict=True
     ):
-        await reader.sync_dispatch_catalogues(cache, WORKSPACE_ID, "leynos")
-    assert list(raised.value.exceptions) == errors, "Report both failures."
+        monkeypatch.setattr(studio_lody, decoder, _decoder_raising(error))
+    with pytest.raises(RuntimeError, match="bug"):
+        await StudioLodyReader().sync_dispatch_catalogues(cache, WORKSPACE_ID, "leynos")
 
 
 @pytest.mark.asyncio

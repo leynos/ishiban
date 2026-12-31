@@ -8,7 +8,7 @@ import typing as typ
 from sqlalchemy import exc as sa_exc
 
 from ishiban.storage.remote_cache import is_cache_damage
-from ishiban.studio_lody import SyncOutcome
+from ishiban.studio_lody_sync import DEFERRED, SyncOutcome
 from ishiban.studio_responses import cached_outcome
 
 if typ.TYPE_CHECKING:
@@ -107,7 +107,16 @@ class SyncFlights:
         """Bind the watermarks that date each finished sync."""
         self._cache = cache
         self._running: dict[tuple[str, str], asyncio.Task[SyncOutcome]] = {}
+        self._parked: dict[tuple[str, str], asyncio.Event] = {}
         self._is_open = True
+
+    def release_when(self, key: tuple[str, str], parked: asyncio.Event) -> None:
+        """Let requests leave the sync for ``key`` while ``parked`` is set.
+
+        The sync keeps running. For example, a catalogue refresh that waits for
+        its next Lody slot does not hold the page open.
+        """
+        self._parked[key] = parked
 
     async def reuse(self, key: tuple[str, str], *, force: bool) -> SyncOutcome | None:
         """Respect provider backoff even during an explicit refresh.
@@ -134,7 +143,8 @@ class SyncFlights:
         Returns
         -------
         SyncOutcome
-            The shared result with the time of the last successful read.
+            The shared result with the time of the last successful read, or a
+            ``deferred`` one while the sync waits for a permitted start.
 
         Raises
         ------
@@ -153,11 +163,44 @@ class SyncFlights:
             task.add_done_callback(on_end)
             self._running[key] = task
         try:
+            if await self._has_parked(key, task):
+                return await self._deferred(key)
             return await asyncio.shield(task)
         except asyncio.CancelledError:
             if not task.cancelled():
                 raise
             raise InterruptedError(message) from None
+
+    async def _has_parked(
+        self, key: tuple[str, str], task: asyncio.Task[SyncOutcome]
+    ) -> bool:
+        """Wait until the sync ends or has to wait for a permitted start.
+
+        Returns
+        -------
+        bool
+            False once the sync has a result, even if it parked before that.
+        """
+        parked = self._parked.get(key)
+        if parked is None:
+            return False
+        signal = asyncio.create_task(parked.wait())
+        try:
+            await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            signal.cancel()
+        return not task.done()
+
+    async def _deferred(self, key: tuple[str, str]) -> SyncOutcome:
+        """Date the last good snapshot while its replacement is unfinished.
+
+        Returns
+        -------
+        SyncOutcome
+            Stale evidence, with no provider failure recorded.
+        """
+        wm = await self._cache.read_watermark(*key)
+        return SyncOutcome("stale", DEFERRED, wm.fetched_at if wm else None)
 
     async def close(self) -> None:
         """Refuse new syncs, then cancel each running one and wait for it."""

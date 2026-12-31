@@ -30,8 +30,12 @@ function repositoryFrame() {
     ]
   });
 }
-/** Offer one compatible machine, role and project. */
-function catalogueFrame() {
+/**
+ * Offer one compatible machine, role and project.
+ * @param changes Fields to replace, for example an unfinished refresh.
+ * @returns Catalogue response.
+ */
+export function catalogueFrame(changes: Readonly<Record<string, unknown>> = {}) {
   return Response.json({
     workspaceId: 'ws-1',
     freshness: 'cached',
@@ -87,7 +91,9 @@ function catalogueFrame() {
         localPath: '/srv/ishiban'
       }
     ],
-    mcpServers: []
+    mcpServers: [],
+    refresh: null,
+    ...changes
   });
 }
 /** Simulate fresh or rate-limited issue summaries. */
@@ -217,7 +223,7 @@ interface StudioFixture {
 export function installStudioFetchMock(options?: StudioFixture) {
   const routes = new Map<string, (method: string) => Response>([
     ['/api/v1/studio/repositories', repositoryFrame],
-    ['/api/v1/studio/lody-catalogues', catalogueFrame],
+    ['/api/v1/studio/lody-catalogues', () => catalogueFrame()],
     ['/api/v1/studio/issues', () => issuesFrame(options)],
     ['/api/v1/snapshot', () => (options?.snapshot ? Response.json(options.snapshot) : notFound())],
     ...Object.entries(options?.routes ?? {})

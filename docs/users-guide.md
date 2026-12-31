@@ -773,8 +773,14 @@ received event ID to retry that batch.
   Studio page. They read GitHub and Lody through a disposable cache and change
   neither. `refresh=1` requests a new read, subject to a provider's retry
   delay. An unknown repository or issue returns HTTP 404. A failed read returns
-  the last cached data marked `stale`, or HTTP 503 when none is cached. These
-  routes can change with the page.
+  the last cached data marked `stale`, or HTTP 503 when none is cached. While
+  `lody-catalogues` waits for the shared Lody allowance, it returns HTTP 200
+  with `errorCategory` set to `deferred` and a `refresh` object that holds
+  `completed`, `total` and `retryAfterSeconds`. Ask again after that delay,
+  without `refresh=1`, until `refresh` is `null`. A null `syncedAt` means that
+  no complete snapshot exists yet, so empty lists prove nothing. The
+  `studio_lody_catalogues` MCP tool returns the same fields. These routes can
+  change with the page.
 - `GET /api/v1/interface-state` returns the browser's decoded density and
   presentation, for example `{"density":"overview","presentation":"panorama"}`.
   Missing, expired or invalid signed cookies return those defaults with HTTP
@@ -1220,6 +1226,13 @@ checks wait 15 minutes and schedule pages wait ten minutes. The collector no
 longer opens history to scan every family. Family selection can remain
 provisional until fresh evidence becomes available. Explicit recency requests
 remain available through the API and MCP.
+
+Studio needs five Lody lists before it can offer a new set of machines, agent
+configurations, roles, projects and MCP servers. It reads them one at a time as
+the allowance permits, so a first load takes about a minute. The page shows
+`Reading Lody choices · 2 of 5` and updates when the set is complete. Until
+then it keeps the previous complete set and its original read time. **Refresh
+data** joins a refresh that is already running and cannot shorten a pause.
 
 See the [shared budget](adrs/adr-0023-lody-admission.md) for recovery,
 measurement limits and the effect of authentication failures.

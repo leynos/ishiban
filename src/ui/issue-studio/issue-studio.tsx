@@ -1,9 +1,9 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
 import {useState} from 'react';
 import type {Schema} from 'effect';
-import {catalogueNotice, useRead} from '../use-studio-read';
+import {useRead} from '../use-studio-read';
 import {SnapshotSchema} from '../../contracts';
-import {Catalogues, Repositories} from '../../studio-contracts';
+import {Repositories} from '../../studio-contracts';
 import {matchingSessions, repositoryParents} from './command-parents';
 import type {ComposerMemory} from './composer-memory';
 import {Ledger, type LedgerProps} from './issue-ledger';
@@ -12,6 +12,7 @@ import {useNavigation} from '../gist/navigation';
 import type {PageState} from '../gist/workspace';
 import type {FallbackMemory} from './roadmap-outline';
 import {Roadmap} from './roadmap-page';
+import {type CatalogueRead, dispatchNotice, useCatalogues} from './use-catalogues';
 import {PageHeading} from '../page-heading';
 import {ISSUE_HEADING, ROADMAP_HEADING} from './studio-headings';
 interface Props {
@@ -30,7 +31,7 @@ function useProjection<T>(path: string, schema: Schema.Decoder<T>, isDemo: boole
 function useWorkspace({isDemo, refresh}: {isDemo: boolean; refresh: boolean}) {
   const suffix = refresh ? '?refresh=1' : '';
   const repos = useProjection(`/api/v1/studio/repositories${suffix}`, Repositories, isDemo);
-  const configs = useProjection(`/api/v1/studio/lody-catalogues${suffix}`, Catalogues, isDemo);
+  const configs = useCatalogues(!isDemo, refresh);
   const board = useProjection('/api/v1/snapshot', SnapshotSchema, isDemo);
   return joinWorkspace({isDemo, repos, configs, board});
 }
@@ -43,7 +44,7 @@ function joinWorkspace({
 }: {
   isDemo: boolean;
   repos: Projection<typeof Repositories.Type>;
-  configs: Projection<typeof Catalogues.Type>;
+  configs: CatalogueRead;
   board: Projection<typeof SnapshotSchema.Type>;
 }) {
   const id = repos.data?.workspaceId;
@@ -73,7 +74,7 @@ function workspaceNotice({
   if (isDemo) return 'Demo · illustrative data';
   return [
     repos.failed ? 'Repositories unavailable' : repos.data?.errorCategory,
-    catalogueNotice(configs, catalogue, 'Lody catalogue unavailable'),
+    dispatchNotice(configs, catalogue),
     current?.accessStatus,
     quotaText(current?.graphqlRemaining)
   ]

@@ -1,5 +1,6 @@
 """Prove that Studio's cache reports and recovers from writes it could not keep."""
 
+import asyncio
 import contextlib
 import logging
 import typing as typ
@@ -29,7 +30,6 @@ from ishiban.studio_lody_decoders import (
     CachedMcpServerRow,
     CachedProjectRow,
     CachedWorkspaceRepoLink,
-    LodyCatalogueBatch,
 )
 
 if typ.TYPE_CHECKING:
@@ -175,20 +175,13 @@ async def test_deleted_issue_leaves_the_cache(tmp_path: pathlib.Path) -> None:
         assert not await list_cached_issues(cache, repository=_REPO), "Forget it."
 
 
-def _batch(**rows: tuple[object, ...]) -> LodyCatalogueBatch:
-    """Build a batch holding only the named catalogues.
-
-    Returns
-    -------
-    LodyCatalogueBatch
-        Catalogue batch with every other member empty.
-    """
-    empty = dict.fromkeys(
-        ("machines", "agent_configs", "agent_roles", "projects", "mcp_servers"), ()
-    )
-    return LodyCatalogueBatch(**typ.cast("dict[str, typ.Any]", empty | rows))
-
-
+_RESOURCES = {
+    "machines": "machine",
+    "agent_configs": "agent-config",
+    "agent_roles": "agent-role",
+    "projects": "project",
+    "mcp_servers": "mcp",
+}
 _ROWS: dict[str, tuple[str, cabc.Callable[[int], object]]] = {
     "machines": (
         "machines",
@@ -230,15 +223,26 @@ async def test_catalogue_limit_keeps_the_last_complete_snapshot(
     """Store a full catalogue whole, and refuse one more row outright."""
     key, build = _ROWS[catalogue]
     rows = tuple(build(n) for n in range(MAX_LODY_CATALOGUE_ROWS + 1))
-    batches = (_batch(**{catalogue: rows[:-1]}), _batch(**{catalogue: rows}))
+    offered = {_RESOURCES[catalogue]: rows[:-1]}
     reader = StudioLodyReader()
-    read = mock.AsyncMock(side_effect=batches)
-    monkeypatch.setattr(reader, "_read_dispatch_batch", read)
+
+    async def read(resource: str, *_binding: object) -> tuple[object, ...]:
+        """Answer each catalogue from memory instead of running Lody.
+
+        Returns
+        -------
+        tuple[object, ...]
+            The offered rows, or none for another resource.
+        """
+        return await asyncio.sleep(0, result=offered.get(resource, ()))
+
+    monkeypatch.setattr(reader, "_read_catalogue", read)
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     try:
         whole = await reader.sync_dispatch_catalogues(cache, _WS, "leynos")
         assert whole.freshness == "refreshed", "Accept a catalogue at the limit."
+        offered[_RESOURCES[catalogue]] = rows
         over = await reader.sync_dispatch_catalogues(cache, _WS, "leynos")
         assert (over.freshness, over.error_category) == ("stale", "protocol"), (
             "Report the limit through the redacted failure path."

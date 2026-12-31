@@ -2854,6 +2854,12 @@ The Studio service owns its clients and cache for one API worker. See the
   when the cache closes receives an `InterruptedError`. Its `on_end` callback
   runs once when the sync finishes, even if every request has left.
   `StudioService` passes `log_failed_sync` there, with its own logger.
+- `SyncFlights.release_when(key, parked)` lets requests leave a sync that waits
+  for a permitted Lody start. They receive a `deferred` outcome while the sync
+  continues. `CatalogueRefresh` owns that event. Reuse the class for a read
+  that needs several Lody commands before it can publish.
+- `DeferredError.retry_after` gives the seconds until a start could be admitted,
+  or None when only the operator can help.
 - Call `SyncFlights.reuse(key, force=...)` before starting a sync. It reads
   the watermark and returns the cached or stale outcome, or None when a read is
   due. `force=True` skips the freshness check but still respects a provider's
