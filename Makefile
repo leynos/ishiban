@@ -261,12 +261,11 @@ help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?##' $(MAKEFILE_LIST) | \
 	awk 'BEGIN {FS=":.*##"; printf "Available targets:\n"} {gsub(/^[[:space:]]+/, "", $$2); printf "  %-20s %s\n", $$1, $$2}'
 
-YAMLLINT ?= yamllint
+YAMLLINT := $(UV_GATE) tool --from 'yamllint==1.38.0' -- yamllint
 
 # yamllint reads `.yamllint.yml`, which extends `.yamllint-estate.yml`, and
 # resolves that path against the working directory, so it runs from the root.
 .PHONY: yamllint
 yamllint: ## Lint every tracked YAML file strictly
-	$(call ensure_tool,$(YAMLLINT))
 	git ls-files --cached -- '*.yml' '*.yaml' >/dev/null
-	git ls-files -z '*.yml' '*.yaml' | xargs -0 -r $(YAMLLINT) --strict --
+	git ls-files -z '*.yml' '*.yaml' | $(UV_ENV) xargs -0 -r $(YAMLLINT) --strict --

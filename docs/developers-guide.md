@@ -2075,9 +2075,6 @@ with actionlint, composite actions with action-validator, and shell scripts
 with shellcheck. `make markdownlint` runs markdownlint-cli2 and the spelling
 gate. Spelling uses `typos-config-builder` with scope `all`.
 
-Local runs need `yamllint` on `PATH`, as they already need `actionlint`.
-Install the version CI uses with `uv tool install 'yamllint==1.38.0'`.
-
 Run `make audit` as the dependency vulnerability gate. It runs `pip-audit` for
 Python dependencies and `bun audit` for the JavaScript lockfile. Rust-enabled
 projects also run `cargo audit` from the `rust_extension` crate directory.
