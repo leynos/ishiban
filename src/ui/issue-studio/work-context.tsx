@@ -1,6 +1,7 @@
 /** @file Choose the repository, project and branch that a new session starts from. */
-import {useId} from 'react';
+import {useContext, useId} from 'react';
 import type {Catalogue} from '../../studio-contracts';
+import {RequestChoices} from './use-catalogues';
 
 interface WorkContextProps {
   hasParent: boolean;
@@ -38,6 +39,7 @@ export function WorkContextSettings({
   setBranch
 }: WorkContextProps) {
   // Disabling without clearing keeps the operator's earlier choices for when the parent goes.
+  const requestChoices = useContext(RequestChoices);
   const noteId = useId();
   const describedBy = hasParent ? noteId : undefined;
   return (
@@ -48,6 +50,7 @@ export function WorkContextSettings({
           value={project ? project.projectId : ''}
           disabled={hasParent}
           aria-describedby={describedBy}
+          onFocus={requestChoices}
           onChange={(e) => setProject(e.target.value)}
         >
           <option value="">GitHub · {repository}</option>

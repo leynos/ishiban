@@ -1,12 +1,25 @@
 /** @file Follow one Lody dispatch catalogue refresh until its snapshot is complete. */
-import {useEffect, useState} from 'react';
+import {createContext, useEffect, useState} from 'react';
 import {type Catalogue, Catalogues, readStudio} from '../../studio-contracts';
 import {catalogueNotice} from '../use-studio-read';
 
 const ROUTE = '/api/v1/studio/lody-catalogues';
 const MILLISECONDS = 1000;
-export type CatalogueRead = {data: Catalogue | undefined; failed: boolean};
-const NOTHING: CatalogueRead = {data: undefined, failed: false};
+export type CatalogueRead = {data: Catalogue | undefined; failed: boolean; isWanted: boolean};
+const NOTHING: CatalogueRead = {data: undefined, failed: false, isWanted: false};
+
+/** Dispatch controls call this when the operator reaches one that offers Lody choices. */
+export const RequestChoices = createContext<() => void>(() => {
+  // A control outside a live Studio page has no choices to request.
+});
+
+/** Requests for Lody choices since the page opened, and whether to ask Lody for new ones. */
+export interface ChoiceDemand {
+  requests: number;
+  isRefresh: boolean;
+}
+/** No control has needed Lody choices yet. */
+export const NO_DEMAND: ChoiceDemand = {requests: 0, isRefresh: false};
 
 /** Wait before the next read, or stop when the page leaves. */
 function pause(seconds: number, signal: AbortSignal) {
@@ -39,22 +52,27 @@ async function follow(isRefresh: boolean, signal: AbortSignal, show: (data: Cata
 }
 
 /**
- * Read the dispatch catalogues, showing the last good snapshot while a new one forms.
- * @param isEnabled Whether anything needs the catalogues. Demo mode never does.
- * @param isRefresh Whether the operator asked for new data.
+ * Read the dispatch catalogues once a control needs them, showing the last good snapshot meanwhile.
+ * @param requests Requests so far. None starts no read, and a later one repeats a failed read.
+ * @param isRefresh Whether the operator asked for new data after the choices were in use.
  * @returns The newest frame, and whether the latest read failed.
  */
-export function useCatalogues(isEnabled: boolean, isRefresh: boolean): CatalogueRead {
+export function useCatalogues({requests, isRefresh}: ChoiceDemand): CatalogueRead {
   const [read, setRead] = useState(NOTHING);
   useEffect(() => {
-    if (!isEnabled) return;
+    if (requests === 0) return;
     const control = new AbortController();
-    follow(isRefresh, control.signal, (data) => setRead({data, failed: false})).catch(() => {
+    follow(isRefresh, control.signal, (data) => setRead({data, failed: false, isWanted: true})).catch(() => {
       if (!control.signal.aborted) setRead((current) => ({...current, failed: true}));
     });
     return () => control.abort();
-  }, [isEnabled, isRefresh]);
-  return isEnabled ? read : NOTHING;
+  }, [requests, isRefresh]);
+  return requests > 0 ? {...read, isWanted: true} : NOTHING;
+}
+
+/** Separate choices that are on their way from those that nothing asked for. */
+function isAwaitingFirstFrame(read: CatalogueRead) {
+  return read.isWanted && !read.failed && !read.data;
 }
 
 /**
@@ -64,6 +82,7 @@ export function useCatalogues(isEnabled: boolean, isRefresh: boolean): Catalogue
  * @returns Status text, or nothing when the choices are current.
  */
 export function dispatchNotice(read: CatalogueRead, catalogue: Catalogue | undefined) {
+  if (isAwaitingFirstFrame(read)) return 'Reading Lody choices';
   if (!read.failed && catalogue?.refresh) {
     const {completed, total} = catalogue.refresh;
     return `Reading Lody choices · ${String(completed)} of ${String(total)}`;
