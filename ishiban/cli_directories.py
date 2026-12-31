@@ -4,7 +4,7 @@ import dataclasses as dc
 import pathlib
 import typing as typ
 
-from cyclopts import Parameter
+from cyclopts import Parameter, validators
 
 from ishiban.xdg_paths import CONFIG_DIRECTORY_PARAMETER, STATE_DIRECTORY_PARAMETER
 
@@ -15,6 +15,18 @@ CACHE_DIRECTORY_PARAMETER = Parameter(
         "~/.cache/ishiban when XDG_CACHE_HOME is unset or invalid."
     ),
 )
+
+
+type OptionalLimit = typ.Annotated[
+    int,
+    Parameter(
+        validator=validators.Number(gte=0),
+        help=(
+            "Estimated kilobytes of optional Lody checks to allow in any hour. "
+            "Zero stops them. Observation and requests from the board continue."
+        ),
+    ),
+]
 
 
 @Parameter(name="*")

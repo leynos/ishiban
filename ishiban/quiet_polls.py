@@ -19,6 +19,7 @@ import typing as typ
 
 from ishiban import diagnostics, enrichment_sweep_logging
 from ishiban.domain import StorageUnavailableError
+from ishiban.lody_admission import ON_SPENT
 from ishiban.poll_admission import PollDeclinedError, PollGate
 from ishiban.quiet_queue import PollOutcome, QuietQueue, QuietSession
 from ishiban.quiet_selection import quiet_seconds
@@ -197,7 +198,8 @@ class QuietPoller:
             None when the last check declined the poll.
         """
         try:
-            with self.gate.checking(self._admission(session, ports.observe)) as attempt:
+            check = self._admission(session, ports.observe)
+            with self.gate.checking(check) as attempt, ON_SPENT.set(attempt.decline):
                 outcome = await ports.read(session)
         except PollDeclinedError:
             return None

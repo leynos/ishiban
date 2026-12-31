@@ -799,12 +799,13 @@ received event ID to retry that batch.
   `deferred` counts requests that waited for the shared allowance and `reused`
   counts answers from a cache. Neither starts an online command, although a
   reused `session.list` can run Lody's offline listing. The totals cover the
-  collector and server together since `countedSince`. `roomRefusals` counts the
-  warnings in which Lody refused a session to an attached observer, so one
-  session can count more than once. `workspaceRefusals` counts the times that
-  Lody refused the whole workspace. `transferredBytes` is always `null`,
-  because Lody commands do not report traffic. The `lody_usage` MCP tool
-  returns the same body. An unreadable count returns HTTP 503.
+  collector and server together since `countedSince`. `optionalAllowance` holds
+  the hourly limit on optional checks. `roomRefusals` counts the warnings in
+  which Lody refused a session to an attached observer, so one session can count
+  more than once. `workspaceRefusals` counts the times that Lody refused the
+  whole workspace. `transferredBytes` is always `null`, because Lody commands do
+  not report traffic. The `lody_usage` MCP tool returns the same body. An
+  unreadable count returns HTTP 503.
 - `GET /health` checks API process liveness. `GET /ready` checks the local
   database. Neither endpoint claims the Lody source is connected.
 
@@ -1214,6 +1215,28 @@ Ishiban cannot see collectors on other computers or under other users, or those
 with a different `XDG_STATE_HOME`. To observe one workspace twice on purpose,
 use a separate `XDG_STATE_HOME`. Each copy then has its own Lody limits, and
 both transfer the full stream.
+
+### The hourly limit on optional checks
+
+The collector's optional checks share an hourly allowance for each workspace.
+They cover quiet sessions, automations, schedules and idle confirmations. The
+default allows an estimated 25,000 kB in any rolling hour, about 58
+quiet-session checks. Change it with
+`ishiban collect --optional-lody-kilobytes 50000`. Zero stops these checks.
+
+The allowance never limits live observation, the session catalogue or anything
+requested from the board or MCP. Those still obey Lody's cooldowns and the
+minimum time between commands.
+
+When the allowance is used up, the board keeps the last known facts, which can
+then be older than usual. Checks resume as earlier ones leave the hour. The
+operation or session that has waited longest goes first. `optionalAllowance` in
+[`/api/v1/lody-usage`](#inspect-the-read-api)
+shows the estimate and, in `availableAt`, when a check can next start.
+
+The figures are estimates, because Lody does not report its traffic. The
+largest cost, connecting the observer, is outside this limit. See
+[Lody egress](lody-egress.md).
 
 ### Checks on quiet sessions
 

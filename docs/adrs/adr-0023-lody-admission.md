@@ -68,6 +68,17 @@ releases its start reservation on output and keeps following.
   existing complete-scan verification. A change of catalogue discards partial
   matches even when admission defers the next page. Reconnect can lose page
   progress but cannot reset the admission deadline.
+- Charge each optional collector start an estimated number of kilobytes and
+  admit it only while the last hour's total is below a limit. Each charge
+  expires by itself, so the window has no boundary to burst at. The observer,
+  the catalogue and interactive requests are exempt. One start may pass the
+  limit, because a costly operation must not wait forever. When optional work
+  is refused only by this limit, the operation that has waited longest starts
+  first, and a quiet session keeps its place in the queue. Charge nothing for
+  deferred or cached work, but keep the charge for a cancelled command, which
+  can have moved data. If the clock moves back, date later charges at the new
+  time. If it moves forward, charges expire early, while the spacing and
+  cooldowns still apply. [Lody egress](../lody-egress.md) justifies the figures.
 - A deferred caller learns the earliest useful retry time. Studio's catalogue
   refresh waits for that time and keeps validated parts, because five starts
   can never be admitted together. See the

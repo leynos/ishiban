@@ -14,6 +14,7 @@ This page locates the proof of concept's runtime components and verification.
   same workspace twice.
 - `ishiban/agent_evidence.py` finds agent labels in the journal and Studio's
   cache before Lody is asked.
+- `ishiban/lody_allowance.py` limits the collector's optional Lody reads.
 - `ishiban/lody_usage.py` counts Lody commands by operation and
   `lody_usage_api.py` reports the totals over HTTP and MCP.
 - `tools/measure_lody_egress.py` runs one workload with `lody-socket-probe.mjs`

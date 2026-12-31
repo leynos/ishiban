@@ -29,7 +29,7 @@ from ishiban import (
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
-from ishiban.cli_directories import CommandDirectories, working_directory
+from ishiban.cli_directories import CommandDirectories, OptionalLimit, working_directory
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_github import build_collector_github_transport
 from ishiban.collector_log import log_worker
@@ -38,6 +38,7 @@ from ishiban.collector_wiring import collector_lock
 from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_admission import DeferredError, shared_budget
+from ishiban.lody_allowance import DEFAULT_LIMIT
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, selected_web_root
@@ -119,18 +120,23 @@ async def collect(
     workspace: str = "leynos",
     directories: CommandDirectories | None = None,
     github: bool = True,
+    optional_lody_kilobytes: OptionalLimit = DEFAULT_LIMIT,
 ) -> None:
     """Continuously observe one workspace without changing its Lody sessions.
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
     Missing or invalid GitHub App settings stop the command before it observes.
+    ``--optional-lody-kilobytes`` limits optional checks in any hour. Zero stops
+    them.
     """
     dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "collect")
     with (
         command_diagnostics.owned_stderr_handler(),
         shared_budget(
-            default_state_directory(os.environ, command_chain=("collect",)), workspace
+            default_state_directory(os.environ, command_chain=("collect",)),
+            workspace,
+            optional_limit=optional_lody_kilobytes,
         ),
     ):
         gh_transport = None

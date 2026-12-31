@@ -223,6 +223,7 @@ prefixes = [
   "ishiban.catalogue_framing",
   "ishiban.lody",
   "ishiban.lody_admission",
+  "ishiban.lody_allowance",
   "ishiban.lody_budget",
   "ishiban.lody_feedback",
   "ishiban.lody_history",

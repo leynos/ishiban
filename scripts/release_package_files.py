@@ -126,6 +126,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/log_wording.py",
     "ishiban/lody.py",
     "ishiban/lody_admission.py",
+    "ishiban/lody_allowance.py",
     "ishiban/lody_budget.py",
     "ishiban/lody_feedback.py",
     "ishiban/lody_history.py",

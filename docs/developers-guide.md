@@ -5620,6 +5620,19 @@ without setting this flag. Once the cause is resolved, stop all workers before
 clearing only `disabled`. Preserve all deadlines. Never discard the file to
 shorten a cooldown.
 
+### The optional Lody allowance
+
+`ishiban/lody_allowance.py` holds the policy, and `Budget` stores it with the
+other shared deadlines. `Budget.reserve` checks every other hold first, so only
+work that could otherwise start is charged or takes a turn. Update `COSTS` when
+a measurement changes, and add an operation there when it becomes frequent. Add
+to `ESSENTIAL` only what the board cannot work without.
+
+`Admission.start` calls the `ON_SPENT` callback when only the allowance refused
+a read. `QuietPoller` uses it to treat the poll as declined instead of failed.
+Internal Lody traffic, such as catch-up and room retries inside the observer,
+is outside every charge.
+
 ### Observer ownership
 
 `collector_lock` protects one journal. `observer_ownership` protects one

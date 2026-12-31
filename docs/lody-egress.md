@@ -119,6 +119,38 @@ attachment and of a quiet, attached observer are both unknown.
 These runs do not explain earlier quota exhaustion. They show what these
 commands moved in these windows, and nothing about other clients or past use.
 
+## How the optional allowance uses these figures
+
+The collector charges each optional start an estimate in kilobytes received:
+
+| Operation                                  | Charge | Basis                                     |
+| ------------------------------------------ | ------ | ----------------------------------------- |
+| `session.status`                           | 430    | 406,573 + 22,344 bytes, rounded up        |
+| `session.show`                             | 115    | 88,249 + 22,320 bytes, rounded up         |
+| `session.history`                          | 80     | 60,180 + 17,832 bytes, rounded up         |
+| `automation.list`, `schedule.list`, others | 100    | Not measured; near other small list reads |
+
+A command count alone would treat a status read like a list that costs a sixth
+as much. Exact bytes are not available while a command runs. A fixed estimate
+is the compromise, and it can be wrong by several times for one command.
+
+Ten-second spacing alone permits 360 status reads an hour, or about 155 MB. The
+default allowance of 25,000 kB permits 59 in the first hour of a simulation
+that always has work, about one sixth. It keeps an hour of optional checks well
+below one observer attachment.
+
+| Simulated for 8 hours, 400 quiet sessions | Spacing only | Default allowance |
+| ----------------------------------------- | ------------ | ----------------- |
+| Status reads                              | 2,880        | 472               |
+| Estimated traffic                         | 1,238 MB     | 203 MB            |
+| Time to check every session once          | 1.1 hours    | 6.1 hours         |
+
+The simulation offers work without pause, so it shows the worst freshness.
+Raise the limit if quiet sessions stay out of date for too long and the
+provider's quota allows it. Lower it after refusals that continue when the
+observer is attached and nothing else is running. The live effect depends on
+how many sessions are quiet.
+
 ## What remains unknown
 
 | Question                                | Status                                                    |
