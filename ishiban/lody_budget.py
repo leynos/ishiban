@@ -5,7 +5,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.lody_allowance import ESSENTIAL, Allowance
+from ishiban.lody_allowance import Allowance, is_charged
 from ishiban.lody_usage import Usage
 
 if typ.TYPE_CHECKING:
@@ -129,9 +129,9 @@ class Budget(msgspec.Struct):
         ready = self._free_at(lane, interactive=interactive)
         if ready is None or now < ready:
             return False
-        if interactive or lane.name in ESSENTIAL:
+        if not is_charged(lane.name, interactive=interactive):
             return True
-        return self.allowance.admits(lane.name, now)
+        return self.allowance.admits(lane.name, now, self.sequence + 1)
 
     def ready_at(self, lane: Lane, *, interactive: bool) -> float | None:
         """Find when this lane may next start, assuming no other start first.
@@ -142,7 +142,7 @@ class Budget(msgspec.Struct):
             Wall-clock seconds, or None while starts need the operator.
         """
         ready = self._free_at(lane, interactive=interactive)
-        if interactive or lane.name in ESSENTIAL:
+        if not is_charged(lane.name, interactive=interactive):
             return ready
         opens = self.allowance.ready_for(lane.name)
         return None if ready is None or opens is None else max(ready, opens)

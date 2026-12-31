@@ -22,7 +22,7 @@ type OptionalLimit = typ.Annotated[
     Parameter(
         validator=validators.Number(gte=0),
         help=(
-            "Estimated kilobytes of optional Lody checks to allow in any hour. "
+            "Kilobytes that optional Lody checks may receive in any hour. "
             "Zero stops them. Observation and requests from the board continue."
         ),
     ),

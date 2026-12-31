@@ -1,8 +1,9 @@
 """Limit how much optional Lody reading one workspace does in any hour.
 
-Lody does not report what a command transfers. Each start is therefore charged
-an estimate from the measurements in ``docs/lody-egress.md``. The limit covers
-only the collector's optional checks. Observation, the catalogue that supports
+Each start is charged an estimate, because a command's traffic is unknown until
+it ends. ``ishiban.lody_traffic`` then measures it and ``correct`` replaces the
+estimate. ``docs/lody-egress.md`` gives the measurements behind both. The limit
+covers only the collector's optional checks. Observation, the catalogue that supports
 it and requests from the board or MCP are never charged or refused here.
 """
 
@@ -10,8 +11,11 @@ import typing as typ
 
 import msgspec
 
+if typ.TYPE_CHECKING:
+    from ishiban.tcp_counters import Received
+
 WINDOW_SECONDS = 3600
-DEFAULT_LIMIT = 25_000
+DEFAULT_LIMIT = 10_000
 
 # A waiting operation keeps its turn only while something still asks for it.
 # Background checks ask with each catalogue refresh, every five minutes.
@@ -19,20 +23,40 @@ TURN_SECONDS = 900
 
 ESSENTIAL: typ.Final = frozenset({"session.follow", "session.list"})
 
-# Kilobytes received in the baseline, rounded up. Others use the default.
+# Typical kilobytes received, for starts whose traffic could not be measured.
 COSTS: typ.Final[dict[str, int]] = {
-    "session.status": 430,
+    "automation.list": 10,
+    "schedule.list": 50,
+    "session.observe": 170,
+    "session.status": 85,
     "session.show": 115,
     "session.history": 80,
 }
 DEFAULT_COST = 100
 
 
+def is_charged(name: str, *, interactive: bool) -> bool:
+    """Say whether an operation spends the allowance.
+
+    Returns
+    -------
+    bool
+        False for essential work and for anything that a person asked for.
+    """
+    return not interactive and name not in ESSENTIAL
+
+
 class Charge(msgspec.Struct, frozen=True, array_like=True):
-    """One admitted start and its estimated kilobytes."""
+    """One admitted start and its kilobytes, estimated until it is measured.
+
+    ``token`` identifies the start, so that a late result corrects its own
+    charge. Charges from an earlier version have no token.
+    """
 
     at: float
     cost: int
+    token: int = 0
+    is_measured: bool = False
 
 
 class Turn(msgspec.Struct, array_like=True):
@@ -43,7 +67,7 @@ class Turn(msgspec.Struct, array_like=True):
 
 
 class Allowance(msgspec.Struct):
-    """Estimated spending in a window that moves with the clock.
+    """Spending in a window that moves with the clock.
 
     Each charge expires on its own, so no moment restores the whole limit. The
     minimum time between starts bounds the number of charges.
@@ -55,7 +79,7 @@ class Allowance(msgspec.Struct):
 
     @property
     def spent(self) -> int:
-        """Estimated kilobytes of every retained charge."""
+        """Kilobytes of every retained charge."""
         return sum(charge.cost for charge in self.charges)
 
     def settle(self, now: float) -> None:
@@ -65,7 +89,7 @@ class Allowance(msgspec.Struct):
         now, so that none outlasts one window.
         """
         self.charges = [
-            Charge(min(charge.at, now), charge.cost)
+            msgspec.structs.replace(charge, at=min(charge.at, now))
             for charge in self.charges
             if charge.at + WINDOW_SECONDS > now
         ]
@@ -74,6 +98,23 @@ class Allowance(msgspec.Struct):
             for name, turn in self.waiting.items()
             if turn.asked + TURN_SECONDS > now
         }
+
+    def correct(self, token: int, received: Received) -> None:
+        """Replace one start's estimate with what it really received.
+
+        An incomplete measurement can only raise the estimate, because it is a
+        lower bound. A charge that has already expired stays gone.
+        """
+        kilobytes = -(-received.count // 1000)
+        for index, charge in enumerate(self.charges):
+            if charge.token == token:
+                self.charges[index] = msgspec.structs.replace(
+                    charge,
+                    cost=kilobytes
+                    if received.is_final
+                    else max(charge.cost, kilobytes),
+                    is_measured=received.is_final,
+                )
 
     def opens_at(self) -> float | None:
         """Find when enough charges will have expired.
@@ -119,7 +160,7 @@ class Allowance(msgspec.Struct):
         )
         return max(opens, *ahead, 0)
 
-    def admits(self, name: str, now: float) -> bool:
+    def admits(self, name: str, now: float, token: int = 0) -> bool:
         """Decide whether this operation may start, or give it a turn.
 
         Call it only when nothing else holds the operation back, so that a turn
@@ -135,7 +176,7 @@ class Allowance(msgspec.Struct):
         is_first = all(turn.since <= other.since for other in self.waiting.values())
         is_open = opens is not None and opens <= now
         if is_open and is_first:
-            self.charges.append(Charge(now, COSTS.get(name, DEFAULT_COST)))
+            self.charges.append(Charge(now, COSTS.get(name, DEFAULT_COST), token))
             return True
         self.waiting[name] = Turn(turn.since, now)
         return False

@@ -78,11 +78,11 @@ def _simulate(limit: int, sessions: int, hours: int) -> tuple[list[float], int]:
 
 
 def test_a_large_quiet_population_stays_within_the_limit() -> None:
-    """The default cuts the spacing's theoretical traffic to about one sixth."""
+    """The default allows about a third of the checks that spacing allows."""
     unlimited, _ = _simulate(10**9, sessions=400, hours=8)
     limited, reached = _simulate(DEFAULT_LIMIT, sessions=400, hours=8)
     assert len(unlimited) == 8 * 360, "Ten-second spacing alone allows 360 an hour."
-    assert len(limited) == 8 * 59, "Estimated traffic allows 59 an hour."
+    assert len(limited) == 8 * 118, "Typical checks allow 118 an hour."
     assert reached == 400, "Every session still gets its turn within the day."
 
 

@@ -12,8 +12,10 @@ import typing as typ
 
 import msgspec
 
+from ishiban.lody_allowance import is_charged
 from ishiban.lody_budget import Budget, Lane, opaque
 from ishiban.lody_feedback import Feedback, classify
+from ishiban.lody_traffic import Traffic, measured
 from ishiban.lody_usage import REUSED
 from ishiban.protocol import ProtocolError, decode_catalogue
 
@@ -23,6 +25,8 @@ if typ.TYPE_CHECKING:
 
 
 _FILE_LIMIT = 2_097_152
+
+type Measure = cabc.Callable[[Traffic], contextlib.AbstractAsyncContextManager[None]]
 
 
 class DeferredError(ProtocolError):
@@ -59,6 +63,7 @@ class Admission:
     jitter: cabc.Callable[[], float] = _jitter
     reused: collections.Counter[str] = dc.field(default_factory=collections.Counter)
     optional_limit: int | None = None
+    measure: Measure = measured
 
     def _locked[T](
         self, change: cabc.Callable[[Budget], T], *, is_saved: bool = True
@@ -283,9 +288,13 @@ class Admission:
         """
         token = await self.start(lane)
         result = Feedback()
-        fingerprint = ""
+        fingerprint, traffic = "", Traffic()
+        # Only charged work needs its real cost.
+        is_measured = is_charged(lane.name, interactive=self.interactive)
+        watch = self.measure(traffic) if is_measured else contextlib.nullcontext()
         try:
-            raw = await operation()
+            async with watch:
+                raw = await operation()
             outcome = classify(raw, self.clock())
             # Refusals lack a success payload and must keep their retry hint.
             if outcome.kind == "success":
@@ -302,6 +311,7 @@ class Admission:
                 if fingerprint and token == state.sequence:
                     state.catalogue = fingerprint
                     state.offline_after = self.clock() + 300
+                state.allowance.correct(token, traffic.received)
                 state.finish(lane, token, result, (self.clock(), self.jitter()))
 
             await self.apply(finish)

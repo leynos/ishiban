@@ -121,35 +121,68 @@ commands moved in these windows, and nothing about other clients or past use.
 
 ## How the optional allowance uses these figures
 
-The collector charges each optional start an estimate in kilobytes received:
+The collector charges each optional start an estimate in kilobytes received.
+When the command ends, it replaces the estimate with the kernel's own count.
+The estimate remains only if the measurement fails, or outside Linux:
 
-| Operation                                  | Charge | Basis                                     |
-| ------------------------------------------ | ------ | ----------------------------------------- |
-| `session.status`                           | 430    | 406,573 + 22,344 bytes, rounded up        |
-| `session.show`                             | 115    | 88,249 + 22,320 bytes, rounded up         |
-| `session.history`                          | 80     | 60,180 + 17,832 bytes, rounded up         |
-| `automation.list`, `schedule.list`, others | 100    | Not measured; near other small list reads |
+| Operation         | Estimate | Basis                                     |
+| ----------------- | -------- | ----------------------------------------- |
+| `session.observe` | 170      | Average of 126 checks, 169 kB             |
+| `session.status`  | 85       | Average of 112 checks, 81 kB              |
+| `session.show`    | 115      | One run, 88,249 + 22,320 bytes            |
+| `session.history` | 80       | One run, 60,180 + 17,832 bytes            |
+| `schedule.list`   | 50       | Two runs, 49 kB each                      |
+| `automation.list` | 10       | Two runs, 9 kB each                       |
+| Others            | 100      | Not measured; near other small list reads |
 
-A command count alone would treat a status read like a list that costs a sixth
-as much. Exact bytes are not available while a command runs. A fixed estimate
-is the compromise, and it can be wrong by several times for one command.
+The estimates describe checks of sessions that Lody has already stored. Some
+other checks are far larger. One `session observe` received 20,525,011 bytes
+and printed 495. Neither the size of the answer nor the time taken shows this,
+so only a measurement can.
 
-Ten-second spacing alone permits 360 status reads an hour, or about 155 MB. The
-default allowance of 25,000 kB permits 59 in the first hour of a simulation
-that always has work, about one sixth. It keeps an hour of optional checks well
-below one observer attachment.
+### How accurate the measurement is
 
-| Simulated for 8 hours, 400 quiet sessions | Spacing only | Default allowance |
-| ----------------------------------------- | ------------ | ----------------- |
-| Status reads                              | 2,880        | 472               |
-| Estimated traffic                         | 1,238 MB     | 203 MB            |
-| Time to check every session once          | 1.1 hours    | 6.1 hours         |
+The collector does not load the probe, because a fault inside Lody could break
+the command. It reads the kernel's counters from outside, and the probe served
+as the reference. In eight live checks, every charge was within one kilobyte of
+the probe, which is the rounding:
 
-The simulation offers work without pause, so it shows the worst freshness.
+| Check             | Probe, bytes | Charged, kB |
+| ----------------- | ------------ | ----------- |
+| `session observe` | 7,476,421    | 7,477       |
+| `session observe` | 1,434,330    | 1,435       |
+| `session observe` | 1,150,044    | 1,151       |
+| `session observe` | 380,813      | 381         |
+| `session observe` | 72,860       | 73          |
+| `session status`  | 84,361       | 85          |
+| `session status`  | 72,978       | 73          |
+| `session status`  | 66,996       | 68          |
+
+A connection that opens and closes between two looks, 100 milliseconds apart,
+would be missed. None was in these runs. Loopback traffic is left out.
+
+### What the limit does
+
+The default is 10,000 kB in any hour, or about 118 typical status checks.
+Ten-second spacing alone permits 360. One start may pass the limit, because its
+size is unknown until it ends. Later checks then wait.
+
+Three live runs of 65 minutes used an earlier version of this limit, 25,000 kB
+of fixed charges. A silent stand-in replaced the observer:
+
+| Received          | Without, run 1 | With, run 2 | Without, run 3 |
+| ----------------- | -------------- | ----------- | -------------- |
+| `session observe` | 106.7 MB       | 12.8 MB     | 8.4 MB         |
+| `session status`  | 7.1 MB         | 3.7 MB      | 5.3 MB         |
+| Lists             | 0.15 MB        | 0.10 MB     | 0.15 MB        |
+
+Those runs show no reduction in bytes. Run 1 probably filled Lody's local
+store, so only runs 2 and 3 are comparable. The limit caps an hour. It does not
+make any check smaller.
+
 Raise the limit if quiet sessions stay out of date for too long and the
 provider's quota allows it. Lower it after refusals that continue when the
-observer is attached and nothing else is running. The live effect depends on
-how many sessions are quiet.
+observer is attached and nothing else is running.
 
 ## What remains unknown
 

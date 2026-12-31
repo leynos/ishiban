@@ -5624,9 +5624,25 @@ shorten a cooldown.
 
 `ishiban/lody_allowance.py` holds the policy, and `Budget` stores it with the
 other shared deadlines. `Budget.reserve` checks every other hold first, so only
-work that could otherwise start is charged or takes a turn. Update `COSTS` when
-a measurement changes, and add an operation there when it becomes frequent. Add
-to `ESSENTIAL` only what the board cannot work without.
+work that could otherwise start is charged or takes a turn. Add to `ESSENTIAL`
+only what the board cannot work without.
+
+A start is charged an estimate from `COSTS`. When the command ends,
+`Allowance.correct` replaces it with what `ishiban/lody_traffic.py` measured.
+The measurement works as follows:
+
+1. `TcpCounters` subscribes to the kernel's announcements of closed sockets.
+2. `commands.live_bytes` passes the child's process ID to `ON_CHILD`.
+3. Ten looks a second learn which connections belong to the child's processes.
+   An announcement does not say.
+4. When a connection closes, the kernel announces its final byte count.
+
+Nothing runs inside Lody. This is the interface that `ss` reads. It is used
+directly because `ss` delays its output when it writes to a pipe. A missing
+interface, a failed look or a missing announcement keeps the estimate. A
+partial count can only raise it. `tcp_counters.py` knows nothing about Lody, so
+reuse it for other owned children. Set `COSTS` to a typical repeat check, and
+add an operation there when it becomes frequent.
 
 `Admission.start` calls the `ON_SPENT` callback when only the allowance refused
 a read. `QuietPoller` uses it to treat the poll as declined instead of failed.

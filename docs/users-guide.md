@@ -800,12 +800,13 @@ received event ID to retry that batch.
   counts answers from a cache. Neither starts an online command, although a
   reused `session.list` can run Lody's offline listing. The totals cover the
   collector and server together since `countedSince`. `optionalAllowance` holds
-  the hourly limit on optional checks. `roomRefusals` counts the warnings in
-  which Lody refused a session to an attached observer, so one session can count
-  more than once. `workspaceRefusals` counts the times that Lody refused the
-  whole workspace. `transferredBytes` is always `null`, because Lody commands do
-  not report traffic. The `lody_usage` MCP tool returns the same body. An
-  unreadable count returns HTTP 503.
+  the hourly limit on optional checks. Compare its `measuredStarts` with
+  `chargedStarts` to see how many charges are measured. `roomRefusals` counts
+  the warnings in which Lody refused a session to an attached observer, so one
+  session can count more than once. `workspaceRefusals` counts the times that
+  Lody refused the whole workspace. `transferredBytes` is always `null`, because
+  Ishiban measures only its optional checks. The `lody_usage` MCP tool returns
+  the same body. An unreadable count returns HTTP 503.
 - `GET /health` checks API process liveness. `GET /ready` checks the local
   database. Neither endpoint claims the Lody source is connected.
 
@@ -1220,9 +1221,10 @@ both transfer the full stream.
 
 The collector's optional checks share an hourly allowance for each workspace.
 They cover quiet sessions, automations, schedules and idle confirmations. The
-default allows an estimated 25,000 kB in any rolling hour, about 58
-quiet-session checks. One check can take the estimate over the limit, and later
-checks then wait longer. Change it with
+default is 10,000 kB received in any rolling hour, which is about 118 typical
+quiet-session checks. A few checks are far larger, because Lody first downloads
+a session that it has not stored. One such check can pass the limit, and later
+checks then wait for up to an hour. Change it with
 `ishiban collect --optional-lody-kilobytes 50000`. Zero stops these checks.
 
 The allowance never limits live observation, the session catalogue or anything
@@ -1233,12 +1235,14 @@ When the allowance is used up, the board keeps the last known facts, which can
 then be older than usual. Checks resume as earlier ones leave the hour. The
 operation or session that has waited longest goes first. `optionalAllowance` in
 [`/api/v1/lody-usage`](#inspect-the-read-api)
-shows the estimate. Its `availableAt` says when the allowance next opens. A
-cooldown or the minimum time between commands can still delay a check after
-that.
+shows the total as `chargedKilobytes`. Its `availableAt` says when the
+allowance next opens. A cooldown or the minimum time between commands can still
+delay a check after that.
 
-The figures are estimates, because Lody does not report its traffic. The
-largest cost, connecting the observer, is outside this limit. See
+On Linux, Ishiban measures each optional check from outside Lody and charges
+what it received. Elsewhere, or if a measurement fails, it charges a typical
+size instead, so a large download can go unnoticed. The largest cost,
+connecting the observer, is outside this limit. See
 [Lody egress](lody-egress.md).
 
 ### Checks on quiet sessions

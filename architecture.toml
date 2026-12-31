@@ -218,6 +218,11 @@ prefixes = ["ishiban.commands"]
 allowed = ["commands", "process", "messages", "tasks", "ports"]
 
 [[tool.hecate.groups]]
+name = "tcp_counters"
+prefixes = ["ishiban.tcp_counters"]
+allowed = ["tcp_counters", "network"]
+
+[[tool.hecate.groups]]
 name = "lody"
 prefixes = [
   "ishiban.catalogue_framing",
@@ -230,10 +235,12 @@ prefixes = [
   "ishiban.lody_observer",
   "ishiban.observer_ownership",
   "ishiban.lody_source",
+  "ishiban.lody_traffic",
 ]
 allowed = [
   "usage",
   "lody",
+  "tcp_counters",
   "domain",
   "ports",
   "commands",

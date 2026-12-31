@@ -68,8 +68,11 @@ releases its start reservation on output and keeps following.
   existing complete-scan verification. A change of catalogue discards partial
   matches even when admission defers the next page. Reconnect can lose page
   progress but cannot reset the admission deadline.
-- Charge each optional collector start an estimated number of kilobytes and
-  admit it only while the last hour's total is below a limit. Each charge
+- Charge each optional collector start an estimated number of kilobytes, then
+  correct the charge to what the kernel counted for that command. Lody reports
+  no traffic, and the size of its answer does not reflect it. Do not load code
+  into Lody to measure it, because a fault there could break the command. Admit
+  a start only while the last hour's total is below a limit. Each charge
   expires by itself, so the window has no boundary to burst at. The observer,
   the catalogue and interactive requests are exempt. One start may pass the
   limit, because a costly operation must not wait forever. When optional work

@@ -243,7 +243,7 @@ with a different `XDG_STATE_HOME` cannot see each other. See
 
 ## Hourly limit on optional checks
 
-The collector now limits its optional Lody checks to an estimated 25,000 kB in
+The collector now limits what its optional Lody checks receive to 10,000 kB in
 any hour. Old facts about quiet sessions can therefore stay on the board for
 longer. Change the limit with `--optional-lody-kilobytes`. See
 [the hourly limit on optional checks](users-guide.md#the-hourly-limit-on-optional-checks).

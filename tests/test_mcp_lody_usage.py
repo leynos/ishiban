@@ -215,7 +215,7 @@ async def test_http_and_mcp_report_the_same_counts(tmp_path: pathlib.Path) -> No
 
 @pytest.mark.parametrize(
     ("limit", "available"),
-    [(1000, None), (430, "1970-01-01T01:16:40+00:00"), (0, None)],
+    [(1000, None), (85, "1970-01-01T01:16:40+00:00"), (0, None)],
 )
 @pytest.mark.asyncio
 async def test_both_reports_describe_the_optional_allowance(
@@ -243,10 +243,12 @@ async def test_both_reports_describe_the_optional_allowance(
     assert result.structuredContent == body, "Both entry points agree."
     allowance = body["optionalAllowance"]
     assert allowance["limitKilobytes"] == limit, "Report the configured limit."
-    assert allowance["estimatedKilobytes"] == (430 if limit else 0), "Add charges."
+    assert allowance["chargedKilobytes"] == (85 if limit else 0), "Add charges."
+    assert allowance["chargedStarts"] == bool(limit), "Count the charges."
+    assert allowance["measuredStarts"] == 0, "The start has not ended."
     assert allowance["windowSeconds"] == WINDOW_SECONDS, "Name the window."
     assert allowance["availableAt"] == available, "Say when it next opens."
-    assert later["optionalAllowance"]["estimatedKilobytes"] == 0, "The hour passed."
+    assert later["optionalAllowance"]["chargedKilobytes"] == 0, "The hour passed."
     assert (worker.directory / "budget.json").read_bytes() == stored, "Only read."
 
 

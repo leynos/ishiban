@@ -53,7 +53,9 @@ def _allowance(allowance: Allowance, now: float) -> Frame:
     opens = allowance.opens_at()
     return {
         "limitKilobytes": allowance.limit,
-        "estimatedKilobytes": allowance.spent,
+        "chargedKilobytes": allowance.spent,
+        "chargedStarts": len(allowance.charges),
+        "measuredStarts": sum(charge.is_measured for charge in allowance.charges),
         "windowSeconds": WINDOW_SECONDS,
         "availableAt": _iso(opens or 0),
     }
@@ -73,7 +75,7 @@ def _report(state: Budget, now: float) -> Frame:
         "optionalAllowance": _allowance(state.allowance, now),
         "roomRefusals": state.rooms,
         "workspaceRefusals": state.refused,
-        # No Lody command reports what it transferred. See docs/lody-egress.md.
+        # Only optional checks are measured, so no total exists. See lody-egress.md.
         "transferredBytes": None,
     }
 
@@ -134,7 +136,7 @@ def mount_usage(app: asgi.App) -> Tool:
     app.add_route("/api/v1/lody-usage", LodyUsageResource(read_usage))
     return Tool(
         "lody_usage",
-        "Count Lody commands by operation. Transferred bytes are unknown.",
+        "Count Lody commands by operation. Total transferred bytes are unknown.",
         board_schema(),
         read_usage,
     )
