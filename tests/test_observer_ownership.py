@@ -24,10 +24,15 @@ if typ.TYPE_CHECKING:
 # Each test starts two or more interpreters, which is slow on a busy machine.
 pytestmark = pytest.mark.timeout(120)
 
-_COLLECT = (
-    sys.executable,
-    *("-c", "from ishiban.cli import app; app()", "collect", "--no-github"),
-)
+# A shell makes its background jobs ignore SIGINT, and children inherit that. Undo
+# it, so that the collectors stop however the tests were started.
+_MAIN = """
+import signal
+signal.signal(signal.SIGINT, signal.default_int_handler)
+from ishiban.cli import app
+app()
+"""
+_COLLECT = (sys.executable, "-c", _MAIN, "collect", "--no-github")
 _REFUSED = "Another collector already observes workspace"
 
 
