@@ -549,6 +549,11 @@ full_name = ["ishiban.annotation_sse.AnnotationBroadcaster.publish_committed", "
 reason = "TaskAnnotationsResource.on_put broadcasts committed annotation updates to SSE subscribers and resets saturated queues; Skylos does not propagate dynamic Falcon on_put dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.agent_evidence.LocalAgentEvidence.assignment"]
+reason = "SessionAgentDetails.read calls assignment through its _Evidence port, which AgentSources supplies; Skylos does not resolve calls on a Protocol attribute."
+
+[[tool.skylos.dead_code.entrypoints]]
 type = "function"
 full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update", "ishiban.task_annotations_api._annotation_edit"]
 reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads and translates them into domain edits; Skylos does not propagate dynamic Falcon on_put dispatch."
