@@ -1197,9 +1197,9 @@ For one user on one computer, only one collector can observe a workspace, even
 if a second collector uses a different `--state-directory` or another name for
 the same workspace. The second command stops and names the process and state
 directory of the first, which continues unchanged. Serve that state directory,
-or stop the first collector. A new collector can start as soon as the
-first stops or crashes. After a crash, the old observer process can stay
-attached for a short time beside the new one. Collectors for different workspaces can run
+or stop the first collector. A new collector can start as soon as the first
+stops or crashes. After a crash, the old observer process can stay attached for
+a short time beside the new one. Collectors for different workspaces can run
 together.
 
 Ishiban cannot see collectors on other computers or under other users, or those
