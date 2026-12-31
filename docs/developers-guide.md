@@ -5620,6 +5620,30 @@ without setting this flag. Once the cause is resolved, stop all workers before
 clearing only `disabled`. Preserve all deadlines. Never discard the file to
 shorten a cooldown.
 
+### Local evidence before a Lody read
+
+An online Lody command can synchronize a whole session document to answer a
+small question. Use the evidence that already exists when it is sufficient:
+
+| Fact                      | Sufficient evidence                                                  | Needs Lody                             |
+| ------------------------- | -------------------------------------------------------------------- | -------------------------------------- |
+| Assigned configuration    | The latest stored catalogue row of a session that is not removed     | When that row names no configuration   |
+| Configuration name        | A Studio snapshot under one day old, or a name read in the last hour | When neither source has it             |
+| Agent type                | The type of the same configuration, or a session read                | When both are missing                  |
+| Running or waiting status | Observer events of the current generation                            | Always, to resolve unknown or idle     |
+| Family recency            | A confirmed time that covers the current execution watermark         | When the watermark or message is newer |
+| Conversation history      | The bounded history cache                                            | On explicit selection or refresh       |
+
+`lody session show`, `status` and `history` accept `--offline`, but version
+0.126.0 does not say when its cache last synchronized. An offline reply
+therefore cannot confirm idle, prove that history is absent or replace newer
+live evidence. Status, recency and history do not use it.
+
+`LocalAgentEvidence` in `ishiban/agent_evidence.py` serves the first three rows
+to HTTP and MCP. A missing local fact is never proof of absence. Reads happen
+only on request, and no miss schedules a retry. Do not extend it to activity or
+removal.
+
 `lody_usage` is a leaf module that any layer may import. Call `note_reuse` with
 a fixed operation name wherever a cache answers in place of a Lody command. It
 only adds to a counter in memory. `Admission.apply` stores the pending counts

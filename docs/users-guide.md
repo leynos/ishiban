@@ -1172,16 +1172,23 @@ contract.
 **Copy session ID** copies the public Ishiban identifier. For the original Lody
 provider, that identifier also works with `lody session show <id>`. Other
 providers can have a different external ID. The copied value is never the
-provider’s ACP conversation ID. Agent type and configuration display name are
-collected when the inspector opens. Successful lookups are cached for five
-minutes. If the configuration name cannot be loaded, the inspector shows **Name
-unavailable** and keeps the known agent type. Configuration secrets are never
-requested. Demo sessions disable copying. If a session identifier is `.` or
-`..` in the Lody link path, the inspector shows an unavailable-link notice
-instead of opening a different destination. Its copyable ID remains available.
-A selected tab carried in the web link's query keeps its exact ID. Resolved
-on-demand activity survives metadata-only collector refreshes and reconnect
-snapshots; newer execution evidence still replaces it.
+provider’s ACP conversation ID.
+
+The inspector takes the session's configuration from the latest catalogue that
+the collector stored. It takes the configuration's name from Studio's dispatch
+choices if they are less than a day old. Lody is asked only for what these
+sources lack. A name read from Lody is kept for an hour and serves every
+session that uses the configuration, so a renamed configuration can show its
+old name for up to a day. If the shared Lody limits delay the name, the
+inspector shows **Name unavailable**. Open the inspector again later to
+complete it. Configuration secrets are never requested.
+
+Demo sessions disable copying. If a session identifier is `.` or `..` in the
+Lody link path, the inspector shows an unavailable-link notice instead of
+opening a different destination. Its copyable ID remains available. A selected
+tab carried in the web link's query keeps its exact ID. Resolved on-demand
+activity survives metadata-only collector refreshes and reconnect snapshots;
+newer execution evidence still replaces it.
 
 ### Checks on quiet sessions
 

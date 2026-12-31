@@ -14,7 +14,7 @@ import falcon
 from falcon import asgi
 
 from ishiban.activity_api import mount_activity
-from ishiban.agent_evidence import LocalAgentEvidence, agent_reader
+from ishiban.agent_evidence import agent_reader
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import (
@@ -356,7 +356,6 @@ def create_app(
     show_reader = SessionShowReader(store.workspace_id, slug)
     github = AppPullRequestLookup(cfg.github_transport)
     studio = cfg.studio_service or build_default_studio_service(store, cfg)
-    queries = session_queries(store)
     annotations = AnnotationStream()
     app = WorkspaceApp(
         middleware=[Lifecycle(store, (activity, show_reader, github, studio))]
@@ -376,11 +375,11 @@ def create_app(
                 app,
                 store,
                 sources.bind(
-                    queries,
+                    session_queries(store),
                     ReadCapabilities(
                         activity=activity.read,
                         agent=agent_reader(
-                            LocalAgentEvidence(queries, studio), slug, show_reader
+                            session_queries(store), studio, slug, show_reader
                         ).read,
                         recency=show_reader.read,
                         history=LodyHistoryReader(store.workspace_id, slug).read,

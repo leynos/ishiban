@@ -133,7 +133,8 @@ tests for the transition. Clients should rediscover tools after reconnecting.
 Use the durable public session ID even when two providers report the same
 upstream ID. The application resolves the original owner for activity, recency,
 agent labels and bounded history. Retired owners keep their last projection and
-cannot fall back to a different reader. Successful batch members survive
+cannot fall back to a different reader. `session_agent` uses stored assignments
+and names before Lody, as the HTTP route does. Successful batch members survive
 independently. Removal and rediscovery invalidate the old selection. Snapshot,
 replay and export use the same public family links and navigation destinations.
 The [ownership tests](../tests/test_mcp_ownership.py) exercise these cases

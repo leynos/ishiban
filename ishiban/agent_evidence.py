@@ -11,7 +11,7 @@ import typing as typ
 from sqlalchemy import exc as sa_exc
 
 from ishiban.domain import StorageUnavailableError
-from ishiban.session_agent import SessionAgentDetails
+from ishiban.session_agent import AgentSources, SessionAgentDetails
 from ishiban.storage.remote_cache_lody_readers import read_cached_config_label
 
 if typ.TYPE_CHECKING:
@@ -67,7 +67,7 @@ class LocalAgentEvidence:
         """
         try:
             await self.studio.initialize()
-        except (sa_exc.SQLAlchemyError, OSError):
+        except sa_exc.SQLAlchemyError, OSError:
             return None
         return await read_cached_config_label(
             self.studio.cache,
@@ -77,7 +77,10 @@ class LocalAgentEvidence:
 
 
 def agent_reader(
-    evidence: LocalAgentEvidence, selector: str, shows: SessionShowReader
+    queries: SessionQueries,
+    studio: LabelCache,
+    selector: str,
+    shows: SessionShowReader,
 ) -> SessionAgentDetails:
     """Bind the one reader that HTTP and MCP share to its local evidence.
 
@@ -87,8 +90,7 @@ def agent_reader(
         A reader that starts Lody only for facts these sources lack.
     """
     return SessionAgentDetails(
-        evidence.queries.workspace_id,
+        queries.workspace_id,
         selector,
-        show_reader=shows,
-        evidence=evidence,
+        sources=AgentSources(shows, LocalAgentEvidence(queries, studio)),
     )

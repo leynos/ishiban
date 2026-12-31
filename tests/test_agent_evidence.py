@@ -3,21 +3,24 @@
 import asyncio
 import functools
 import typing as typ
+from unittest import mock
 
 import httpx2
 import pytest
+import pytest_asyncio
 
-from ishiban import agent_evidence
+from ishiban import agent_evidence, session_agent
 from ishiban.agent_evidence import LocalAgentEvidence
 from ishiban.api import create_app
 from ishiban.api_routes import AppConfig
 from ishiban.domain import CatalogueEntry
-from ishiban.session_agent import AgentDetails, SessionAgentDetails
+from ishiban.lody_budget import Lane
+from ishiban.session_agent import AgentDetails, AgentSources, SessionAgentDetails
 from ishiban.storage.remote_cache_lody import replace_lody_catalogues
 from ishiban.storage.session_queries import session_queries
+from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_lody_rows import CachedAgentConfigRow, LodyCatalogueBatch
 from ishiban.studio_service import StudioService
-from ishiban.studio_config import StudioServiceConfig
 from tests.catalogue_refresh_support import RefreshRig
 from tests.lody_process_support import create_fake_lody
 from tests.loopback_support import served
@@ -67,7 +70,9 @@ class _Rig:
             Reader with empty caches of its own.
         """
         evidence = LocalAgentEvidence(session_queries(self.store), self.studio)
-        return SessionAgentDetails("w1", "leynos", self.executable, evidence=evidence)
+        return SessionAgentDetails(
+            "w1", "leynos", self.executable, AgentSources(evidence=evidence)
+        )
 
     @property
     def started(self) -> list[str]:
@@ -90,7 +95,19 @@ class _Rig:
         """Observe a catalogue row, as the collector does."""
         generation = await self.store.begin_generation()
         await self.store.catalogue(
-            CatalogueEntry(session, "m1", "Task", agent_config_id=config), generation
+            CatalogueEntry(
+                session_id=session,
+                machine_id="m1",
+                title="Task",
+                archived=False,
+                repo_full_name=None,
+                branch_name=None,
+                pull_requests=[],
+                stage="Unknown",
+                stage_reason="No evidence",
+                agent_config_id=config,
+            ),
+            generation,
         )
 
     async def cache(self, name: str, *, age: int = 0, workspace: str = "w1") -> None:
@@ -102,7 +119,7 @@ class _Rig:
         await replace_lody_catalogues(self.studio.cache, workspace, batch, stamp)
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def rig(tmp_path: pathlib.Path) -> cabc.AsyncIterator[_Rig]:
     """Provide an observed session that uses configuration c1.
 
@@ -111,7 +128,9 @@ async def rig(tmp_path: pathlib.Path) -> cabc.AsyncIterator[_Rig]:
     _Rig
         Journal, cache and command log.
     """
-    async with opened_store(tmp_path / "state") as store:
+    state = tmp_path / "state"
+    state.mkdir()
+    async with opened_store(state) as store:
         live = _Rig(tmp_path, store)
         await live.assign("s1", "c1")
         try:
@@ -192,22 +211,26 @@ async def test_a_session_without_an_assignment_asks_lody(rig: _Rig) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["lody", "cache"])
 async def test_a_deferred_name_resolves_on_a_later_request(
-    rig: _Rig, tmp_path: pathlib.Path
+    rig: _Rig, tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
-    """The first opportunity after the spacing completes the labels."""
+    """A new request completes the labels once the spacing or the cache allows."""
     budget = RefreshRig(tmp_path / "budget")
+    monkeypatch.setattr(session_agent, "_monotonic_time", lambda: budget.now)
     with budget.budget() as gate:
-        await gate.reserve("session.list")
+        await gate.read(Lane("machine.list"), mock.AsyncMock(return_value=b"{}"))
         reader = rig.reader()
-        assert await reader.read("s1") == _named(None, None), "The name must wait."
+        for _ in range(3):
+            assert await reader.read("s1") == _named(None, None), "The name must wait."
         assert not rig.started, "A deferred read starts nothing."
-        await rig.cache("Reviewer")
-        assert await reader.read("s1") == _named("Reviewer"), (
-            "A name that arrives locally ends the wait."
-        )
-        budget.now += 11
-        assert await rig.reader().read("s1") == _named("Reviewer"), "It stays known."
+        if source == "cache":
+            await rig.cache("Reviewer")
+            assert await reader.read("s1") == _named("Reviewer"), "Use it at once."
+            return
+        budget.now += 10
+        assert await reader.read("s1") == _named("Online c1"), "Use the first slot."
+        assert rig.started == ["agent-config c1"], "One command was enough."
 
 
 @pytest.mark.asyncio

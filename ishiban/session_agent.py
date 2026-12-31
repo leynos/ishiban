@@ -2,6 +2,7 @@
 
 import asyncio
 import collections
+import dataclasses as dc
 import time
 import typing as typ
 
@@ -81,6 +82,18 @@ def _monotonic_time() -> float:
     return time.monotonic()
 
 
+@dc.dataclass(frozen=True, slots=True)
+class AgentSources:
+    """Name the optional readers that an agent lookup shares with others.
+
+    ``shows`` serves session metadata to the rest of the API. ``evidence``
+    holds local facts to consult before starting Lody.
+    """
+
+    shows: SessionShowReader | None = None
+    evidence: LocalAgentEvidence | None = None
+
+
 class SessionAgentDetails:
     """Read a session's agent labels with one serialized CLI pipeline.
 
@@ -93,9 +106,7 @@ class SessionAgentDetails:
         workspace_id: str,
         selector: str,
         executable: str = "lody",
-        show_reader: SessionShowReader | None = None,
-        *,
-        evidence: LocalAgentEvidence | None = None,
+        sources: AgentSources | None = None,
     ) -> None:
         """Bind metadata reads to a workspace and CLI selector.
 
@@ -107,16 +118,15 @@ class SessionAgentDetails:
             Workspace selector passed as one CLI argument.
         executable : str, default ``"lody"``
             Lody executable or a test executable path.
-        show_reader : SessionShowReader, optional
-            Reader to share with other session metadata requests.
-        evidence : LocalAgentEvidence, optional
-            Local facts to consult before starting Lody.
+        sources : AgentSources, optional
+            Shared readers to use in place of private ones.
         """
-        self._evidence = evidence
+        sources = sources or AgentSources()
+        self._evidence = sources.evidence
         self._workspace_id = workspace_id
         self._selector = selector
         self._executable = executable
-        self._show_reader = show_reader or SessionShowReader(
+        self._show_reader = sources.shows or SessionShowReader(
             workspace_id, selector, executable
         )
         self._lock = asyncio.Lock()
@@ -264,7 +274,9 @@ class SessionAgentDetails:
                 session = await self._show_reader.read(session_id, basis)
             except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
                 session = None
-            seconds = FAILURE_CACHE_SECONDS if session is None else SUCCESS_CACHE_SECONDS
+            seconds = (
+                FAILURE_CACHE_SECONDS if session is None else SUCCESS_CACHE_SECONDS
+            )
             remember_cache_entry(
                 self._shows,
                 key,

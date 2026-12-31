@@ -68,7 +68,7 @@ async def read_cached_config_label(
                     },
                 )
             ).first()
-    except (RuntimeError, sa_exc.SQLAlchemyError, OSError):
+    except RuntimeError, sa_exc.SQLAlchemyError, OSError:
         # The cache is disposable, and a closed one raises RuntimeError.
         return None
     if row is None or not row.name:
