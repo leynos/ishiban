@@ -106,6 +106,18 @@ class _Host:
         self.running.append(process)
         return process
 
+    def incumbent(self) -> subprocess.Popen[str]:
+        """Start the first collector and wait until it observes.
+
+        Returns
+        -------
+        subprocess.Popen
+            The collector that owns workspace ``w1``.
+        """
+        self.collect("one")
+        self.wait_for_attachments(1, seconds=30)
+        return self.running[0]
+
     def wait_for_attachments(self, count: int, seconds: float = 30) -> None:
         """Wait until the observer has started that many times."""
         deadline = time.monotonic() + seconds
@@ -170,8 +182,7 @@ def test_simultaneous_collectors_attach_once(host: _Host) -> None:
 
 def test_a_late_collector_leaves_the_incumbent_alone(host: _Host) -> None:
     """The refusal names the incumbent, which hands over when it stops."""
-    first = host.collect("one")
-    host.wait_for_attachments(1)
+    first = host.incumbent()
     reason = _refusal(host.collect("two"))
     assert f"process {first.pid}" in reason, "Say which process to look at."
     assert first.poll() is None, "Contention does not stop the incumbent."
@@ -183,8 +194,7 @@ def test_a_late_collector_leaves_the_incumbent_alone(host: _Host) -> None:
 
 def test_a_crashed_collector_leaves_no_lock(host: _Host) -> None:
     """The operating system releases ownership when the process dies."""
-    first = host.collect("one")
-    host.wait_for_attachments(1)
+    first = host.incumbent()
     os.kill(first.pid, signal.SIGKILL)
     first.wait(timeout=10)
     host.collect("two", selector="alias")
@@ -237,9 +247,6 @@ def test_a_holder_without_a_record_is_still_respected(tmp_path: pathlib.Path) ->
     ):
         lock = next((tmp_path / "ishiban-lody-admission" / "observers").iterdir())
         lock.write_text("not json", encoding="utf-8")
-        with (
-            pytest.raises(ObserverHeldError) as refused,
-            observer_ownership("w1", tmp_path),
-        ):
-            pytest.fail("A damaged record must not free the workspace.")
-    assert refused.value.holder is None, "Report no holder rather than guess."
+        with contextlib.ExitStack() as second, pytest.raises(ObserverHeldError) as held:
+            second.enter_context(observer_ownership("w1", tmp_path))
+    assert held.value.holder is None, "Report no holder rather than guess."
