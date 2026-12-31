@@ -7,12 +7,27 @@ import typing as typ
 import sqlalchemy as sa
 from sqlalchemy import exc as sa_exc
 
-from ishiban.domain import ConfigurationLabel
-
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
     from ishiban.storage.remote_cache import RemoteCacheStore
+
+
+class ConfigurationLabel(typ.NamedTuple):
+    """What one agent configuration is called and which agent it runs."""
+
+    name: str
+    agent_type: str | None = None
+
+
+class LabelCache(typ.Protocol):
+    """Name the parts of Studio's service that own its disposable cache."""
+
+    cache: RemoteCacheStore
+
+    async def initialize(self) -> None:
+        """Open the cache if no Studio request has done so yet."""
+        ...
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -40,7 +55,7 @@ async def _fetch_rows(
 
 
 async def read_cached_config_label(
-    store: RemoteCacheStore, key: tuple[str, str], *, max_age_seconds: int
+    studio: LabelCache, key: tuple[str, str], *, max_age_seconds: int
 ) -> ConfigurationLabel | None:
     """Read one configuration's label if its snapshot is recent enough.
 
@@ -49,10 +64,12 @@ async def read_cached_config_label(
     Returns
     -------
     ConfigurationLabel or None
-        None for a miss, an old snapshot, or a cache that cannot be read.
+        None for a miss, an old snapshot, or a cache that cannot be opened.
     """
     workspace_id, config_id = key
     try:
+        await studio.initialize()
+        store = studio.cache
         async with store.engine.connect() as conn:
             row = (
                 await conn.execute(

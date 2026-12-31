@@ -10,12 +10,13 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.domain import AgentDetails as AgentDetails
-from ishiban.domain import ConfigurationLabel, SessionShowMetadata
+from ishiban.domain import SessionShowMetadata
 from ishiban.lody import ReadLimits
 from ishiban.lody_admission import DeferredError
 from ishiban.lody_usage import note_reuse
 from ishiban.protocol import ProtocolError
 from ishiban.session_show import SessionShowReader, read_show
+from ishiban.storage.remote_cache_lody_readers import ConfigurationLabel
 
 if typ.TYPE_CHECKING:
     from ishiban.agent_evidence import LocalAgentEvidence
