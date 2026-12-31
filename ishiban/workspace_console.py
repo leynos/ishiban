@@ -5,6 +5,7 @@ readiness.
 """
 
 import contextlib
+import math
 import typing as typ
 
 import cyclopts
@@ -16,6 +17,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.lody_admission import DeferredError
     from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
 
 
@@ -75,6 +77,26 @@ def reject_conflict(
     raise cyclopts.ValidationError(
         exception_message=message, command_chain=("collect",)
     )
+
+
+def reject_deferred(workspace: str, error: DeferredError) -> typ.NoReturn:
+    """Explain a first start that cannot yet identify its workspace.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        For example, a collector in a new directory started just after another.
+    """
+    wait = error.retry_after
+    # Without an estimate, waiting may not help, so only the cause is stated.
+    retry = "" if wait is None else f" If not, try again in {math.ceil(wait)} seconds."
+    message = (
+        f"Cannot identify workspace {workspace!r}. {error} Another collector may "
+        f"already observe the workspace.{retry}"
+    )
+    raise cyclopts.ValidationError(
+        exception_message=message, command_chain=("collect",)
+    ) from error
 
 
 @contextlib.contextmanager

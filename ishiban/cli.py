@@ -180,12 +180,8 @@ async def _discover_workspace(
     Returns
     -------
     tuple
-        Matching markers allow restart during a deferred scan.
-
-    Raises
-    ------
-    DeferredError
-        When discovery is deferred without a matching saved identity.
+        Matching markers allow restart during a deferred scan. Without one, a
+        deferred scan ends the command with an explanation.
     """
     identity = workspace_identity.saved_collector_identity(
         saved, workspace, explicit, has_peers=has_peers
@@ -194,9 +190,9 @@ async def _discover_workspace(
         return WorkspaceIdentity(identity, workspace), None
     try:
         page = await LodySource(workspace).discover()
-    except DeferredError:
+    except DeferredError as error:
         if saved is None or saved.selector != workspace:
-            raise
+            workspace_console.reject_deferred(workspace, error)
         return saved, None
     return WorkspaceIdentity(page.workspace_id, workspace), page
 
