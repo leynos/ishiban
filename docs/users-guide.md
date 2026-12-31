@@ -1222,10 +1222,11 @@ both transfer the full stream.
 The collector's optional checks share an hourly allowance for each workspace.
 They cover quiet sessions, automations, schedules and idle confirmations. The
 default is 10,000 kB received in any rolling hour, which is about 118 typical
-quiet-session checks. A few checks are far larger, because Lody first downloads
-a session that it has not stored. One such check can pass the limit, and later
-checks then wait for up to an hour. Change it with
-`ishiban collect --optional-lody-kilobytes 50000`. Zero stops these checks.
+checks of idle sessions or 59 of sessions in an unknown state. A few checks are
+far larger, because Lody first downloads a session that it has not stored. One
+such check can pass the limit, and later checks then wait for up to an hour.
+Change it with `ishiban collect --optional-lody-kilobytes 50000`. Zero stops
+these checks.
 
 The allowance never limits live observation, the session catalogue or anything
 requested from the board or MCP. Those still obey Lody's cooldowns and the

@@ -3,6 +3,9 @@
 import asyncio
 import functools
 import ipaddress
+import os
+import socket
+import struct
 import sys
 import typing as typ
 from unittest import mock
@@ -213,3 +216,35 @@ def test_only_network_traffic_counts(address: str, *, expected: bool) -> None:
     """A local helper's traffic is not egress."""
     connection = Connection(1, ipaddress.ip_address(address), 0)
     assert is_remote(connection) == expected, "Judge by the remote address."
+
+
+def _reply(kind: int, body: bytes) -> bytes:
+    """Frame one kernel message, followed by the end of its dump.
+
+    Returns
+    -------
+    bytes
+        One netlink datagram.
+    """
+    header = struct.Struct("=IHHII")
+    end = header.pack(header.size, 3, 0, 0, 0)
+    return header.pack(header.size + len(body), kind, 0, 0, 0) + body + end
+
+
+@_needs_linux
+@pytest.mark.parametrize("fault", ["refused", "no counter"])
+def test_an_unusable_reply_is_a_failure_not_zero_bytes(fault: str) -> None:
+    """A final count of nothing would make a large download free."""
+    near, far = socket.socketpair()
+    if fault == "refused":
+        reply = _reply(2, struct.pack("=i", -1))
+    else:
+        inode = os.fstat(near.fileno()).st_ino
+        reply = _reply(20, struct.pack("=B3x4x16x16s4xQ16xI", 2, b"\xc0", 7, inode))
+    kernel = mock.Mock(recv=mock.Mock(return_value=reply))
+    with near, far, mock.patch("ishiban.tcp_counters.socket.socket") as opened:
+        opened.return_value = kernel
+        counters = TcpCounters()
+        with pytest.raises(OSError, match="socket diagnostics"):
+            counters.look(os.getpid())
+    assert not counters.received.is_final, "Keep the estimate."

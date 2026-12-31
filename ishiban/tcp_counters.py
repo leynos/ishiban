@@ -83,7 +83,12 @@ def _received(attributes: bytes) -> int:
     Returns
     -------
     int
-        Zero when the kernel sent no TCP details.
+        Zero for a connection that has received nothing.
+
+    Raises
+    ------
+    OSError
+        If the kernel sent no counter, because that does not mean zero bytes.
     """
     offset = 0
     while offset + _ATTRIBUTE.size <= len(attributes):
@@ -92,7 +97,8 @@ def _received(attributes: bytes) -> int:
         if kind == _INET_DIAG_INFO and size >= _ATTRIBUTE.size + _BYTES_RECEIVED.size:
             return _BYTES_RECEIVED.unpack_from(attributes, start)[0]
         offset += max(_aligned(size), _ATTRIBUTE.size)
-    return 0
+    message = "The kernel's socket diagnostics lack a byte counter."
+    raise OSError(message)
 
 
 def _connection(record: bytes) -> Connection:
@@ -215,7 +221,11 @@ class TcpCounters:
         self._queries.close()
 
     def look(self, pid: int) -> None:
-        """Learn the tree's current connections, then record any that ended."""
+        """Learn the tree's current connections, then record any that ended.
+
+        An unusable reply raises ``OSError``. The caller must then treat the
+        total as incomplete.
+        """
         # Read the inodes first. A connection that opens later waits one look.
         inodes = _socket_inodes(pid)
         for family in (socket.AF_INET, socket.AF_INET6) if inodes else ():
@@ -227,8 +237,8 @@ class TcpCounters:
     def drain(self) -> None:
         """Record the final counts that the kernel has announced so far.
 
-        If the queue overflowed, the affected connections stay open here, so
-        the total never claims to be final.
+        If the queue overflowed or a record has no count, the affected
+        connections stay open here, so the total never claims to be final.
         """
         with contextlib.suppress(OSError):
             while True:
@@ -260,6 +270,11 @@ class TcpCounters:
         ------
         Connection
             Connections of one address family.
+
+        Raises
+        ------
+        OSError
+            If the kernel refuses the query.
         """
         query = _QUERY.pack(
             family, socket.IPPROTO_TCP, 1 << (_INET_DIAG_INFO - 1), _CONNECTED_STATES
@@ -269,7 +284,10 @@ class TcpCounters:
         self._queries.send(header + query)
         while True:
             for kind, record in _records(self._queries.recv(_RECEIVE_BYTES)):
-                if kind in {_NLMSG_DONE, _NLMSG_ERROR}:
+                if kind == _NLMSG_DONE:
                     return
+                if kind == _NLMSG_ERROR:
+                    message = "The kernel refused a socket diagnostics query."
+                    raise OSError(message)
                 if _INODE.unpack_from(record)[0] in inodes:
                     yield _connection(record)
