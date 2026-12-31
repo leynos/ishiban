@@ -4,6 +4,7 @@ Both entry points return the same body. It holds fixed operation names and
 totals only, never identifiers, arguments, credentials or command output.
 """
 
+import copy
 import dataclasses as dc
 import datetime as dt
 import typing as typ
@@ -46,6 +47,8 @@ def _allowance(allowance: Allowance, now: float) -> Frame:
         ``availableAt`` is null while allowance remains. It is also null when
         the limit is zero, because then no wait helps.
     """
+    # A report must not rewrite the shared file, so settle a copy.
+    allowance = copy.deepcopy(allowance)
     allowance.settle(now)
     opens = allowance.opens_at()
     return {

@@ -1256,7 +1256,7 @@ members = [
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_agent_evidence.py", "tests/test_studio_catalogue_refresh.py"]
+members = ["tests/test_agent_evidence.py", "tests/test_mcp_lody_usage.py", "tests/test_studio_catalogue_refresh.py"]
 reason = "Only the imports of shared test support match. Each suite uses the same journal, Studio and MCP helpers to check a different reader. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1537,6 +1537,7 @@ members = [
   "ishiban/activity_enrichment.py",
   "ishiban/api_routes.py",
   "ishiban/enrichment_sweep.py",
+  "ishiban/lody_usage_api.py",
   "ishiban/mcp_board.py",
   "ishiban/mcp_sessions.py",
   "ishiban/session_inspection.py",

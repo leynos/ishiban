@@ -97,6 +97,28 @@ class Allowance(msgspec.Struct):
             opens = charge.at + WINDOW_SECONDS
         return opens
 
+    def ready_for(self, name: str) -> float | None:
+        """Find when this operation may start, behind any earlier turns.
+
+        An earlier operation can start sooner and end its turn. If it never
+        asks again, its turn lapses at the time given here.
+
+        Returns
+        -------
+        float or None
+            Zero when nothing holds it back, or None when the limit is zero.
+        """
+        opens = self.opens_at()
+        if opens is None:
+            return None
+        mine = self.waiting.get(name)
+        ahead = (
+            turn.asked + TURN_SECONDS
+            for key, turn in self.waiting.items()
+            if key != name and (mine is None or turn.since < mine.since)
+        )
+        return max(opens, *ahead, 0)
+
     def admits(self, name: str, now: float) -> bool:
         """Decide whether this operation may start, or give it a turn.
 

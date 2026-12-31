@@ -144,7 +144,7 @@ class Budget(msgspec.Struct):
         ready = self._free_at(lane, interactive=interactive)
         if interactive or lane.name in ESSENTIAL:
             return ready
-        opens = self.allowance.opens_at()
+        opens = self.allowance.ready_for(lane.name)
         return None if ready is None or opens is None else max(ready, opens)
 
     def is_out_of_allowance(self, lane: Lane, now: float) -> bool:

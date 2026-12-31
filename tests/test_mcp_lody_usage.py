@@ -1,6 +1,8 @@
 """Check the shared command counts and their HTTP and MCP report."""
 
 import asyncio
+import contextlib
+import dataclasses as dc
 import operator
 import typing as typ
 
@@ -12,6 +14,7 @@ from hypothesis import strategies as st
 from ishiban.api import create_app
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.lody_admission import ACTIVE, Admission, DeferredError, shared_budget
+from ishiban.lody_allowance import WINDOW_SECONDS
 from ishiban.lody_budget import Lane
 from ishiban.lody_usage import MAX_OPERATIONS, OVERFLOW, Usage, note_reuse
 from ishiban.lody_usage_api import read_usage
@@ -208,6 +211,43 @@ async def test_http_and_mcp_report_the_same_counts(tmp_path: pathlib.Path) -> No
             assert response.status_code == 503, "An unreadable file is not zero."
             result = await client.call_tool("lody_usage", {})
             assert result.isError, "MCP reports the same failure."
+
+
+@pytest.mark.parametrize(
+    ("limit", "available"),
+    [(1000, None), (430, "1970-01-01T01:16:40+00:00"), (0, None)],
+)
+@pytest.mark.asyncio
+async def test_both_reports_describe_the_optional_allowance(
+    tmp_path: pathlib.Path, limit: int, available: str | None
+) -> None:
+    """Report the estimate and recovery without writing the shared file."""
+    now = [1000.0]
+    worker = Admission(tmp_path / "budget", clock=lambda: now[0], optional_limit=limit)
+    lane = Lane("session.status")
+    with contextlib.suppress(DeferredError):
+        await worker.start(lane)
+    stored = (worker.directory / "budget.json").read_bytes()
+    now[0] += 60
+    with ACTIVE.set(dc.replace(worker, interactive=True)):
+        async with (
+            opened_store(tmp_path) as store,
+            served(create_app(store).with_mcp()) as origin,
+            client_at(origin, asyncio.Event()) as client,
+            httpx2.AsyncClient(base_url=origin) as web,
+        ):
+            body = (await web.get("/api/v1/lody-usage")).json()
+            result = await client.call_tool("lody_usage", {})
+            now[0] += 10_000
+            later = (await web.get("/api/v1/lody-usage")).json()
+    assert result.structuredContent == body, "Both entry points agree."
+    allowance = body["optionalAllowance"]
+    assert allowance["limitKilobytes"] == limit, "Report the configured limit."
+    assert allowance["estimatedKilobytes"] == (430 if limit else 0), "Add charges."
+    assert allowance["windowSeconds"] == WINDOW_SECONDS, "Name the window."
+    assert allowance["availableAt"] == available, "Say when it next opens."
+    assert later["optionalAllowance"]["estimatedKilobytes"] == 0, "The hour passed."
+    assert (worker.directory / "budget.json").read_bytes() == stored, "Only read."
 
 
 @pytest.mark.asyncio

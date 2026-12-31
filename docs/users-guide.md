@@ -1221,7 +1221,8 @@ both transfer the full stream.
 The collector's optional checks share an hourly allowance for each workspace.
 They cover quiet sessions, automations, schedules and idle confirmations. The
 default allows an estimated 25,000 kB in any rolling hour, about 58
-quiet-session checks. Change it with
+quiet-session checks. One check can take the estimate over the limit, and later
+checks then wait longer. Change it with
 `ishiban collect --optional-lody-kilobytes 50000`. Zero stops these checks.
 
 The allowance never limits live observation, the session catalogue or anything
@@ -1232,7 +1233,9 @@ When the allowance is used up, the board keeps the last known facts, which can
 then be older than usual. Checks resume as earlier ones leave the hour. The
 operation or session that has waited longest goes first. `optionalAllowance` in
 [`/api/v1/lody-usage`](#inspect-the-read-api)
-shows the estimate and, in `availableAt`, when a check can next start.
+shows the estimate. Its `availableAt` says when the allowance next opens. A
+cooldown or the minimum time between commands can still delay a check after
+that.
 
 The figures are estimates, because Lody does not report its traffic. The
 largest cost, connecting the observer, is outside this limit. See

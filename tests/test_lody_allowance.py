@@ -1,6 +1,5 @@
 """Hold optional Lody reading to one rolling hourly allowance (#214)."""
 
-import asyncio
 import typing as typ
 from unittest import mock
 
@@ -8,11 +7,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from ishiban import cli
 from ishiban.lody_admission import ACTIVE, ON_SPENT, Admission, DeferredError
 from ishiban.lody_allowance import (
     COSTS,
     DEFAULT_COST,
     DEFAULT_LIMIT,
+    TURN_SECONDS,
     WINDOW_SECONDS,
     Allowance,
 )
@@ -125,6 +126,17 @@ def test_the_longest_waiting_operation_goes_first() -> None:
     assert _start(state, "automation.list", WINDOW_SECONDS), "First come, first read."
 
 
+def test_a_newcomer_learns_when_an_earlier_turn_lapses() -> None:
+    """A caller that sleeps for the reported time does not spin."""
+    state = _spent_budget()
+    late = WINDOW_SECONDS - 100
+    assert not _start(state, "automation.list", late), "It begins to wait."
+    assert not _start(state, "session.status", WINDOW_SECONDS), "Another is first."
+    ready = state.ready_at(Lane("session.status"), interactive=False)
+    assert ready == late + TURN_SECONDS, "Wait for the turn, not for zero seconds."
+    assert _start(state, "session.status", ready), "The abandoned turn has lapsed."
+
+
 def test_an_abandoned_turn_does_not_block_others() -> None:
     """Work that stops asking gives up its place."""
     state = _spent_budget()
@@ -218,6 +230,8 @@ async def test_a_spent_allowance_keeps_every_session_in_its_place(
     asked, read = list[str](), list[str]()
     gate = Admission(tmp_path, clock=lambda: time.now, optional_limit=_STATUS)
 
+    online = mock.AsyncMock(return_value=b'{"ok":true}')
+
     async def poll(session: QuietSession) -> PollOutcome:
         """Report a deferral as the real services do, without its reason.
 
@@ -228,7 +242,7 @@ async def test_a_spent_allowance_keeps_every_session_in_its_place(
         """
         asked.append(session.session_id)
         try:
-            await gate.read(Lane("session.status"), _good)
+            await gate.read(Lane("session.status"), online)
         except DeferredError:
             return PollOutcome.FAILED
         read.append(session.session_id)
@@ -250,12 +264,29 @@ async def test_a_spent_allowance_keeps_every_session_in_its_place(
     assert set(asked[1 : asked.index("s2")]) == {"s1"}, "Nobody overtakes s1."
 
 
-async def _good() -> bytes:
-    """Answer as a completed command.
+@pytest.mark.parametrize(("option", "admitted"), [((), 1), (("0",), 0)])
+def test_the_collect_option_sets_the_limit(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    option: tuple[str, ...],
+    admitted: int,
+) -> None:
+    """The documented flag decides whether an optional read may start."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
+    starts = list[bool]()
 
-    Returns
-    -------
-    bytes
-        A positive envelope.
-    """
-    return await asyncio.sleep(0, result=b'{"ok":true}')
+    async def observe(*_args: object) -> None:
+        """Try one optional read in place of the collector's work."""
+        admission = ACTIVE.get()
+        assert admission is not None, "The command binds its budget."
+        try:
+            await admission.start(Lane("session.status"))
+        except DeferredError:
+            return
+        starts.append(True)
+
+    monkeypatch.setattr(cli, "collect_workspace", observe)
+    flags = [word for value in option for word in ("--optional-lody-kilobytes", value)]
+    arguments = ["collect", "--no-github", "--state-directory", str(tmp_path / "state")]
+    cli.app([*arguments, *flags], result_action="return_value")
+    assert len(starts) == admitted, "The option reaches the shared budget."
