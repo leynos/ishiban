@@ -135,6 +135,20 @@ def _records(data: bytes) -> cabc.Iterator[tuple[int, bytes]]:
         offset += _aligned(size)
 
 
+def _ended(announcement: bytes) -> cabc.Iterator[Connection]:
+    """Decode the closed sockets in one announcement.
+
+    Yields
+    ------
+    Connection
+        Only records that carry a final count.
+    """
+    for kind, record in _records(announcement):
+        if kind == _SOCK_DIAG_BY_FAMILY and len(record) >= _SOCKET.size:
+            with contextlib.suppress(OSError):
+                yield _connection(record)
+
+
 def is_remote(connection: Connection) -> bool:
     """Leave out traffic that never crosses the network.
 
@@ -240,13 +254,10 @@ class TcpCounters:
         If the queue overflowed or a record has no count, the affected
         connections stay open here, so the total never claims to be final.
         """
-        with contextlib.suppress(OSError):
-            while True:
-                for kind, record in _records(self._events.recv(_RECEIVE_BYTES)):
-                    if kind == _SOCK_DIAG_BY_FAMILY and len(record) >= _SOCKET.size:
-                        ended = _connection(record)
-                        if ended.cookie in self._open:
-                            self._closed[ended.cookie] = ended.received
+        for announcement in self._announcements():
+            for ended in _ended(announcement):
+                if ended.cookie in self._open:
+                    self._closed[ended.cookie] = ended.received
 
     @property
     def received(self) -> Received:
@@ -259,6 +270,18 @@ class TcpCounters:
     def is_waiting(self) -> bool:
         """Whether a connection was seen that has not been announced closed."""
         return self._open.keys() != self._closed.keys()
+
+    def _announcements(self) -> cabc.Iterator[bytes]:
+        """Take what the kernel has queued, without waiting for more.
+
+        Yields
+        ------
+        bytes
+            One datagram of closed sockets, from every process.
+        """
+        with contextlib.suppress(OSError):
+            while True:
+                yield self._events.recv(_RECEIVE_BYTES)
 
     def _dump(self, family: int, inodes: set[int]) -> cabc.Iterator[Connection]:
         """Ask the kernel for the connections behind some inodes.
