@@ -372,6 +372,21 @@ full_name = ["ishiban.roadmap_prompt_api._preview"]
 reason = "RoadmapPrompts.on_post passes this renderer to the shared submission handler. Skylos does not follow that Falcon handler."
 
 [[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.studio_catalogue_refresh._soonest"]
+reason = "CatalogueRefresh.collect and CatalogueRefresh.progress call this helper. Skylos does not follow the reader's injected refresh attribute to either method."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "class"
+full_name = ["ishiban.studio_catalogue_refresh._Attempt"]
+reason = "CatalogueRefresh._read_due builds this value for collect. Skylos does not follow the reader's injected refresh attribute to either method."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.studio_catalogue_refresh.CatalogueRefresh.collect", "ishiban.studio_catalogue_refresh.CatalogueRefresh.finish", "ishiban.studio_catalogue_refresh.CatalogueRefresh.progress", "ishiban.studio_catalogue_refresh.RefreshProgress.payload", "ishiban.studio_catalogue_refresh.CatalogueRefresh._fill", "ishiban.studio_catalogue_refresh.CatalogueRefresh._current", "ishiban.studio_catalogue_refresh.CatalogueRefresh._read_due", "ishiban.studio_catalogue_refresh.CatalogueRefresh._park"]
+reason = "LodyCliReader and StudioService call these through the reader's injected refresh attribute, and catalogue_response receives the progress value. Skylos does not resolve either object, or the helpers that collect calls. The Studio catalogue refresh tests run the whole path over HTTP and MCP."
+
+[[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
 reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and studio_config.compose_roadmaps supplies this adapter. Skylos does not follow the structural implementation."
