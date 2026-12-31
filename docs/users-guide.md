@@ -1191,6 +1191,21 @@ tab carried in the web link's query keeps its exact ID. Resolved on-demand
 activity survives metadata-only collector refreshes and reconnect snapshots;
 newer execution evidence still replaces it.
 
+### One collector for each workspace
+
+For one user on one computer, only one collector can observe a workspace, even
+if you give a second one a different `--state-directory` or another name for
+the same workspace. The second command stops and names the process and state
+directory of the first, which continues unchanged. Serve that state directory,
+or stop the first collector. The system releases a workspace as soon as its
+collector stops or crashes. Collectors for different workspaces can run
+together.
+
+Ishiban cannot see collectors on other computers or under other users, or those
+with a different `XDG_STATE_HOME`. To observe one workspace twice on purpose,
+use a separate `XDG_STATE_HOME`. Each copy then has its own Lody limits, and
+both transfer the full stream.
+
 ### Checks on quiet sessions
 
 The collector asks Lody about a session on its own only when the session has

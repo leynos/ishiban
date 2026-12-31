@@ -212,20 +212,20 @@ async def _prepared_store(
     Yields
     ------
     Store or WorkspaceConflict
-        For example, a foreign workspace yields a conflict without opening
-        a database. An accepted workspace stays open until collection ends.
+        A conflict opens nothing. An accepted store stays owned until the end.
     """
     decision = workspace_identity.decide_workspace(saved, requested)
     if isinstance(decision, WorkspaceConflict):
         yield decision
         return
-    store = Store(database_url(directory), requested.workspace_id)
-    try:
-        await store.initialize()
-        workspace_state.publish_workspace_config(directory, decision)
-        yield store
-    finally:
-        await store.close()
+    with workspace_console.sole_observer(directory, requested.workspace_id):
+        store = Store(database_url(directory), requested.workspace_id)
+        try:
+            await store.initialize()
+            workspace_state.publish_workspace_config(directory, decision)
+            yield store
+        finally:
+            await store.close()
 
 
 async def collect_workspace(

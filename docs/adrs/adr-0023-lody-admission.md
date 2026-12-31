@@ -80,6 +80,10 @@ releases its start reservation on output and keeps following.
 
 ## Consequences
 
+Admission spaces observer starts but does not limit how many stay attached. A
+separate [ownership lock](../developers-guide.md#observer-ownership) allows one
+collector for each user, host, state root and canonical workspace.
+
 The budget file contains admission counts by command class, room warning and
 workspace refusal counts, deadlines, expiry times and opaque lookup keys. These
 are proxies. A reservation can precede a failed launch. The CLI exposes no

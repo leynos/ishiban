@@ -5620,6 +5620,30 @@ without setting this flag. Once the cause is resolved, stop all workers before
 clearing only `disabled`. Preserve all deadlines. Never discard the file to
 shorten a cooldown.
 
+### Observer ownership
+
+`collector_lock` protects one journal. `observer_ownership` protects one
+workspace: it holds `ishiban-lody-admission/observers/<workspace-digest>.lock`
+from before the store opens until collection ends, including every wait to
+reconnect. The digest covers the canonical workspace ID, so selector aliases
+and journal overrides share it.
+
+- **During discovery** the identity is not yet verified. Competing collectors
+  can each make one admitted catalogue read, but none can attach.
+- **Without an identity** the collector stops. A saved marker for the same
+  selector is enough when discovery is deferred.
+- **On contention** the new collector stops with an error. It never waits for
+  the incumbent or signals it.
+- **After a crash** the operating system frees the lock. An observer child that
+  outlives a killed collector normally ends when it next writes to its closed
+  pipe, so two streams can overlap until then.
+
+The budget file has a different lock, held only for each transaction, so
+bounded reads continue. The two scopes also differ: the budget follows the
+selector, so aliases of one workspace still have separate allowances. Code that
+runs outside `shared_budget` is not restricted. A composition that adds its own
+Lody observer for another workspace must hold `observer_ownership` for it.
+
 ### Local evidence before a Lody read
 
 An online Lody command can synchronize a whole session document to answer a
