@@ -52,6 +52,17 @@ class Clock:
         return float(self.now)
 
 
+def _starts(state: Budget) -> dict[str, int]:
+    """Read the admitted starts by operation.
+
+    Returns
+    -------
+    dict
+        For example, one start of ``automation.list``.
+    """
+    return {name: tally.starts for name, tally in state.usage.operations.items()}
+
+
 async def _good() -> bytes:
     """Represent a completed online request.
 
@@ -267,7 +278,7 @@ async def test_independent_success_deadlines(tmp_path: pathlib.Path) -> None:
     await dc.replace(worker).read(schedule, _good)
     clock.now += 290
     await dc.replace(worker).read(automation, _good)
-    assert await worker.apply(lambda state: state.starts) == {
+    assert await worker.apply(_starts) == {
         automation.name: 2,
         schedule.name: 2,
     }, "Only due lanes start."

@@ -1,6 +1,7 @@
 """Coordinate Lody command starts across the local API and collector processes."""
 
 import asyncio
+import collections
 import contextlib
 import contextvars
 import dataclasses as dc
@@ -13,6 +14,7 @@ import msgspec
 
 from ishiban.lody_budget import Budget, Lane, opaque
 from ishiban.lody_feedback import Feedback, classify
+from ishiban.lody_usage import REUSED
 from ishiban.protocol import ProtocolError, decode_catalogue
 
 if typ.TYPE_CHECKING:
@@ -55,6 +57,7 @@ class Admission:
     interactive: bool = False
     clock: cabc.Callable[[], float] = time.time
     jitter: cabc.Callable[[], float] = _jitter
+    reused: collections.Counter[str] = dc.field(default_factory=collections.Counter)
 
     def _locked[T](self, change: cabc.Callable[[Budget], T]) -> T:
         """Serialize a bounded state change and atomically publish it.
@@ -104,9 +107,25 @@ class Admission:
         DeferredError
             When a safe shared decision cannot be made.
         """
+        reused = dict(self.reused)
+        self.reused.clear()
+
+        def counted(state: Budget) -> T:
+            """Record earlier cache hits with this change.
+
+            Returns
+            -------
+            T
+                The result of the transition.
+            """
+            for name, hits in reused.items():
+                state.usage.count(name, "reused", self.clock(), hits)
+            return change(state)
+
         try:
-            return await asyncio.to_thread(lambda: self._locked(change))
+            return await asyncio.to_thread(lambda: self._locked(counted))
         except OSError, msgspec.DecodeError:
+            self.reused.update(reused)
             message = "Lody admission state unavailable."
             raise DeferredError(message) from None
 
@@ -278,7 +297,7 @@ def shared_budget(
     admission = Admission(
         directory.parent / "ishiban-lody-admission" / opaque(workspace), interactive
     )
-    with ACTIVE.set(admission):
+    with ACTIVE.set(admission), REUSED.set(admission.reused):
         yield
 
 

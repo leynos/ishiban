@@ -83,10 +83,11 @@ releases its start reservation on output and keeps following.
 The budget file contains admission counts by command class, room warning and
 workspace refusal counts, deadlines, expiry times and opaque lookup keys. These
 are proxies. A reservation can precede a failed launch. The CLI exposes no
-trusted room-open, catch-up or network byte counters here. Actual Streams
-egress remains unmeasured. Internal Lody retries and work inside a single
-command remain under Lody's control. Independent hosts and aliases do not share
-the local file. Clock corrections can change real waiting time.
+trusted room-open, catch-up or network byte counters here. A separate tool can
+[measure socket traffic](../lody-egress.md) for a chosen workload. Billable
+Streams egress remains unmeasured. Internal Lody retries and work inside a
+single command remain under Lody's control. Independent hosts and aliases do
+not share the local file. Clock corrections can change real waiting time.
 
 Family selection can remain provisional. In a busy workspace, low-priority
 checks can be deferred indefinitely. Cached metadata can lag live changes.

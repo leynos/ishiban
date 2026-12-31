@@ -5,8 +5,11 @@ import typing as typ
 
 import msgspec
 
+from ishiban.lody_usage import Usage
+
 if typ.TYPE_CHECKING:
     from ishiban.lody_feedback import Feedback
+    from ishiban.lody_usage import Outcome
 
 _MAX_KEYS = 8192
 _SUCCESS_WINDOW = 5
@@ -14,6 +17,14 @@ _SUCCESS_WINDOW = 5
 # Separate minimum lifetimes for successfully read sources. Negative evidence
 # has its own deadline, so a failed catalogue cannot starve other probes.
 TTL = {"session.list": 3600, "automation.list": 900, "schedule.list": 600}
+
+# An ``auth`` result is a refused sign-in, so it counts with rate limits.
+_OUTCOMES: typ.Final[dict[str, Outcome]] = {
+    "success": "completed",
+    "limited": "refused",
+    "auth": "refused",
+    "failure": "failed",
+}
 
 
 def opaque(value: str) -> str:
@@ -81,11 +92,11 @@ class Budget(msgspec.Struct):
     disabled: bool = False
     refused: int = 0
     rooms: int = 0
-    starts: dict[str, int] = msgspec.field(default_factory=dict)
     fresh: dict[str, float] = msgspec.field(default_factory=dict)
     negatives: dict[str, Negative] = msgspec.field(default_factory=dict)
     catalogue: str = ""
     offline_after: float = 0
+    usage: Usage = msgspec.field(default_factory=Usage)
 
     def reserve(self, lane: Lane, now: float, *, interactive: bool) -> int:
         """Reserve before spawning, with one non-accumulating half-open slot.
@@ -97,11 +108,12 @@ class Budget(msgspec.Struct):
         """
         ready = self.ready_at(lane, interactive=interactive)
         if ready is None or now < ready:
+            self.usage.count(lane.name, "deferred", now)
             return 0
         self.sequence += 1
         self.lease = now + 90
         self.next_start = now + (60 if self.strikes else 10)
-        self.starts[lane.name] = self.starts.get(lane.name, 0) + 1
+        self.usage.count(lane.name, "starts", now)
         return self.sequence
 
     def ready_at(self, lane: Lane, *, interactive: bool) -> float | None:
@@ -159,6 +171,7 @@ class Budget(msgspec.Struct):
     ) -> None:
         """Release only the caller's lease. Late refusals still apply."""
         now, jitter = timing
+        self.usage.count(lane.name, _OUTCOMES[result.kind], now)
         if result.kind == "limited":
             self.refusal(now, result.minimum, jitter)
         if result.kind == "auth":

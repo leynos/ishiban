@@ -1,0 +1,172 @@
+"""Calibrate the egress probe against bytes that the test itself counts."""
+
+import asyncio
+import contextlib
+import json
+import pathlib
+import shutil
+import ssl
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - run the measuring script as an operator does.
+import sys
+import typing as typ
+
+import pytest
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+_TOOL = pathlib.Path(__file__).resolve().parents[1] / "tools/measure_lody_egress.py"
+_SESSION = "session-that-must-stay-private"
+_KEY = b"0123456789abcdef"
+_BODY = b"x" * 200_000
+_CLIENT = """#!/usr/bin/env node
+import tls from 'node:tls';
+const socket = tls.connect({
+  host: '127.0.0.1', port: PORT, ciphers: 'PSK', maxVersion: 'TLSv1.2',
+  pskCallback: () => ({psk: Buffer.from('KEY'), identity: 'lody'}),
+  checkServerIdentity: () => undefined
+}, () => socket.write('hello'));
+socket.on('data', () => {});
+socket.on('end', () => { if (!process.argv.includes('--follow')) process.exit(0); });
+if (process.argv.includes('--follow')) setInterval(() => {}, 1000);
+"""
+
+
+class _Wire:
+    """Relay to a TLS server and count what crosses the client's socket."""
+
+    def __init__(self) -> None:
+        """Start both counts at zero."""
+        self.received = 0
+        self.sent = 0
+
+    async def relay(
+        self,
+        port: int,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+    ) -> None:
+        """Copy both directions until each side has finished."""
+        up_reader, up_writer = await asyncio.open_connection("127.0.0.1", port)
+
+        async def copy(
+            source: asyncio.StreamReader, sink: asyncio.StreamWriter, field: str
+        ) -> None:
+            """Count each chunk before passing it on."""
+            with contextlib.suppress(ConnectionError):
+                while data := await source.read(65536):
+                    setattr(self, field, getattr(self, field) + len(data))
+                    sink.write(data)
+                    await sink.drain()
+                sink.write_eof()
+
+        await asyncio.gather(
+            copy(reader, up_writer, "sent"), copy(up_reader, writer, "received")
+        )
+        writer.close()
+        up_writer.close()
+
+
+async def _answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    """Send a known body to one client."""
+    await reader.read(5)
+    writer.write(_BODY)
+    await writer.drain()
+    writer.close()
+
+
+@contextlib.asynccontextmanager
+async def _counted_server() -> cabc.AsyncIterator[tuple[int, _Wire]]:
+    """Serve TLS behind a relay that sees only encrypted bytes.
+
+    Yields
+    ------
+    tuple
+        The relay's port and its counts.
+    """
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    context.set_ciphers("PSK")
+    context.set_psk_server_callback(lambda _identity: _KEY)
+    wire = _Wire()
+    server = await asyncio.start_server(_answer, "127.0.0.1", 0, ssl=context)
+    port = server.sockets[0].getsockname()[1]
+    relay = await asyncio.start_server(
+        lambda reader, writer: wire.relay(port, reader, writer), "127.0.0.1", 0
+    )
+    async with server, relay:
+        yield relay.sockets[0].getsockname()[1], wire
+
+
+def _measure(directory: pathlib.Path, port: int, *arguments: str) -> dict[str, typ.Any]:
+    """Run the script against a fake CLI that opens one TLS connection.
+
+    Returns
+    -------
+    dict
+        The printed report.
+    """
+    executable = directory / "bin" / "lody"
+    executable.parent.mkdir()
+    (executable.parent / "package.json").write_text('{"type":"module"}')
+    executable.write_text(
+        _CLIENT.replace("PORT", str(port)).replace("KEY", _KEY.decode())
+    )
+    executable.chmod(0o700)
+    command = (sys.executable, str(_TOOL), "--label", "fixture", "--seconds", "3")
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed test command.
+        (*command, "--", str(executable), *arguments),
+        capture_output=True,
+        check=True,
+        timeout=60,
+    )
+    assert _SESSION.encode() not in result.stdout, "Report no arguments."
+    assert str(port).encode() not in result.stdout, "Report no destinations."
+    return json.loads(result.stdout)
+
+
+@pytest.mark.asyncio
+async def test_counts_match_the_wire(tmp_path: pathlib.Path) -> None:
+    """The totals equal the encrypted bytes, not the decrypted body."""
+    assert shutil.which("node"), "The Lody CLI and this probe need Node."
+    async with _counted_server() as (port, wire):
+        report = await asyncio.to_thread(
+            _measure, tmp_path, port, "session", "history", _SESSION
+        )
+    assert report["operations"] == {
+        "session.history": {
+            "processes": 1,
+            "traffic": {
+                "loopback": {
+                    "connections": 1,
+                    "received": wire.received,
+                    "sent": wire.sent,
+                }
+            },
+        }
+    }, "Count what crossed the socket."
+    assert wire.received > len(_BODY), "TLS adds to the body."
+    assert report["endedByItself"], "The command finished within its time."
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_follower_keeps_its_counts(tmp_path: pathlib.Path) -> None:
+    """Stopping an observer at the deadline does not lose its traffic."""
+    async with _counted_server() as (port, wire):
+        report = await asyncio.to_thread(
+            _measure, tmp_path, port, "session", "observe", "--follow"
+        )
+    assert not report["endedByItself"], "The deadline stopped the follower."
+    traffic = report["operations"]["session.follow"]["traffic"]["loopback"]
+    assert traffic["received"] == wire.received, "Keep the last report."
+
+
+def test_an_unknown_program_is_refused() -> None:
+    """The script starts only commands whose traffic it can explain."""
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed test command.
+        (sys.executable, str(_TOOL), "--label", "x", "--", "sh", "-c", "true"),
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode == 2, "Reject the command before it starts."

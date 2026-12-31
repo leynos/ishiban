@@ -44,6 +44,7 @@ from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResourc
 from ishiban.lazy_activity import LazyActivity
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.lody_links import is_native_linkable
+from ishiban.lody_usage_api import mount_usage
 from ishiban.mcp_portfolio import portfolio_tool
 from ishiban.mcp_sessions import SessionBindings, session_tools
 from ishiban.mcp_studio import studio_tools
@@ -368,6 +369,7 @@ def create_app(
         board,
         annotations,
         [
+            mount_usage(app),
             portfolio_tool(studio),
             *_mount_reads(
                 app,

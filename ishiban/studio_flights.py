@@ -7,6 +7,7 @@ import typing as typ
 
 from sqlalchemy import exc as sa_exc
 
+from ishiban.lody_usage import note_reuse
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.studio_lody_sync import DEFERRED, SyncOutcome
 from ishiban.studio_responses import cached_outcome
@@ -50,6 +51,13 @@ def log_failed_sync(
         category = "unexpected"
     if category is not None:
         logger.warning(f"{log_prefix} category={category}")
+
+
+# Count reuse only for the snapshots that Lody commands fill.
+_LODY_REUSE = {
+    "github_repositories": "studio.repositories",
+    "lody_machines": "studio.catalogues",
+}
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -127,7 +135,11 @@ class SyncFlights:
             Cached or stale result, or None when a read is due.
         """
         wm = await self._cache.read_watermark(*key)
-        return cached_outcome(wm, self._cache.clock.now_iso(), force=force)
+        outcome = cached_outcome(wm, self._cache.clock.now_iso(), force=force)
+        name = _LODY_REUSE.get(key[0])
+        if name and getattr(outcome, "freshness", None) == "cached":
+            note_reuse(name)
+        return outcome
 
     async def run(
         self,

@@ -16,6 +16,7 @@ import msgspec
 
 from ishiban.domain import StorageUnavailableError
 from ishiban.history_cache import HistoryCache, HistoryKey, TimerScheduler, call_later
+from ishiban.lody_usage import note_reuse
 from ishiban.session_read_results import ReadResult, ReadStatus
 from ishiban.task_ownership import read_permit
 
@@ -178,6 +179,7 @@ class SessionHistoryReader:
         cached = self._cache.fresh(key)
         if cached is not None:
             self._events.history_outcome("session_history.cache_hit")
+            note_reuse("session.history")
             return cached
         return _Miss(projection, key)
 

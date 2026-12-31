@@ -8,6 +8,17 @@ unclassified_modules = "error"
 # Package-level imports also produce a bare ishiban edge. See the developer guide.
 strict = false
 
+# Leaf counters that any layer may add to.
+[[tool.hecate.groups]]
+name = "usage"
+prefixes = ["ishiban.lody_usage"]
+allowed = ["usage", "codec"]
+
+[[tool.hecate.groups]]
+name = "usage_http"
+prefixes = ["ishiban.lody_usage_api"]
+allowed = ["usage", "lody", "operation_contract", "web"]
+
 [[tool.hecate.groups]]
 name = "policy"
 prefixes = [
@@ -134,7 +145,7 @@ prefixes = [
   "ishiban.session_read_fence",
   "ishiban.session_read_results",
 ]
-allowed = ["reads", "policy", "domain", "ports", "tasks", "codec", "failures"]
+allowed = ["usage", "reads", "policy", "domain", "ports", "tasks", "codec", "failures"]
 
 [[tool.hecate.groups]]
 name = "background"
@@ -219,6 +230,7 @@ prefixes = [
   "ishiban.lody_source",
 ]
 allowed = [
+  "usage",
   "lody",
   "domain",
   "ports",
@@ -354,6 +366,7 @@ prefixes = [
   "ishiban.workspace_console",
 ]
 allowed = [
+  "usage_http",
   "composition",
   "protocol_transport",
   "operation_contract",
@@ -596,6 +609,7 @@ prefixes = [
   "ishiban.studio_service",
 ]
 allowed = [
+  "usage",
   "studio",
   "studio_config",
   "studio_providers",
@@ -749,6 +763,7 @@ prefixes = [
   "ishiban.stale_active_reconciler",
 ]
 allowed = [
+  "usage",
   "integration",
   "retry",
   "collector_health",

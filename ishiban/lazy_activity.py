@@ -122,6 +122,7 @@ class LazyActivity:
                 max_inflight=MAX_IN_FLIGHT_OBSERVATIONS,
                 success_seconds=SUCCESS_CACHE_SECONDS,
                 failure_seconds=FAILURE_CACHE_SECONDS,
+                operation="session.observe",
             ),
             resolved_options.clock or _monotonic_time,
             self._load,
