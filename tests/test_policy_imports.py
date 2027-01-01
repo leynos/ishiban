@@ -49,6 +49,7 @@ _ALLOWED = {
     "roadmap_profile": _RECORDS
     | {"enum", "hashlib", "json", "msgspec", "pathlib", "re"},
     "roadmap_resolution": _RECORDS | {"enum", "ishiban.roadmap_collection"},
+    "roadmap_step_excerpt": {"dataclasses", "re"},
     "roadmap_summary": _RECORDS | {"itertools", "re"},
     "roadmap_unlocks": {"collections", "dataclasses", "typing"},
     "session_identity": {"re"},

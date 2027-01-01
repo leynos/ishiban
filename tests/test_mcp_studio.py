@@ -19,6 +19,8 @@ _TEMPLATE_SOURCE = "---\nfocus: shared\n---\n{{ focus }}"
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from syrupy.assertion import SnapshotAssertion
+
 
 def _tools_by_name(tools: list[Tool]) -> dict[str, Tool]:
     """Index tool names for readable invocation assertions.
@@ -146,12 +148,16 @@ async def test_tools_are_closed_and_forward_ui_equivalent_studio_arguments() -> 
         "studio_issue_detail",
         "studio_lody_catalogues",
         "studio_roadmap",
+        "studio_step_excerpt",
         "studio_plan",
         "roadmap_prompt_bank",
         "roadmap_prompt_preview",
         "roadmap_prompt_save",
     }
     assert expected_names <= tools.keys(), "Expose all Studio and prompt-bank tools."
+    providers = [tool for name, tool in tools.items() if name.startswith("studio_")]
+    assert len(providers) == 7, "Check every provider-backed Studio tool."
+    assert all(tool.writes for tool in providers), "Disclose possible refreshes."
     assert len(tools) == len(expected_names), "Do not publish unexpected tools."
     repositories = await tools["studio_repositories"].invoke({"refresh": True})
     detail = await tools["studio_issue_detail"].invoke({
@@ -224,6 +230,53 @@ async def test_roadmap_structured_fallback_and_visibility_results() -> None:
     )
     plan_data = typ.cast("dict[str, object]", plan["plan"])
     assert plan_data["markdown"] == "# Plan", "Read ExecPlan data."
+
+
+@pytest.mark.asyncio
+async def test_step_excerpt_matches_selected_revision_and_preserves_visibility(
+    snapshot: SnapshotAssertion,
+) -> None:
+    """Copy exact step source through the shared cached roadmap read."""
+    studio, tools = _build_tools()
+    source = "## 2. Delivery\nIntro\n### 2.1. Ship\n- [ ] 2.1.1 Do\n### 2.2. Later"
+    studio.get_roadmap.return_value = RoadmapRead(
+        "found",
+        {
+            "repository": "a/b",
+            "workspaceId": "ws-1",
+            "path": "docs/roadmap.md",
+            "oid": "abc",
+            "markdown": source,
+        },
+    )
+    result = await tools["studio_step_excerpt"].invoke({
+        "repo": "a/b",
+        "phase": "2",
+        "step": "2.1",
+        "revision": "main",
+    })
+    assert {**result, "text": str(result["text"]).split("\n")} == snapshot, (
+        "Review the exact selected source and revision."
+    )
+    assert "2.2. Later" not in str(result["text"]), "Exclude adjacent steps."
+    studio.get_roadmap.assert_awaited_with(
+        "a/b", refresh=False, revision=RoadmapRevision.MAIN
+    )
+    assert (
+        await tools["studio_step_excerpt"].invoke({
+            "repo": "a/b",
+            "phase": "2",
+            "step": "2.3",
+        })
+    ) == {"result": "absent"}, "Do not substitute a neighbouring step."
+    studio.get_roadmap.return_value = RoadmapRead("unlinked")
+    assert (
+        await tools["studio_step_excerpt"].invoke({
+            "repo": "a/b",
+            "phase": "2",
+            "step": "2.1",
+        })
+    ) == {"result": "absent"}, "Keep unlinked repositories hidden."
 
 
 @pytest.mark.asyncio
@@ -318,13 +371,3 @@ async def test_prompt_preview_save_workspace_and_revision_contract(
         HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
         "Prompt request exceeds 512 KiB.",
     )
-
-
-def test_studio_provider_tools_disclose_refresh_effects() -> None:
-    """Even ordinary Studio reads can populate a cache or consume quota."""
-    _, tools = _build_tools()
-    provider_tools = [
-        tool for name, tool in tools.items() if name.startswith("studio_")
-    ]
-    assert len(provider_tools) == 6, "Check every provider-backed Studio tool."
-    assert all(tool.writes for tool in provider_tools), "Disclose possible refreshes."

@@ -18,9 +18,11 @@ from ishiban.mcp_studio_schemas import (
     STUDIO_PLAN_SCHEMA,
     STUDIO_REPOSITORIES_SCHEMA,
     STUDIO_ROADMAP_SCHEMA,
+    STUDIO_STEP_EXCERPT_SCHEMA,
 )
 from ishiban.protocol import ProtocolError
 from ishiban.roadmap_resolution import RoadmapRevision
+from ishiban.roadmap_step_excerpt import step_excerpt
 from ishiban.studio_roadmap_selection import parse_roadmap_selectors
 from ishiban.studio_service import IssueQueryFilters, StudioResponse, StudioService
 
@@ -86,6 +88,13 @@ def studio_tools(
             "Read a visible roadmap with structured or Markdown fallback data.",
             STUDIO_ROADMAP_SCHEMA,
             lambda args: _roadmap(studio, args),
+            writes=True,
+        ),
+        Tool(
+            "studio_step_excerpt",
+            "Read one roadmap step and its phase introduction as Markdown.",
+            STUDIO_STEP_EXCERPT_SCHEMA,
+            lambda args: _step_excerpt(studio, args),
             writes=True,
         ),
         Tool(
@@ -177,6 +186,48 @@ async def _roadmap(studio: StudioService, args: dict[str, object]) -> dict[str, 
         lambda: studio.get_roadmap(repository, refresh=refresh, revision=revision)
     )
     return {**read.document, "result": _ROADMAP_RESULTS[read.status]}
+
+
+async def _step_excerpt(
+    studio: StudioService, args: dict[str, object]
+) -> dict[str, object]:
+    """Read source text for one selected step at one visible revision.
+
+    Returns
+    -------
+    dict
+        Result, source identity and exact text when the step is found.
+
+    Raises
+    ------
+    ToolError
+        If the selected step is outside the selected phase.
+    """
+    repository = required_string(args, "repo")
+    phase = required_string(args, "phase")
+    step = required_string(args, "step")
+    if not step.startswith(f"{phase}."):
+        raise ToolError(HTTPStatus.BAD_REQUEST, "Step does not belong to phase.")
+    revision = _revision(args.get("revision", RoadmapRevision.HEAD))
+    read = await _studio_call(
+        lambda: studio.get_roadmap(repository, refresh=False, revision=revision)
+    )
+    if read.status != "found":
+        return {"result": _ROADMAP_RESULTS[read.status]}
+    markdown = read.document.get("markdown")
+    if not isinstance(markdown, str):
+        return {"result": "unavailable"}
+    text = step_excerpt(markdown, phase, step)
+    if text is None:
+        return {"result": "absent"}
+    return {
+        "result": "found",
+        "repository": read.document.get("repository", repository),
+        "workspaceId": read.document.get("workspaceId"),
+        "path": read.document.get("path"),
+        "oid": read.document.get("oid"),
+        "text": text,
+    }
 
 
 async def _plan(studio: StudioService, args: dict[str, object]) -> dict[str, object]:

@@ -1355,6 +1355,16 @@ including across visits to the graph or JSON view. Selecting a step in the
 catalogue opens it. Following a link to a task or nested detail opens its step
 on return to the ledger.
 
+Right-click a step heading, press Shift+F10 while it is focused, or use its
+**Actions for step** button to copy the full step with the phase heading and
+introduction. The copied Markdown comes from the selected roadmap revision and
+includes hidden tasks, nested details, prerequisites and trailing notes. It
+keeps headings inside fenced examples and excludes neighbouring steps. If the
+phase or step number is ambiguous, the menu shows **Step source unavailable**.
+If clipboard access fails, the notification provides the same full excerpt for
+manual copying. It stays open until dismissed or replaced by another failed
+copy on that page. Opening the menu preserves the selection and step expansion.
+
 ### Find work that unlocks other tasks
 
 Turn on **Unlock potential** in the ledger or dependency graph. Warmer task

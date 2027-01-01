@@ -431,6 +431,7 @@ prefixes = [
   "ishiban.roadmap_profile",
   "ishiban.roadmap_document_policy",
   "ishiban.roadmap_resolution",
+  "ishiban.roadmap_step_excerpt",
   "ishiban.roadmap_summary",
 ]
 allowed = ["roadmap_facts", "codec"]

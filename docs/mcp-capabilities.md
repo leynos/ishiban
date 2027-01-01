@@ -28,7 +28,7 @@ Table 1. Workspace operations, scopes and parity tests under `tests/`.
 | Repository picker                                | `/api/v1/studio/repositories`                                                                     | `studio_repositories`                                                                                                          | Read or refresh linked repositories                           | test_mcp_studio.py    |
 | Issues and comments                              | `/api/v1/studio/issues`, `/api/v1/studio/issue`                                                   | `studio_issues`, `studio_issue_detail`                                                                                         | Read or refresh visible GitHub content                        | test_mcp_studio.py    |
 | Lody choices                                     | `/api/v1/studio/lody-catalogues`                                                                  | `studio_lody_catalogues`                                                                                                       | Read or refresh eligible choices                              | test_mcp_studio.py    |
-| GIST, Markdown and plans                         | `/api/v1/studio/roadmap`                                                                          | `studio_roadmap`, `studio_plan`                                                                                                | Read the selected revision or task plan                       | test_mcp_studio.py    |
+| GIST, Markdown and plans                         | `/api/v1/studio/roadmap`                                                                          | `studio_roadmap`, `studio_step_excerpt`, `studio_plan`                                                                         | Read a selected revision, complete step source, or task plan  | test_mcp_studio.py    |
 | Unlock ranking                                   | GIST outlook selector                                                                             | `roadmap_unlocks`                                                                                                              | Compute from supplied open prerequisites                      | test_mcp_board.py     |
 | Linked portfolio                                 | GIST portfolio and revision selectors                                                             | `roadmap_portfolio`                                                                                                            | Read linked roadmap evidence and rank verified tasks          | test_mcp_portfolio.py |
 | Prompt templates and project profiles            | `/api/v1/roadmap-prompts`                                                                         | `roadmap_prompt_bank`, `roadmap_prompt_preview`, `roadmap_prompt_save`                                                         | Read, preview and conditionally write local files             | test_mcp_studio.py    |
@@ -97,6 +97,13 @@ Roadmap step disclosure is also presentation-only. The browser starts a step
 collapsed when its full task count is nonzero and every task is complete;
 `studio_roadmap` supplies those task states to MCP clients regardless of the
 browser's open or closed choice.
+
+The step copy menu reads the selected revision's original Markdown, including
+tasks hidden by filters or disclosure. `studio_step_excerpt` returns the same
+phase introduction and complete selected step as text. Its `repo`, `phase`,
+`step` and optional `revision` inputs use the same visible roadmap read as the
+browser. An absent or inaccessible step returns `absent`; a source without
+Markdown returns `unavailable`.
 
 Version 1 uses object arguments and structured results. Add optional fields
 compatibly. Keep old names, required inputs, revision meanings and subscription

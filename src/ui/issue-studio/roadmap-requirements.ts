@@ -6,7 +6,7 @@ const bullet = /^\s*[-*+]\s/;
 const startsNothing: ReadonlySet<Place> = new Set<Place>(['code', 'wrapped']);
 const anchorReference = /(?<![\d.])\d+(?:\.\d+)*(?!\d|\.\d|\.\.)/g;
 
-/** One source line, which is `literal` in a fence or in indented code. */
+/** One source line, which is `literal` in a comment, fence or indented code. */
 export interface SourceRow {
   line: string;
   literal: boolean;
@@ -25,6 +25,8 @@ interface Fence {
 
 /** A marker inside indented code or wrapped prose cannot start a fence. */
 function openingFence({line, place, column}: {line: string; place: Place; column: number}): Fence | undefined {
+  // A comment can contain examples with unmatched code fences and list markers.
+  if (/^ {0,3}<!--/u.test(line)) return {marker: '<!--', column: 0, place};
   if (startsNothing.has(place)) return undefined;
   const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
   return marker ? {marker, column, place} : undefined;
@@ -37,15 +39,21 @@ function insideContainer(line: string, fence: Fence): boolean {
 
 /** A closing run must match its opener and sit within three columns of the container. */
 function closesFence(line: string, fence: Fence): boolean {
+  if (fence.marker === '<!--') return line.includes('-->');
   if (textColumn(line) - fence.column > 3) return false;
   const run = line.trim();
   return run.startsWith(fence.marker) && /^(?:~+|`+)$/.test(run);
 }
 
+/** Release a block at its terminator, including a complete single-line comment. */
+function afterLine(line: string, fence: Fence): Fence | undefined {
+  return closesFence(line, fence) ? undefined : fence;
+}
+
 /**
  * Keep code as source while making its literal status explicit.
  * @param markdown Source Markdown containing tasks and optional fenced examples.
- * @returns Rows whose literal flag is true inside fences and indented code.
+ * @returns Rows whose literal flag is true inside comments, fences and indented code.
  * @example
  * sourceLines({markdown: '~~~\nRequires 1\n~~~'}) yields a literal Requires row.
  */
@@ -57,12 +65,13 @@ export function* sourceLines({markdown}: {markdown: string}): Generator<SourceRo
     // and the same line can immediately start a sibling task or another fence.
     if (fence && insideContainer(line, fence)) {
       yield {line, literal: true, place: fence.place};
-      if (closesFence(line, fence)) fence = undefined;
+      fence = afterLine(line, fence);
       continue;
     }
     const {place, column} = placeOf(line);
     fence = openingFence({line, place, column});
     yield {line, literal: Boolean(fence) || place === 'code', place};
+    if (fence?.marker === '<!--') fence = afterLine(line, fence);
   }
 }
 

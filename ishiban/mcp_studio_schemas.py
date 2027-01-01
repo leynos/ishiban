@@ -43,6 +43,17 @@ STUDIO_ROADMAP_SCHEMA: dict[str, object] = {
     "required": ["repo"],
     "additionalProperties": False,
 }
+STUDIO_STEP_EXCERPT_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {
+        "repo": _STRING,
+        "phase": _STRING,
+        "step": _STRING,
+        "revision": {"type": "string", "enum": ["head", "main", "release"]},
+    },
+    "required": ["repo", "phase", "step"],
+    "additionalProperties": False,
+}
 STUDIO_PLAN_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {"repo": _STRING, "plan": _STRING},

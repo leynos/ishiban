@@ -1,0 +1,17 @@
+# serializer version: 1
+# name: test_step_excerpt_matches_selected_revision_and_preserves_visibility
+  dict({
+    'oid': 'abc',
+    'path': 'docs/roadmap.md',
+    'repository': 'a/b',
+    'result': 'found',
+    'text': list([
+      '## 2. Delivery',
+      'Intro',
+      '',
+      '### 2.1. Ship',
+      '- [ ] 2.1.1 Do',
+    ]),
+    'workspaceId': 'ws-1',
+  })
+# ---
