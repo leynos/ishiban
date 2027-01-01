@@ -330,11 +330,11 @@ class StudioGitHubSync:
         bool
             Whether the cache accepted the issue.
         """
-        comments, prompt, comment_id = decode_graphql_comments(node, now)
+        comments, comment_prompt, comment_id = decode_graphql_comments(node, now)
         issue = dc.replace(
             issue_from_graphql_node(repo, node, now),
             comments_synced_at=now,
-            coderabbit_prompt_markdown=prompt,
+            coderabbit_prompt_markdown=comment_prompt,
             coderabbit_comment_id=comment_id,
         )
         mark = SyncWatermark(

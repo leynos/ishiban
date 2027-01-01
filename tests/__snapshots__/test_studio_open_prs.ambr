@@ -1,0 +1,13 @@
+# serializer version: 1
+# name: test_open_prs_include_drafts_but_not_fork_heads
+  list([
+    dict({
+      'headRef': 'feature/12',
+      'isDraft': True,
+      'number': 12,
+      'repository': 'leynos/ishiban',
+      'state': 'open',
+      'title': 'PR 12',
+    }),
+  ])
+# ---

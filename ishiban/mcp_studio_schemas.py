@@ -28,6 +28,12 @@ STUDIO_ISSUE_DETAIL_SCHEMA: dict[str, object] = {
     "required": ["repo", "number"],
     "additionalProperties": False,
 }
+STUDIO_OPEN_PULL_REQUESTS_SCHEMA: dict[str, object] = {
+    "type": "object",
+    "properties": {"repo": _STRING, "refresh": _BOOLEAN},
+    "required": ["repo"],
+    "additionalProperties": False,
+}
 STUDIO_LODY_CATALOGUES_SCHEMA: dict[str, object] = {
     "type": "object",
     "properties": {"refresh": _BOOLEAN},

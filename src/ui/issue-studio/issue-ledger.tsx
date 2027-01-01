@@ -6,6 +6,7 @@ import {useRead} from '../use-studio-read';
 import {repositoryParents} from './command-parents';
 import type {ComposerMemory} from './composer-memory';
 import {IssueComposer} from './issue-composer';
+import {useOpenPrs} from './issue-open-prs';
 import {demoIssues} from './issue-studio-demo';
 
 interface DetailScope {
@@ -158,10 +159,11 @@ export function Ledger({repository, isDemo, refresh, catalogue, snapshot, worksp
   const {details, warning} = useDetails({repository: isDemo ? '' : repository, numbers, refresh});
   const bundle = selectedBundle(rows, details, numbers);
   const visible = visibleIssues(rows, {query, label});
+  const {openPrs, arePrsCurrent, arePrsTruncated, prStatus, refreshPrs} = useOpenPrs(repository, isDemo, refresh);
   return (
     <>
       <p className="studio-status" role="status">
-        {[notice, status, warning].filter(Boolean).join(' · ')}
+        {[notice, status, warning, prStatus].filter(Boolean).join(' · ')}
       </p>
       <div className="studio-grid">
         <section>
@@ -217,6 +219,10 @@ export function Ledger({repository, isDemo, refresh, catalogue, snapshot, worksp
           parents={repositoryParents(snapshot, repository)}
           scope={workspaceSlug}
           memory={memory}
+          openPrs={openPrs}
+          arePrsCurrent={arePrsCurrent}
+          arePrsTruncated={arePrsTruncated}
+          refreshPrs={refreshPrs}
         />
       </div>
     </>

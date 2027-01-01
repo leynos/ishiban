@@ -26,6 +26,7 @@ __all__ = [
     "StudioIssueDetailResource",
     "StudioIssuesResource",
     "StudioLodyCataloguesResource",
+    "StudioOpenPullRequestsResource",
     "StudioRepositoriesResource",
     "StudioRoadmapResource",
     "mount_studio",
@@ -101,6 +102,29 @@ class StudioIssuesResource(_StudioResource):
                 repository=repo,
                 filters=filters,
                 force_refresh=_wants_refresh(req),
+            )
+        except ProtocolError as error:
+            raise falcon.HTTPBadRequest(description=str(error)) from error
+        _apply_response(resp, result)
+
+
+class StudioOpenPullRequestsResource(_StudioResource):
+    """Serve a bounded, dated list of open same-repository PR heads."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Return eligible bases, or a redacted unavailable result.
+
+        Raises
+        ------
+        falcon.HTTPBadRequest
+            If ``repo`` is absent or malformed.
+        """
+        repo = req.get_param("repo")
+        if not repo:
+            raise falcon.HTTPBadRequest(description="'repo' is required.")
+        try:
+            result = await self._service.get_open_pull_requests(
+                repo, force_refresh=_wants_refresh(req)
             )
         except ProtocolError as error:
             raise falcon.HTTPBadRequest(description=str(error)) from error
@@ -227,6 +251,9 @@ def mount_studio(app: asgi.App, service: StudioService) -> None:
     """
     app.add_route("/api/v1/studio/repositories", StudioRepositoriesResource(service))
     app.add_route("/api/v1/studio/issues", StudioIssuesResource(service))
+    app.add_route(
+        "/api/v1/studio/pull-requests", StudioOpenPullRequestsResource(service)
+    )
     app.add_route("/api/v1/studio/issue", StudioIssueDetailResource(service))
     app.add_route(
         "/api/v1/studio/lody-catalogues", StudioLodyCataloguesResource(service)

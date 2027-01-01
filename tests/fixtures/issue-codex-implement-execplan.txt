@@ -1,0 +1,40 @@
+Please load the codegraph-mcp, rust-router and hexagonal-architecture skills.
+
+Use firecrawl-mcp to fill any gaps in your knowledge about open source tooling.
+
+Please implement Design O'Neil's cache (#42).
+
+Write an ExecPlan with observable milestones and validation evidence for the chosen work.
+
+Repository: leynos/ishiban
+Work branch: issue-42-design-o-neil-s-cache
+
+Rename this branch to `issue-42-design-o-neil-s-cache`, tracking `origin/issue-42-design-o-neil-s-cache`.
+
+Use `lody session rename --title 'Design O'\''Neil'\''s cache (#42)'` to set the Lody session title.
+
+Run `echo ${LODY_SESSION_ID}` and add a link to the Lody session (`https://lody.ai/leynos/sessions/${LODY_SESSION_ID}`) in a comment on the issue.
+
+---
+
+Keep **this** table.
+
+| A | B |
+|---|---|
+| x | y |
+
+---
+
+Issue: https://github.com/leynos/ishiban/issues/42
+
+---
+
+Following implementation, please push and create a draft PR.
+
+Include (#42) in the PR title and Closes #42 in the summary. End the description with a ## References section linking the Lody session from `echo ${LODY_SESSION_ID}`.
+
+Run all applicable deterministic quality and correctness gates before each `coderabbit review --agent` milestone review. Clear its concerns before proceeding. On a review rate limit, foreground `vsleep` for `$(shuf -i 45-90 -n 1)` minutes, respecting any longer service minimum. There is no wall-clock deadline; the wakeup tool is unavailable.
+
+Commit changes frequently so the work history is reviewable.
+
+$pr-babysitting merge the PR once it reaches equilibrium. Do not end your turn until the PR is merged or you have reached an intractable impasse.

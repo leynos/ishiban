@@ -20,7 +20,7 @@ function textOf(label: 'Composed prompt' | 'Branch') {
 /** Edit the first issue's prompt and branch in a live Studio. */
 async function editFirstIssue() {
   const {user, view} = renderLive();
-  await screen.findByText('CodeRabbit combined prompt');
+  await screen.findByText('Combined coding plan');
   await user.type(screen.getByLabelText('Composed prompt'), ' My note.');
   await user.clear(screen.getByLabelText('Branch'));
   await user.type(screen.getByLabelText('Branch'), 'my-branch');
@@ -76,10 +76,10 @@ describe('IssueStudio', () => {
   });
   it('keeps the refresh flag on the detail request it completes', async () => {
     const {fetchSpy, user} = renderLive();
-    await screen.findByText(/CodeRabbit combined prompt/i);
+    await screen.findByText(/Combined coding plan/i);
     fetchSpy.mockClear();
     await user.click(screen.getByRole('button', {name: 'Refresh data'}));
-    await screen.findByText(/CodeRabbit combined prompt/i);
+    await screen.findByText(/Combined coding plan/i);
     const details = fetchSpy.mock.calls.filter(([input]) => String(input).startsWith('/api/v1/studio/issue?'));
     const completed = details.filter(([, init]) => !init?.signal?.aborted);
     expect(completed.map(([input]) => String(input))).toEqual([expect.stringContaining('refresh=1')]);
@@ -91,7 +91,7 @@ describe('IssueStudio', () => {
       expect(screen.getByText(/Surface GIST roadmap/i)).toBeTruthy();
     });
     await waitFor(() => {
-      expect(screen.getByText(/CodeRabbit combined prompt/i)).toBeTruthy();
+      expect(screen.getByText(/Combined coding plan/i)).toBeTruthy();
     });
     expect(screen.getByRole('status').textContent).toContain('rate_limited');
     expect(screen.getByText(/Read-only preview/i)).toBeTruthy();
@@ -109,7 +109,7 @@ describe('IssueStudio', () => {
 describe('IssueStudio details and filters', () => {
   it('composes each bundled issue from its own detail', async () => {
     const user = renderLive().user;
-    await screen.findByText('CodeRabbit combined prompt');
+    await screen.findByText('Combined coding plan');
     await user.click(screen.getByLabelText('Select issue #108 for bundle'));
     await waitFor(() => expect(textOf('Composed prompt')).toContain('Detail only: dock the command preview.'));
     const text = textOf('Composed prompt');
@@ -121,7 +121,7 @@ describe('IssueStudio details and filters', () => {
 
   it('keeps the summary when the detail describes another issue', async () => {
     const user = renderLive({detail: () => detailFrame(104)}).user;
-    await screen.findByText('CodeRabbit combined prompt');
+    await screen.findByText('Combined coding plan');
     await user.click(screen.getByRole('button', {name: /Add Issue-to-Prompt Studio/}));
     await screen.findByText(/Issue detail unavailable/);
     const text = textOf('Composed prompt');
@@ -143,7 +143,7 @@ describe('IssueStudio details and filters', () => {
     ['Filter by label', 'studio']
   ])('filters the ledger with %s = %s and keeps the bundle', async (control, value) => {
     const user = renderLive().user;
-    await screen.findByText('CodeRabbit combined prompt');
+    await screen.findByText('Combined coding plan');
     const field = screen.getByLabelText(control);
     await (field instanceof HTMLSelectElement ? user.selectOptions(field, value) : user.type(field, value));
     expect(screen.queryByLabelText('Select issue #104 for bundle')).toBeNull();
@@ -153,7 +153,7 @@ describe('IssueStudio details and filters', () => {
 
   it('says when no issue matches the search', async () => {
     const user = renderLive().user;
-    await screen.findByText('CodeRabbit combined prompt');
+    await screen.findByText('Combined coding plan');
     await user.type(screen.getByLabelText('Search issues'), 'absent');
     expect(screen.getByText('No matching issues')).toBeTruthy();
   });
@@ -181,7 +181,7 @@ describe('IssueStudio manual edits', () => {
     const {user} = await editFirstIssue();
     await user.click(screen.getByLabelText('python'));
     await user.click(screen.getByRole('button', {name: 'Refresh data'}));
-    await screen.findByText('CodeRabbit combined prompt');
+    await screen.findByText('Combined coding plan');
     await expectEdits();
     expect(screen.getByLabelText<HTMLInputElement>('python').checked).toBe(true);
     expect(textOf('Composed prompt')).toContain('python-router');
@@ -193,7 +193,7 @@ describe('IssueStudio manual edits', () => {
     expect(textOf('Composed prompt')).not.toContain('My note.');
     expect(textOf('Branch')).not.toBe('my-branch');
     view.rerender(<StudioPage isDemo={false} />);
-    await screen.findByText('CodeRabbit combined prompt');
+    await screen.findByText('Combined coding plan');
     await expectEdits();
   });
 

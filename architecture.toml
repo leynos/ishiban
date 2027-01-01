@@ -568,18 +568,37 @@ allowed = [
 ]
 
 [[tool.hecate.groups]]
+name = "studio_responses"
+prefixes = ["ishiban.studio_responses"]
+allowed = ["studio_responses", "studio_providers", "policy", "github_facts", "storage"]
+
+[[tool.hecate.groups]]
+name = "studio_pr_catalogue"
+prefixes = ["ishiban.studio_open_prs"]
+allowed = [
+  "studio_pr_catalogue",
+  "studio_responses",
+  "studio_providers",
+  "github",
+  "ports",
+  "cache_clock",
+  "messages",
+]
+
+[[tool.hecate.groups]]
 name = "studio"
 prefixes = [
   "ishiban.studio_execplan",
   "ishiban.studio_flights",
   "ishiban.studio_recovery",
-  "ishiban.studio_responses",
   "ishiban.studio_service",
 ]
 allowed = [
   "studio",
   "studio_config",
   "studio_providers",
+  "studio_pr_catalogue",
+  "studio_responses",
   "studio_payloads",
   "roadmap_service",
   "roadmap_export",
@@ -605,6 +624,7 @@ prefixes = [
 ]
 allowed = [
   "studio_http",
+  "studio_responses",
   "shared_views",
   "studio",
   "studio_providers",
@@ -798,6 +818,8 @@ prefixes = [
   "ishiban.mcp_composer_command",
   "ishiban.mcp_composer",
   "ishiban.mcp_composer_prompts",
+  "ishiban.mcp_composer_roadmap",
+  "ishiban.issue_codex_composer",
   "ishiban.mcp_studio_prompts",
   "ishiban.mcp_composer_support",
   "ishiban.mcp_sessions",
@@ -811,7 +833,7 @@ allowed = [
   "mcp_tools", "operation_contract", "shared_views", "annotations", "codec",
   "github_facts", "ports", "roadmap_service", "export", "roadmap_picker",
   "policy", "facts", "domain", "storage", "presentation", "reads",
-  "activity_resolution", "integration", "log_facts", "messages", "studio",
+  "activity_resolution", "integration", "log_facts", "messages", "studio", "studio_responses",
   "studio_providers", "roadmap_facts", "prompt_rendering", "prompt_bank",
   "templates", "tasks", "diagnostics",
 ]

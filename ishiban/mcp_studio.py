@@ -9,12 +9,13 @@ import typing as typ
 from http import HTTPStatus
 
 from ishiban.mcp_contract import Tool, ToolError
-from ishiban.mcp_studio_inputs import required_string
+from ishiban.mcp_studio_inputs import plan_number, positive_integer, required_string
 from ishiban.mcp_studio_prompts import prompt_tools
 from ishiban.mcp_studio_schemas import (
     STUDIO_ISSUE_DETAIL_SCHEMA,
     STUDIO_ISSUES_SCHEMA,
     STUDIO_LODY_CATALOGUES_SCHEMA,
+    STUDIO_OPEN_PULL_REQUESTS_SCHEMA,
     STUDIO_PLAN_SCHEMA,
     STUDIO_REPOSITORIES_SCHEMA,
     STUDIO_ROADMAP_SCHEMA,
@@ -74,6 +75,13 @@ def studio_tools(
             "Read one visible issue with its comments and extracted review prompt.",
             STUDIO_ISSUE_DETAIL_SCHEMA,
             lambda args: _issue_detail(studio, args),
+            writes=True,
+        ),
+        Tool(
+            "studio_open_pull_requests",
+            "List fresh open same-repository PR heads that can be used as a base.",
+            STUDIO_OPEN_PULL_REQUESTS_SCHEMA,
+            lambda args: _open_pull_requests(studio, args),
             writes=True,
         ),
         Tool(
@@ -163,10 +171,29 @@ async def _issue_detail(
         Issue detail payload with the application result.
     """
     repository = required_string(args, "repo")
-    number = _positive_integer(args, "number")
+    number = positive_integer(args, "number")
     refresh = _refresh_requested(args)
     response = await _studio_call(
         lambda: studio.get_issue_detail(repository, number, force_refresh=refresh)
+    )
+    return _studio_frame(response)
+
+
+async def _open_pull_requests(
+    studio: StudioService, args: dict[str, object]
+) -> dict[str, object]:
+    """Read the same dated prerequisite catalogue as Issue-to-Prompt.
+
+    Returns
+    -------
+    dict
+        Open PR heads, freshness, truncation and result state.
+    """
+    repository = required_string(args, "repo")
+    response = await _studio_call(
+        lambda: studio.get_open_pull_requests(
+            repository, force_refresh=_refresh_requested(args)
+        )
     )
     return _studio_frame(response)
 
@@ -239,7 +266,7 @@ async def _plan(studio: StudioService, args: dict[str, object]) -> dict[str, obj
         Plan payload with the application result.
     """
     repository = required_string(args, "repo")
-    plan = _plan_number(required_string(args, "plan"))
+    plan = plan_number(required_string(args, "plan"))
     response = await _studio_call(lambda: studio.get_execplan(repository, plan))
     return _studio_frame(response)
 
@@ -300,28 +327,6 @@ def _revision(value: object) -> RoadmapRevision:
     return revision
 
 
-def _plan_number(value: str) -> str:
-    """Validate one dotted ExecPlan task selector.
-
-    Returns
-    -------
-    str
-        The validated task number.
-
-    Raises
-    ------
-    ToolError
-        If the selector is not a supported dotted task number.
-    """
-    try:
-        plan, _ = parse_roadmap_selectors(value)
-    except ValueError as error:
-        raise ToolError(HTTPStatus.BAD_REQUEST, str(error)) from error
-    if plan is None:
-        raise ToolError(HTTPStatus.BAD_REQUEST, "Invalid task number.")
-    return plan
-
-
 def _optional_string(args: dict[str, object], name: str) -> str | None:
     """Read an optional string field from an MCP request.
 
@@ -359,24 +364,3 @@ def _refresh_requested(args: dict[str, object]) -> bool:
             return refresh
         case _:
             raise ToolError(HTTPStatus.BAD_REQUEST, "'refresh' must be a boolean.")
-
-
-def _positive_integer(args: dict[str, object], name: str) -> int:
-    """Read a positive issue number while excluding booleans.
-
-    Returns
-    -------
-    int
-        The supplied positive number.
-
-    Raises
-    ------
-    ToolError
-        If the value is absent, non-integer or less than one.
-    """
-    value = args.get(name)
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise ToolError(HTTPStatus.BAD_REQUEST, f"'{name}' must be a positive integer.")
-    if value < 1:
-        raise ToolError(HTTPStatus.BAD_REQUEST, f"'{name}' must be a positive integer.")
-    return value

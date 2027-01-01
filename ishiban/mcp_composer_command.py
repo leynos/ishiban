@@ -9,6 +9,7 @@ from ishiban.mcp_composer_support import (
     invalid_request_error,
     object_fields,
     optional_string,
+    shell_quote,
     string_list,
     string_value,
 )
@@ -40,20 +41,6 @@ class _WorkContext:
     branch: str | None
 
 
-def _shell_quote(value: str) -> str:
-    """Quote one literal POSIX shell argument, including apostrophes.
-
-    Returns
-    -------
-    str
-        One shell word that restores the original argument.
-
-    """
-    if "\0" in value:
-        invalid_request_error("shell argument", "cannot contain NUL.")
-    return "'" + value.replace("'", "'\\''") + "'"
-
-
 def _prompt_delimiter(prompt: str) -> str:
     """Choose a heredoc marker absent from every prompt line.
 
@@ -74,7 +61,7 @@ def _prompt_delimiter(prompt: str) -> str:
 def _push_flag(parts: list[str], name: str, value: str | None) -> None:
     """Append a quoted option only when its value is non-empty."""
     if value:
-        parts.extend((f"--{name}", _shell_quote(value)))
+        parts.extend((f"--{name}", shell_quote(value)))
 
 
 def _project(value: object) -> dict[str, object] | None:
