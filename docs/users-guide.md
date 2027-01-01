@@ -1257,6 +1257,12 @@ such check can pass the limit, and later checks then wait for up to an hour.
 Change it with `ishiban collect --optional-lody-kilobytes 50000`. Zero stops
 these checks.
 
+The automation and schedule lists are small and show background work, so they
+go first. When one is due, other checks leave it the next slot. The catalogue
+refresh waits up to 40 seconds for both lists. They still start when the
+allowance is used up, which can add about 340 kB an hour to it. Cooldowns and
+the minimum time between commands still apply, so a list can miss a refresh.
+
 The allowance never limits live observation, the session catalogue or anything
 requested from the board or MCP. Those still obey Lody's cooldowns and the
 minimum time between commands.

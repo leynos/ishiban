@@ -237,6 +237,7 @@ prefixes = [
   "ishiban.observer_ownership",
   "ishiban.lody_source",
   "ishiban.lody_traffic",
+  "ishiban.lody_turns",
 ]
 allowed = [
   "usage",

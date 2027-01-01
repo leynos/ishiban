@@ -19,6 +19,7 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/agent_evidence.py` finds agent labels in the journal and Studio's
   cache before Lody is asked.
 - `ishiban/lody_allowance.py` limits the collector's optional Lody reads.
+  `lody_turns.py` lets the automation and schedule lists take the next slot.
   `lody_traffic.py` measures what each one receives and `tcp_counters.py` reads
   the kernel's counters for it.
 - `ishiban/lody_usage.py` counts Lody commands by operation and

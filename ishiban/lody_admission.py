@@ -239,7 +239,7 @@ class Admission:
             -------
             tuple[int, float or None, bool]
                 The reservation token, or zero with the wait for a slot and
-                whether only the optional allowance caused it.
+                whether only the allowance or a waiting list caused it.
             """
             now = self.clock()
             if self.optional_limit is not None:
@@ -247,11 +247,11 @@ class Admission:
             if self.interactive:
                 state.optional_after = max(state.optional_after, now + 30)
             # Otherwise a clock that moved back would overstate the wait.
-            state.allowance.settle(now)
+            state.settle(now)
             ready = state.ready_at(lane, interactive=self.interactive)
             wait = None if ready is None else max(0.0, ready - now)
             token = state.reserve(lane, now, interactive=self.interactive)
-            return token, wait, state.is_out_of_allowance(lane, now)
+            return token, wait, state.is_declined(lane, now)
 
         token, wait, is_spent = await self.apply(claim)
         if not token:
@@ -345,7 +345,7 @@ def catalogue_key(page: object) -> str:
     return opaque(msgspec.json.encode(page).decode())
 
 
-# A quiet-session poll binds this to keep its place when the allowance is spent.
+# A quiet-session poll binds this to keep its place when it must give way.
 ON_SPENT = contextvars.ContextVar["cabc.Callable[[], None] | None"](
     "lody_allowance_spent", default=None
 )
