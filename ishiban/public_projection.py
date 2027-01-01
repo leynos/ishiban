@@ -117,6 +117,8 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
     result["isPrimarySource"] = primary
     if "providerInstance" in projection and isinstance(instance, str):
         result["providerInstance"] = public_provider_name(instance)
+    result.pop("_agentConfigId", None)
+    result.pop("_latestUserMsgId", None)
     result.pop("_enrichmentEvidenceEventId", None)
     result.pop("_messageEvidenceRevision", None)
     result["recencyState"] = recency_state(_recency_evidence(projection))

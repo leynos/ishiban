@@ -25,6 +25,7 @@ _ALLOWED = {
     | {"ishiban.session_identity", "ishiban.session_registry"},
     "cache_entries": {"collections", "typing"},
     "history_time": {"datetime", "re"},
+    "log_wording": {"ishiban.event_log", "typing"},
     "observation": _RECORDS | {"contextlib"},
     "observation_journal": {
         "ishiban.domain",

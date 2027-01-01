@@ -30,7 +30,8 @@ below are unchanged.
 
 See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary),
 the [owner read amendment](#2026-12-20-owner-read-outcomes), and the
-[roadmap summary amendment](#2026-12-27-roadmap-summary-diagnostics).
+[roadmap summary amendment](#2026-12-27-roadmap-summary-diagnostics). See also
+the [event log amendment](#2026-12-28-event-log-schema-changes).
 
 ## Date
 
@@ -701,6 +702,44 @@ Repository names, branches, paths, commits and task numbers stay out of these
 records. Counters and spans remain deferred.
 [PR #180](https://github.com/leynos/ishiban/pull/180) proposes them.
 
+### 2026-12-24: Event log indexing diagnostics
+
+The collector indexes the event log under `ishiban.collector_log`, which
+`collect` governs at INFO:
+
+- a warning when a batch fails and will be retried; and
+- an INFO record after a recovery and after the first backfill.
+
+Each record is one line. They are wrapped here:
+
+```text
+operation=event_log.index outcome=unavailable error_class=<ClassName>
+  after=<id|None> journal_id=<id|None> attempt=<n> failures=<n> retry_seconds=<s>
+operation=event_log.index outcome=<recovered|caught_up>
+  indexed_through=<id> batches=<n> failures=<n>
+```
+
+`error_class` is the validated class name from `source_failure_category`. The
+identifiers are journal row numbers. Exception text, paths, titles and session
+identities stay out of these records. Counters and spans remain deferred.
+[PR #180](https://github.com/leynos/ishiban/pull/180) proposes them.
+
+### 2026-12-25: Event log reads
+
+`ishiban.event_log_api` reports a change in whether the index can be read, and
+not each refused request:
+
+- `operation=event_log.read outcome=unavailable error_class=<ClassName>` is a
+  warning; and
+- `operation=event_log.read outcome=recovered` is an INFO record.
+
+The page reads once for each request that a person makes, and any other client
+may poll, so a record for each refusal could repeat. `serve` prints the INFO
+record only once it has its own handler, which
+[#182](https://github.com/leynos/ishiban/issues/182) adds. Until then a
+recovery is not visible, although the warning is. Counters remain deferred, as
+above.
+
 ### 2026-12-25: Uneven roadmap tables
 
 `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
@@ -717,6 +756,13 @@ When the repository reader cannot decode a non-empty stored export,
 `Roadmap summary unavailable category=malformed_export`. The picker keeps the
 fallback label for that repository and omits its totals, ready tasks, and
 graph. The warning contains neither the repository name nor the export.
+
+### 2026-12-28: Event log schema changes
+
+Before replacing an incompatible index, `ishiban.collector_log` records
+`operation=event_log.index outcome=rebuilding` at INFO. The two integers
+`old_version` and `new_version` explain why a replay began. SQLite reports zero
+for a fresh database. Opening a matching index emits no rebuild record.
 
 ## References
 

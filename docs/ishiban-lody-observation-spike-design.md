@@ -643,6 +643,14 @@ retain the visible meaning of hidden turns. The private projection and source
 payload remain complete; this response boundary does not bound private JSON,
 SQL decoding, process memory, or the byte length of individual fields.
 
+### Session chronology
+
+[ADR 0020](adrs/adr-0020-session-event-log.md) separates chronological queries
+from board snapshots and replay. The domain classifies journal transitions in
+`Observation.changes`. The `EventLog` port serves one workspace at a time. Its
+SQLite adapter folds rows independently of the API, which reads only the index.
+The observation stream and catalogue remain read-only.
+
 ### State directory and database location
 
 Both CLI commands resolve one shared state directory rather than a

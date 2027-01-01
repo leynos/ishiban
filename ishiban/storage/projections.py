@@ -258,17 +258,35 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
-    if existing is not None and existing.get("lastMessageAt") != entry.last_message_at:
+    if entry.agent_config_id:
+        projection["_agentConfigId"] = entry.agent_config_id
+    if entry.latest_user_msg_id:
+        projection["_latestUserMsgId"] = entry.latest_user_msg_id
+    if existing is not None:
+        projection.update(_message_evidence(existing, entry.last_message_at))
+    return projection
+
+
+def _message_evidence(
+    existing: SessionProjection, message_at: float | None
+) -> SessionProjection:
+    """Advance the evidence that a different latest message makes stale.
+
+    Returns
+    -------
+    SessionProjection
+        Only the fields to change, which is none for the same message.
+    """
+    changes: SessionProjection = {}
+    if existing.get("lastMessageAt") != message_at:
         revision = evidence.projection_message_revision(existing) + 1
-        projection[evidence.MESSAGE_EVIDENCE_REVISION_KEY] = revision
-    if existing is None:
-        return projection
+        changes[evidence.MESSAGE_EVIDENCE_REVISION_KEY] = revision
     if (
         existing.get("recencyChecked") is True
-        and existing.get("recencyCheckedMessageAt") != entry.last_message_at
+        and existing.get("recencyCheckedMessageAt") != message_at
     ):
-        projection["recencyChecked"] = False
-    return projection
+        changes["recencyChecked"] = False
+    return changes
 
 
 def _persisted_pr_target(projection: SessionProjection) -> RetainedPrTarget | None:

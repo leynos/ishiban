@@ -696,6 +696,7 @@ dependencies = [
     { name = "msgspec" },
     { name = "pyyaml" },
     { name = "sqlalchemy", extra = ["asyncio"] },
+    { name = "sqlitefts" },
     { name = "uvicorn" },
 ]
 
@@ -735,6 +736,7 @@ requires-dist = [
     { name = "msgspec", specifier = ">=0.22.0" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2,<3" },
+    { name = "sqlitefts", specifier = ">=1.0.1,<2" },
     { name = "uvicorn", specifier = ">=0.54.0" },
 ]
 
@@ -1484,6 +1486,18 @@ wheels = [
 [package.optional-dependencies]
 asyncio = [
     { name = "greenlet" },
+]
+
+[[package]]
+name = "sqlitefts"
+version = "1.0.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "cffi" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cb/31/16dddfbbbb79017202a025d3e0c18dbbdeef9c91b3ea350ddcb56afff408/sqlitefts-1.0.1.tar.gz", hash = "sha256:056a513ba11bec060ab38a7b30186a2940653bfca83bdd291b212639815c7f3c", size = 16539, upload-time = "2025-10-18T17:49:20.136Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/aa/3033d5464b309373ce63645f423c940c6dc026cfc38ae18e81836714d196/sqlitefts-1.0.1-py2.py3-none-any.whl", hash = "sha256:4c31add996627753e6da604c18f5720189ac5404c3fbcdb22ffbdc7838f35a14", size = 14067, upload-time = "2025-10-18T17:49:19.238Z" },
 ]
 
 [[package]]
