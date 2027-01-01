@@ -106,11 +106,25 @@ function validateOrder(entries: readonly Row[], before: number) {
   }
 }
 
+/** Describe only what the committed checkpoint proves about this workspace. */
+function emptyNotice(page: typeof Page.Type, params: string) {
+  if (page.indexedThrough === 0) {
+    return (
+      `No journal entries indexed for ${page.workspaceId}. ` +
+      'Checkpoint 0 cannot distinguish an empty journal from pending indexing.'
+    );
+  }
+  const scope = `for ${page.workspaceId} through journal entry ${page.indexedThrough}.`;
+  return params
+    ? `No matching events ${scope} Clear filters to see all recorded events.`
+    : `No events recorded ${scope}`;
+}
+
 /** Announce read outcomes without exposing request details. */
-function message(status: 'ready' | 'loading' | 'failed', count: number) {
+function message(status: 'ready' | 'loading' | 'failed', count: number, empty: string) {
   const notices = {failed: 'Log unavailable. Check the collector and try again.', loading: 'Loading events…'};
   if (status !== 'ready') return notices[status];
-  if (count === 0) return 'No matching events.';
+  if (count === 0) return empty;
   return `${count} events loaded · newest first`;
 }
 
@@ -154,6 +168,7 @@ function useLog(workspace: string | undefined) {
   const scope = useRef(workspace);
   const [request, setRequest] = useState<Request>({params: '', before: null});
   const [choices, setChoices] = useState<Pick<typeof Page.Type, 'repositories' | 'configs'>>();
+  const [empty, setEmpty] = useState('');
   const [rows, setRows] = useState<readonly Row[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
@@ -164,7 +179,10 @@ function useLog(workspace: string | undefined) {
       if (controller.signal.aborted) return;
       validate(page, scope.current, request.before);
       scope.current = page.workspaceId;
-      if (request.before === null) setChoices({repositories: page.repositories ?? [], configs: page.configs ?? []});
+      if (request.before === null) {
+        setChoices({repositories: page.repositories ?? [], configs: page.configs ?? []});
+        setEmpty(emptyNotice(page, request.params));
+      }
       setRows((previous) => [...previous, ...page.entries].slice(-retainedRows));
       setNext(page.next);
       setStatus('ready');
@@ -188,7 +206,7 @@ function useLog(workspace: string | undefined) {
     setStatus('loading');
     setRequest({...request, before: next});
   }
-  return {choices, rows, next, status, search, loadOlder};
+  return {choices, rows, next, status, search, loadOlder, empty};
 }
 
 /** Send only the filters that hold text. */
@@ -244,12 +262,12 @@ function LogFilters({choices, search}: Pick<ReturnType<typeof useLog>, 'choices'
 
 /** Show the loaded events, their status and the next page. */
 function LiveLog({workspace}: Pick<Props, 'workspace'>) {
-  const {choices, rows, next, status, search, loadOlder} = useLog(workspace);
+  const {choices, rows, next, status, search, loadOlder, empty} = useLog(workspace);
   return (
     <>
       <LogFilters choices={choices} search={search} />
       <p role="status" className="mb-2">
-        {message(status, rows.length)}
+        {message(status, rows.length, empty)}
       </p>
       {rows.length > 0 && <Timeline rows={rows} />}
       {next !== null && (

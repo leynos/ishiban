@@ -1549,6 +1549,13 @@ configuration, or search titles, session IDs and details.
 the newest rows leave the list. Choose **Refresh log** to return to the latest
 matching events.
 
+When the log returns no events, it names the workspace and shows how far
+indexing has progressed. At checkpoint 0, the same notice appears with or
+without filters because the reader cannot distinguish an empty journal from
+pending indexing. Above 0, the page shows the last journal entry indexed even
+when no events match the filters. Choose **Clear** to remove the filters or
+**Refresh log** to read the index again.
+
 `ishiban collect` builds the index in the background, with or without GitHub.
 The first run indexes the existing journal in batches, so early results can be
 partial. The page still works while the collector or Lody is stopped. If it

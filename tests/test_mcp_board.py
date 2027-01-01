@@ -208,3 +208,26 @@ def test_command_parent_scope() -> None:
     ]:
         with pytest.raises(ToolError):
             command_arguments(args, {**board, "sessions": [{**row, **change}]})
+
+
+@pytest.mark.asyncio
+async def test_reopened_event_log(tmp_path: pathlib.Path) -> None:
+    """Read a committed page through both adapters after the writer closes."""
+    async with opened_store(tmp_path) as writer:
+        await ingest_creations(writer, await writer.begin_generation(), 1)
+        await writer.log.writer.collect_batch()
+        checkpoint = writer.log.writer.indexed_through
+    async with (
+        opened_store(tmp_path) as store,
+        served(create_app(store).with_mcp()) as origin,
+        client_at(origin, asyncio.Event()) as client,
+        httpx2.AsyncClient(base_url=origin) as web,
+    ):
+        result = await client.call_tool("event_log", {})
+        page = (await web.get("/api/v1/event-log")).json()
+        assert result.structuredContent == page, "The two readers share a snapshot."
+        assert page["workspaceId"] == "w1", "Use the reopened workspace."
+        assert page["indexedThrough"] == checkpoint, "Keep committed progress."
+        assert [row["kind"] for row in page["entries"]] == ["create"], (
+            "The initial unfiltered page includes the observed creation."
+        )
