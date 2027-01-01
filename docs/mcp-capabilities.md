@@ -128,6 +128,12 @@ URIs stable until a documented replacement, migration example and removal
 window have been reviewed. A breaking change needs a new matrix version and
 tests for the transition. Clients should rediscover tools after reconnecting.
 
+## Collector ownership
+
+Refusing a second collector for one workspace happens while `ishiban collect`
+starts. It changes no operation, field or read, so no tool reports it. The
+command explains the refusal in the terminal.
+
 ## Session ownership
 
 Use the durable public session ID even when two providers report the same

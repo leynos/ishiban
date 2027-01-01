@@ -7,6 +7,7 @@ import functools
 import typing as typ
 from unittest import mock
 
+import cyclopts
 import pytest
 import sqlalchemy as sa
 from studio_support import stub_lody_catalogues, studio_transport
@@ -17,6 +18,7 @@ from ishiban.collector import Collector
 from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import CollectorOptions, collector_lock
 from ishiban.event_log import LogQuery, LogUnavailableError
+from ishiban.lody_admission import DeferredError
 from ishiban.observation import CataloguePage
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import RemoteCacheStore
@@ -293,3 +295,32 @@ async def test_a_broken_index_never_stops_observation(tmp_path: pathlib.Path) ->
     assert "turn.started" in {event["eventType"] for event in events}, (
         "The journal must hold the event observed during the failure."
     )
+
+
+@pytest.mark.parametrize(
+    ("wait", "ending"),
+    [
+        (200.4, "observe the workspace. If not, try again in 201 seconds."),
+        (None, "observe the workspace."),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_deferred_first_start_explains_itself(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait: float | None,
+    ending: str,
+) -> None:
+    """Give the cause, and a delay only when waiting is known to help."""
+    refuse = mock.AsyncMock(side_effect=DeferredError("Recently checked.", wait))
+    monkeypatch.setattr(cli.LodySource, "discover", refuse)
+    with pytest.raises(cyclopts.ValidationError) as refused:
+        await cli.collect(
+            directories=cli.CommandDirectories(state_directory=tmp_path / "state"),
+            github=False,
+        )
+    message = str(refused.value)
+    assert "Recently checked. Another collector may already" in message, (
+        "Name the known cause and the likely one."
+    )
+    assert message.rstrip().endswith(ending), "Promise nothing without an estimate."

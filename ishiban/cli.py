@@ -180,12 +180,8 @@ async def _discover_workspace(
     Returns
     -------
     tuple
-        Matching markers allow restart during a deferred scan.
-
-    Raises
-    ------
-    DeferredError
-        When discovery is deferred without a matching saved identity.
+        Matching markers allow restart during a deferred scan. Without one, a
+        deferred scan ends the command with an explanation.
     """
     identity = workspace_identity.saved_collector_identity(
         saved, workspace, explicit, has_peers=has_peers
@@ -194,9 +190,9 @@ async def _discover_workspace(
         return WorkspaceIdentity(identity, workspace), None
     try:
         page = await LodySource(workspace).discover()
-    except DeferredError:
+    except DeferredError as error:
         if saved is None or saved.selector != workspace:
-            raise
+            workspace_console.reject_deferred(workspace, error)
         return saved, None
     return WorkspaceIdentity(page.workspace_id, workspace), page
 
@@ -212,20 +208,20 @@ async def _prepared_store(
     Yields
     ------
     Store or WorkspaceConflict
-        For example, a foreign workspace yields a conflict without opening
-        a database. An accepted workspace stays open until collection ends.
+        A conflict opens nothing. An accepted store stays owned until the end.
     """
     decision = workspace_identity.decide_workspace(saved, requested)
     if isinstance(decision, WorkspaceConflict):
         yield decision
         return
-    store = Store(database_url(directory), requested.workspace_id)
-    try:
-        await store.initialize()
-        workspace_state.publish_workspace_config(directory, decision)
-        yield store
-    finally:
-        await store.close()
+    with workspace_console.sole_observer(directory, requested.workspace_id):
+        store = Store(database_url(directory), requested.workspace_id)
+        try:
+            await store.initialize()
+            workspace_state.publish_workspace_config(directory, decision)
+            yield store
+        finally:
+            await store.close()
 
 
 async def collect_workspace(

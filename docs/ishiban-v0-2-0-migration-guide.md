@@ -232,6 +232,15 @@ seconds and pause together after a rate limit. No configuration is needed.
 
 See [Checks on quiet sessions](users-guide.md#checks-on-quiet-sessions).
 
+## One collector for each workspace
+
+Only one collector for each user and computer can now observe a workspace. A
+second one stops with a message that names the first, even with its own
+`--state-directory`. Stop scripts that start a second collector for the same
+workspace, and serve the first collector's state directory instead. Collectors
+with a different `XDG_STATE_HOME` cannot see each other. See
+[one collector for each workspace](users-guide.md#one-collector-for-each-workspace).
+
 ## Shared header and Sessions page
 
 Every page now has the same shared header. It carries the **Ishiban** brand,

@@ -139,6 +139,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/observer_backoff.py",
     "ishiban/observer_diagnostics.py",
     "ishiban/observer_generation.py",
+    "ishiban/observer_ownership.py",
     "ishiban/pr_identity.py",
     "ishiban/primary_pr.py",
     "ishiban/protocol.py",

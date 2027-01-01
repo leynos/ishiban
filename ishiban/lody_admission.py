@@ -183,23 +183,23 @@ class Admission:
             When another worker recently claimed the cache read.
         """
 
-        def claim(state: Budget) -> bool:
+        def claim(state: Budget) -> float:
             """Claim one five-minute interval across healthy generations.
 
             Returns
             -------
-            bool
-                True for the first process to claim the interval.
+            float
+                Zero for the first process, or the seconds that others wait.
             """
             now = self.clock()
             if state.offline_after > now:
-                return False
+                return state.offline_after - now
             state.offline_after = now + 300
-            return True
+            return 0
 
-        if not await self.apply(claim):
+        if wait := await self.apply(claim):
             message = "Offline catalogue recently checked."
-            raise DeferredError(message)
+            raise DeferredError(message, wait)
 
     async def wait_for_attachment(self) -> None:
         """Keep startup discovery from forcing a spurious observer failure."""

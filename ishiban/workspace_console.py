@@ -4,15 +4,20 @@ A conflict becomes a Cyclopts error. Only a published workspace announces
 readiness.
 """
 
+import contextlib
+import math
 import typing as typ
 
 import cyclopts
 
 from ishiban import workspace_state
+from ishiban.observer_ownership import ObserverHeldError, observer_ownership
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
+    from ishiban.lody_admission import DeferredError
     from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
 
 
@@ -72,6 +77,60 @@ def reject_conflict(
     raise cyclopts.ValidationError(
         exception_message=message, command_chain=("collect",)
     )
+
+
+def reject_deferred(workspace: str, error: DeferredError) -> typ.NoReturn:
+    """Explain a first start that cannot yet identify its workspace.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        For example, a collector in a new directory started just after another.
+    """
+    wait = error.retry_after
+    # Without an estimate, waiting may not help, so only the cause is stated.
+    retry = "" if wait is None else f" If not, try again in {math.ceil(wait)} seconds."
+    message = (
+        f"Cannot identify workspace {workspace!r}. {error} Another collector may "
+        f"already observe the workspace.{retry}"
+    )
+    raise cyclopts.ValidationError(
+        exception_message=message, command_chain=("collect",)
+    ) from error
+
+
+@contextlib.contextmanager
+def sole_observer(directory: pathlib.Path, workspace_id: str) -> cabc.Iterator[None]:
+    """Hold the workspace, or explain which collector already observes it.
+
+    Yields
+    ------
+    None
+        Ownership lasts across every reconnection in the block.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If another local collector holds the workspace.
+    """
+    try:
+        with observer_ownership(workspace_id, directory):
+            yield
+    except ObserverHeldError as error:
+        holder = error.holder
+        where = (
+            f" It is process {holder.pid} and uses {holder.state_directory}."
+            if holder is not None
+            else ""
+        )
+        message = (
+            f"Another collector already observes workspace {workspace_id}.{where} "
+            "It continues unchanged. Serve its state directory, or stop it before "
+            "you start this one."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("collect",)
+        ) from error
 
 
 def announce_ready(*, has_catalogue: bool) -> None:
