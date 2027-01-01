@@ -165,10 +165,34 @@ def _decode_envelope(data: bytes) -> Envelope:
         message = "Observer record exceeds the one-megabyte limit."
         raise ProtocolError(message)
     try:
-        return msgspec.json.decode(data, type=Envelope)
+        try:
+            return msgspec.json.decode(data, type=Envelope)
+        except msgspec.ValidationError:
+            return msgspec.convert(_with_inner_identity(data), type=Envelope)
     except msgspec.DecodeError as error:
         message = "Observer record is not a valid v1 envelope."
         raise ProtocolError(message) from error
+
+
+def _with_inner_identity(data: bytes) -> object:
+    """Name the inner session after the record when Lody leaves its ID out.
+
+    Lody 0.126.0 sends some changes without it. An ID that is present stays as
+    it is, so a contradiction is still rejected.
+
+    Returns
+    -------
+    object
+        The decoded record, for the same envelope checks as any other.
+    """
+    record = msgspec.json.decode(data)
+    match record:
+        case {"sessionId": str() as identity, "session": {**session}} if (
+            "sessionId" not in session
+        ):
+            return record | {"session": session | {"sessionId": identity}}
+        case _:
+            return record
 
 
 def _validate_identity(
