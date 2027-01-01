@@ -8,6 +8,10 @@ reference material.
 - [Session execution and placement](session-execution-design.md) proposes
   separate authority for future workload creation and control.
 
+- [Prometheus metrics proposal](rfcs/rfc-0001-prometheus-metrics.md) proposes
+  opt-in, bounded metrics that a local Prometheus server can read. It is not
+  yet accepted.
+
 - [Observation and board boundaries](adrs/adr-0018-observation-and-board-boundaries.md)
   defines ownership, source evidence and dependency direction.
 
