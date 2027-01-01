@@ -10,7 +10,11 @@ import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
 from simulated_github import simulated_app, simulated_transport
 
-from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
+from ishiban.github_pr import (
+    BATCH_CONCURRENCY,
+    PullRequestLookupResult,
+    read_pull_requests,
+)
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -235,14 +239,15 @@ def _then_partial_failure(scenario_ctx: _ScenarioContext, failure: str) -> None:
     assert lookup.failure == failure, "The failure category must be preserved."
 
 
-@then("the simulator records one successful request and one rate-limit refusal")
+@then("no batch starts after the refused ones")
 def _then_only_requests_through_refusal_are_seen(
     scenario_ctx: _ScenarioContext,
 ) -> None:
-    """Show there is no third GraphQL request after the refused batch."""
-    assert scenario_ctx.request_statuses == [200, 429], (
-        "Only the successful first and refused second batch may reach GitHub."
-    )
+    """Only batches that were already running may reach GitHub after a refusal."""
+    first, *later = scenario_ctx.request_statuses
+    assert first == 200, "The first batch succeeds."
+    assert set(later) == {429}, "GitHub refuses every later batch."
+    assert len(later) <= BATCH_CONCURRENCY, "The last three batches never start."
 
 
 @then("no diagnostic warning contains tokens, keys, or repository URLs")

@@ -235,7 +235,7 @@
     'ishiban/github_app_transport.py': 17425503460562096463,
     'ishiban/github_branch_prs.py': 11151479254524682781,
     'ishiban/github_facts.py': 11843642127697593669,
-    'ishiban/github_pr.py': 15619104601446612514,
+    'ishiban/github_pr.py': 18401944348562289836,
     'ishiban/github_query.py': 17845043886895489737,
     'ishiban/github_reviews.py': 9844043942704099477,
     'ishiban/github_translation.py': 18345043872281435313,

@@ -16,9 +16,9 @@ Feature: GitHub App installation transport for pull-request lookups
 
   Scenario: Rate-limited batch keeps earlier facts and stops later requests
     Given a configured GitHub App installed only for owner "leynos"
-    And 81 pull requests exist for owner "leynos"
+    And 281 pull requests exist for owner "leynos"
     And the simulator rate limits after one successful PR batch
     When Ishiban reads pull-request metadata for these requests
     Then pull-request facts from the first batch are returned
     And the lookup is partial with failure "rate_limited"
-    And the simulator records one successful request and one rate-limit refusal
+    And no batch starts after the refused ones

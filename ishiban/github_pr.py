@@ -7,6 +7,7 @@ translation and default-branch resolution live in their own units; this module
 owns orchestration and the bounded diagnostic policy.
 """
 
+import asyncio
 import collections.abc as cabc
 import dataclasses as dc
 import typing as typ
@@ -26,6 +27,7 @@ from ishiban.github_translation import (
 from ishiban.github_transport import GitHubResult
 from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
+from ishiban.task_ownership import run_bounded_workers
 
 type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int]]]
 
@@ -38,7 +40,13 @@ __all__ = [
 ]
 
 LOGGER = diagnostics.get_logger(__name__)
-_RECOVERABLE_FAILURES = frozenset({
+# GitHub advises few concurrent requests. Four read 1,000 pull requests in about
+# a third of the time, and leave most of its limit of 100 to other clients.
+BATCH_CONCURRENCY = 4
+# Leave part of the collector's 120-second refresh for its other work.
+LOOKUP_SECONDS = 80.0
+_LOGGED_FAILURES = frozenset({
+    "rate_limited",
     "auth",
     "not_installed",
     "http",
@@ -82,42 +90,33 @@ def unconfigured_transport(*_args: object, **_options: object) -> typ.NoReturn:
     raise GitHubAppAuthError(message)
 
 
-async def read_pull_requests(
-    urls: list[str],
-    *,
-    transport: GitHubTransport,
-    default_branches: DefaultBranchCache | None = None,
-) -> PullRequestLookupResult:
-    """Read associated PR facts in batches of at most forty GraphQL fields.
+@dc.dataclass(slots=True)
+class _Lookup:
+    """Hold what the batches of one lookup have found so far."""
 
-    For example, inaccessible PRs are omitted so callers preserve an explicit
-    unknown classification rather than inventing a title or draft status. A
-    partial result retains facts from successful fields and batches. A rate
-    limit stops this lookup after the current batch. When
-    ``default_branches`` is supplied, cached repositories omit
-    ``defaultBranchRef`` from subsequent queries until their entry expires.
+    transport: GitHubTransport
+    default_branches: DefaultBranchCache | None
+    known_defaults: dict[str, str]
+    finished: dict[int, PullRequestLookupResult] = dc.field(default_factory=dict)
+    is_refused: bool = False
 
-    Returns
-    -------
-    PullRequestLookupResult
-        Available facts and whether any requested fact could not be refreshed.
-    """
-    results: dict[str, PullRequest] = {}
-    stack: dict[str, GitHubStackFacts] = {}
-    snapshot = _cache_snapshot(default_branches)
-    discovered_defaults: dict[str, str] = {}
-    failure_categories: set[str] = set()
-    failure: str | None = None
-    is_partial = False
-    for batch in _valid_batches(urls):
+    async def read(self, item: tuple[int, list[str]]) -> None:
+        """Read one batch, unless GitHub has refused an earlier request."""
+        if self.is_refused:
+            return
+        index, batch = item
+        # A batch that runs beside this one cannot change what it asked for.
+        known = dict(self.known_defaults)
         try:
-            context = _LookupContext(
-                default_branches=default_branches,
-                query_defaults={**snapshot, **discovered_defaults},
-                known_defaults={**snapshot, **discovered_defaults},
-                transport=transport,
+            lookup = await _read_pr_batch(
+                batch,
+                _LookupContext(
+                    default_branches=self.default_branches,
+                    query_defaults=known,
+                    known_defaults=known,
+                    transport=self.transport,
+                ),
             )
-            lookup = await _read_pr_batch(batch, context)
         except (
             OSError,
             TimeoutError,
@@ -128,27 +127,118 @@ async def read_pull_requests(
             lookup = PullRequestLookupResult(
                 records={}, is_partial=True, failure=failure_category(error)
             )
-        results.update(lookup.records)
-        stack.update(lookup.stack or {})
-        discovered_defaults.update(lookup.default_branches or {})
-        is_partial |= lookup.is_partial
-        if lookup.failure == "rate_limited":
-            # Preserve aliases from the refused response before stopping.
-            failure_categories.add(lookup.failure)
-            failure = lookup.failure
-            is_partial = True
-            break
-        if lookup.failure in _RECOVERABLE_FAILURES:
-            failure_categories.add(lookup.failure)
-            failure = failure or lookup.failure
-    _log_lookup_outcome(failure_categories, is_partial=is_partial)
-    return PullRequestLookupResult(
-        records=results,
-        is_partial=is_partial,
-        stack=stack,
-        default_branches=discovered_defaults,
-        failure=failure,
-    )
+        self.finished[index] = lookup
+        self.is_refused |= lookup.failure == "rate_limited"
+        for repository, name in (lookup.default_branches or {}).items():
+            self.known_defaults.setdefault(repository, name)
+
+    def merge(self, count: int) -> tuple[PullRequestLookupResult, set[str]]:
+        """Combine ``count`` batches in input order, whichever finished first.
+
+        Returns
+        -------
+        tuple
+            The combined result, and each failure category for the log.
+        """
+        finished = [self.finished[index] for index in sorted(self.finished)]
+        has_gap = len(finished) < count
+        failures = self._failures(finished, has_gap=has_gap)
+        records = _combined(lookup.records for lookup in finished)
+        # A batch may omit a default branch that one beside it has found.
+        _apply_cached_defaults(
+            records,
+            self.known_defaults,
+            _LookupContext(self.transport, known_defaults=self.known_defaults),
+        )
+        result = PullRequestLookupResult(
+            records=records,
+            is_partial=has_gap or any(lookup.is_partial for lookup in finished),
+            stack=_combined(lookup.stack for lookup in finished),
+            # Keep the first name found, as the later queries would have.
+            default_branches=_combined(
+                lookup.default_branches for lookup in reversed(finished)
+            ),
+            failure=next(iter(failures), None),
+        )
+        return result, set(failures)
+
+    def _failures(
+        self, finished: list[PullRequestLookupResult], *, has_gap: bool
+    ) -> list[str]:
+        """List the logged failure categories, with the one to report first.
+
+        Returns
+        -------
+        list of str
+            For example, ``["rate_limited", "http"]``, in which a refusal
+            comes before an earlier batch's failure.
+        """
+        found = [lookup.failure for lookup in finished if lookup.failure]
+        logged = [category for category in found if category in _LOGGED_FAILURES]
+        if self.is_refused:
+            return ["rate_limited", *logged]
+        # Only a refusal or the deadline leaves a batch unfinished.
+        return [*logged, "deadline"] if has_gap else logged
+
+
+def _combined[Value](
+    parts: cabc.Iterable[dict[str, Value] | None],
+) -> dict[str, Value]:
+    """Join the facts of several batches, where a later one wins.
+
+    Returns
+    -------
+    dict
+        For example, ``{"a": 1}``, ``None`` and ``{"b": 2}`` give both keys.
+    """
+    return {key: value for part in parts if part for key, value in part.items()}
+
+
+async def read_pull_requests(
+    urls: list[str],
+    *,
+    transport: GitHubTransport,
+    default_branches: DefaultBranchCache | None = None,
+    limit_seconds: float = LOOKUP_SECONDS,
+) -> PullRequestLookupResult:
+    """Read associated PR facts in batches of at most forty GraphQL fields.
+
+    The first batch runs alone. It finds most default branches, and a GitHub
+    that refuses requests is asked only once. The others then run at most
+    ``BATCH_CONCURRENCY`` at a time. For example, inaccessible PRs are omitted
+    so callers preserve an explicit unknown classification rather than
+    inventing a title or draft status.
+
+    A partial result retains facts from successful fields and batches. After a
+    rate limit no further batch starts, but those already running may finish.
+    When ``limit_seconds`` expires, unfinished batches are cancelled. When
+    ``default_branches`` is supplied, cached repositories omit
+    ``defaultBranchRef`` from subsequent queries until their entry expires.
+
+    Returns
+    -------
+    PullRequestLookupResult
+        Available facts and whether any requested fact could not be refreshed.
+
+    Raises
+    ------
+    TimeoutError
+        If a deadline of the caller, rather than this one, expires.
+    """
+    batches = list(enumerate(_valid_batches(urls)))
+    lookup = _Lookup(transport, default_branches, _cache_snapshot(default_branches))
+    try:
+        async with asyncio.timeout(limit_seconds) as deadline:
+            for group in (batches[:1], batches[1:]):
+                await run_bounded_workers(
+                    group, lookup.read, concurrency=BATCH_CONCURRENCY
+                )
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+    result, failures = lookup.merge(len(batches))
+    _log_lookup_outcome(failures, is_partial=result.is_partial)
+    return result
 
 
 def _cache_snapshot(default_branches: DefaultBranchCache | None) -> dict[str, str]:
