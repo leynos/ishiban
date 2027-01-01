@@ -160,10 +160,10 @@ class Budget(msgspec.Struct):
         bool
             True while only the spacing or a running command is in the way.
         """
-        self.settle(now)
         self.claims.pop(lane.name, None)
         held = self._held_until(lane, interactive=False)
-        if held is None or held > now or self.allowance.limit <= 0:
+        is_due = held is not None and held <= now
+        if not is_due or self.allowance.limit <= 0:
             return False
         self.claims[lane.name] = now + CLAIM_SECONDS
         return max(self.lease, self.next_start) > now

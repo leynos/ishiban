@@ -97,18 +97,19 @@ def test_essential_and_explicit_reads_are_never_charged() -> None:
     assert state.allowance.spent == before, "None of them spends the allowance."
 
 
-def test_small_lists_start_when_the_allowance_is_spent() -> None:
+@pytest.mark.parametrize("name", ["automation.list", "schedule.list"])
+def test_small_lists_start_when_the_allowance_is_spent(name: str) -> None:
     """They are charged, but only a zero limit refuses them."""
     state = _spent_budget()
     assert not _start(state, "session.show", 20), "The hour is spent."
-    lane = Lane("automation.list")
+    lane = Lane(name)
     ready = state.ready_at(lane, interactive=False)
     assert ready is not None, "No operator is needed."
     assert ready <= 20, "Report that nothing holds it."
-    assert _start(state, "automation.list", 20), "A small list does not wait."
-    assert state.allowance.spent == _STATUS + COSTS["automation.list"], "Charge it."
+    assert _start(state, name, 20), "A small list does not wait."
+    assert state.allowance.spent == _STATUS + COSTS[name], "Charge it."
     off = Budget(allowance=Allowance(limit=0))
-    assert not _start(off, "automation.list", 20), "Zero stops the lists too."
+    assert not _start(off, name, 20), "Zero stops the lists too."
 
 
 def test_provider_floors_still_hold_explicit_reads() -> None:

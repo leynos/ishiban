@@ -9,7 +9,7 @@ import pytest
 from ishiban import background_tasks
 from ishiban.lody_admission import ACTIVE, ON_SPENT, Admission, DeferredError
 from ishiban.lody_allowance import Allowance
-from ishiban.lody_budget import CLAIM_SECONDS, Budget, Lane
+from ishiban.lody_budget import CLAIM_SECONDS, Budget, Lane, Negative
 from ishiban.lody_turns import MAX_WAIT_SECONDS, Turns
 from tests.lody_process_support import create_fake_lody
 
@@ -115,21 +115,19 @@ async def test_without_a_budget_nothing_waits() -> None:
     sleep.assert_not_awaited()
 
 
-@pytest.mark.parametrize("hold", ["cooldown", "failure", "fresh", "person", "off"])
-def test_a_long_hold_is_not_waited_for(hold: str) -> None:
+@pytest.mark.parametrize(
+    "state",
+    [
+        Budget(next_start=105, cooldown=400),
+        Budget(next_start=105, negatives={_LIST.key: Negative(160, 1)}),
+        Budget(next_start=105, fresh={_LIST.name: 1000}),
+        Budget(next_start=105, optional_after=130),
+        Budget(next_start=105, allowance=Allowance(limit=0)),
+    ],
+    ids=["cooldown", "failure", "fresh", "person", "off"],
+)
+def test_a_long_hold_is_not_waited_for(state: Budget) -> None:
     """Checks do not give way to a list that cannot start soon."""
-    state = Budget(next_start=105)
-    match hold:
-        case "cooldown":
-            state.refusal(100, 0, 0)
-        case "failure":
-            state.defer(_LIST.key, 100, 0, 0)
-        case "fresh":
-            state.fresh[_LIST.name] = 1000
-        case "person":
-            state.optional_after = 130
-        case _:
-            state.allowance = Allowance(limit=0)
     assert not state.claim(_LIST, 100), "Do not wait."
     assert not state.claims, "Hold nobody back."
 
