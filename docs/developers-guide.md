@@ -2079,6 +2079,10 @@ Run `make audit` as the dependency vulnerability gate. It runs `pip-audit` for
 Python dependencies and `bun audit` for the JavaScript lockfile. Rust-enabled
 projects also run `cargo audit` from the `rust_extension` crate directory.
 
+A scheduled run of `audit.yml` or `mutation-testing.yml` that fails or is
+cancelled opens an issue, or comments on the one already open, through the
+`report-scheduled-failure` action from `leynos/shared-actions`.
+
 ## TypeScript tooling
 
 Install Bun 1.4.x before running the JavaScript gates. CI and `package.json`
