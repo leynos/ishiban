@@ -99,6 +99,8 @@ reference material.
   `ishiban-observatory` GitHub App installation authentication, and empirically
   verified upstream data sources for the Issue-to-Prompt Studio, GIST Roadmap
   Viewer, and Lody Session Viewer capabilities.
+- [Weaver planning profile](examples/weaver.proj.md) illustrates how a project
+  can reuse the shared ExecPlan template with its own skills and checks.
 - [Reference interface](../reference/ishiban-mockup.html) provides an
   interactive panorama of 120 repositories using synthetic data, with density
   controls, filters, and a task inspector.

@@ -36,7 +36,7 @@ def browser_document(
     Returns
     -------
     dict
-        Repository, workspace, path, blob, Markdown and export.
+        Repository, workspace, path, blob, Markdown and export shared by all revisions.
     """
     return {
         "repository": repository,

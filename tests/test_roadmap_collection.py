@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import dataclasses as dc
+import fnmatch
 import pathlib
 import typing as typ
 from unittest import mock
@@ -12,9 +13,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ishiban.roadmap_collection import RECHECK_SECONDS, Changes, RoadmapCollection
+from ishiban.roadmap_document_policy import DOCUMENT_EXCLUSIONS, default_documents
 
 
-@pytest.mark.parametrize("module", ["roadmap_collection", "roadmap_resolution"])
+@pytest.mark.parametrize(
+    "module", ["roadmap_collection", "roadmap_resolution", "roadmap_document_policy"]
+)
 def test_roadmap_domain_dependencies_point_inwards(module: str) -> None:
     """Reject direct framework, storage, transport, process and clock dependencies."""
     source = pathlib.Path(__file__).parents[1] / "ishiban" / f"{module}.py"
@@ -28,6 +32,9 @@ def test_roadmap_domain_dependencies_point_inwards(module: str) -> None:
     imports.update(
         node.module or "" for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
     )
+    if module == "roadmap_document_policy":
+        assert imports <= {"fnmatch"}, "Keep filename matching pure."
+        return
     assert imports <= {
         "typing",
         "dataclasses",
@@ -187,3 +194,53 @@ def test_checkpoints_follow_only_confirmed_work(
             continue
         repository, elapsed, model.world.page, model.world.is_published = step
         model.check(repository, elapsed)
+
+
+@pytest.mark.parametrize(
+    "name", [" guide.md", "guide.md ", "\u00a0guide.md", "sub\\guide.md"]
+)
+def test_an_ambiguous_name_is_never_suggested(name: str) -> None:
+    """Padding or a backslash could make a prompt name a different file."""
+    assert default_documents((name, "guide.md")) == ["docs/guide.md"], (
+        "Offer only names that a reader can copy exactly."
+    )
+
+
+@given(names=st.permutations(("Z.md", "data.JSON", "Z.md", "a.html", "x-roadmap.md")))
+def test_document_selection_is_stable(names: list[str]) -> None:
+    """Ordering and duplicates cannot affect the suggested paths."""
+    ignored = ("CONTENTS.md", "roadmap.md", "a/b.md", "a.txt", "a\nb.md", "a`b.md")
+    assert default_documents((*names, *ignored)) == [
+        "docs/Z.md",
+        "docs/a.html",
+        "docs/data.JSON",
+    ], "Select only eligible direct files in path order."
+
+
+_STEMS = st.text(alphabet="aB3./\\` \t\n\r\x00é", max_size=20)
+_NAMES = st.one_of(
+    st.text(max_size=32),
+    st.sampled_from(["CONTENTS.md", "x-roadmap.md", "roadmap.MD", "guide.md"]),
+    st.builds(str.__add__, _STEMS, st.sampled_from([".MD", ".Json", ".HTML", ".txt"])),
+)
+
+
+@given(names=st.lists(_NAMES, max_size=30).map(tuple))
+def test_default_references_are_direct_and_stable(names: tuple[str, ...]) -> None:
+    """Reordering or duplicating the listing cannot change eligible paths."""
+    paths = default_documents(names)
+    assert paths == sorted(set(paths)), "Offer each path once in sorted order."
+    assert paths == default_documents(names[::-1] * 2), (
+        "Ignore listing order and duplicates."
+    )
+    for path in paths:
+        prefix, separator, name = path.partition("/")
+        assert (prefix, separator) == ("docs", "/"), "Start at the docs directory."
+        assert name.isprintable(), "Keep a single printable line."
+        assert name == name.strip(), "Exclude surrounding whitespace."
+        assert not set(name).intersection("/\\`"), "Only direct filenames are safe."
+        folded = name.casefold()
+        assert folded.endswith((".md", ".html", ".json")), "Require a supported format."
+        assert not any(
+            fnmatch.fnmatchcase(folded, pattern) for pattern in DOCUMENT_EXCLUSIONS
+        ), "Respect exclusions."

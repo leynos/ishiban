@@ -4,8 +4,12 @@
 ``Roadmaps.refresh`` asks GitHub for the commit behind a branch or release, then lets
 ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. The collector
-calls ``Roadmaps.collect`` to keep the shared cache warm. This module owns only
-reuse, locking and logging. ``studio_roadmap_github`` reads GitHub and
+calls ``Roadmaps.collect`` to keep the shared cache warm.
+The same reader owns reuse, locking, logging and
+the deadline for discovering documents at the verified commit. It maps a
+failed listing to ListingState.FAILED so the roadmap remains readable. Both
+cached and refreshed browser documents use the same filename policy.
+``studio_roadmap_github`` reads GitHub and
 ``studio_roadmap_results`` shapes the outcome.
 """
 
@@ -19,7 +23,9 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_collection import RECHECK_SECONDS
+from ishiban.roadmap_document_policy import default_documents
 from ishiban.roadmap_resolution import (
+    ListingState,
     Resolution,
     ResolutionPorts,
     RoadmapRevision,
@@ -38,10 +44,12 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_exporter import RoadmapExporter
+    from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
     from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
+LISTING_SECONDS = 5.0
 
 _READ_ERRORS = (
     GitHubAppError,
@@ -51,6 +59,31 @@ _READ_ERRORS = (
     sa_exc.SQLAlchemyError,
     OSError,
 )
+
+
+async def list_documents(
+    github: GitHubRoadmaps, key: RoadmapKey, *, deadline_seconds: float
+) -> tuple[str, ...] | typ.Literal[ListingState.FAILED]:
+    """Keep a failed document listing from failing its roadmap.
+
+    Returns
+    -------
+    tuple or ListingState.FAILED
+        The names found, or FAILED after a failure that a later check may retry.
+        A damaged cache raises instead, so that the caller can rebuild it.
+    """
+    try:
+        async with asyncio.timeout(deadline_seconds):
+            names = await github.documents(key)
+    except _READ_ERRORS as error:
+        if is_cache_damage(error):
+            raise
+        LOGGER.warning(
+            "Studio document listing unavailable category=%s", failure_category(error)
+        )
+        return ListingState.FAILED
+    LOGGER.debug("Studio document listing outcome=%s", "found" if names else "absent")
+    return names
 
 
 async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
@@ -222,6 +255,11 @@ class Roadmaps:
             "commitOid": resolved.ref.oid,
             "freshness": resolved.freshness,
         }
+        if revision is RoadmapRevision.HEAD:
+            names = resolved.source.documents
+            document["documents"] = (
+                default_documents(names) if isinstance(names, tuple) else None
+            )
         return RoadmapRead("found", document)
 
     def _ports(
@@ -246,6 +284,11 @@ class Roadmaps:
                 self._exporter.export, directory=self._store.cache_directory / "tmp"
             ),
             publications=self._publications(revision, pending),
+            discover=functools.partial(
+                list_documents, github, deadline_seconds=LISTING_SECONDS
+            )
+            if revision is RoadmapRevision.HEAD
+            else None,
         )
 
 

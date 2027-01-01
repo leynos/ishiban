@@ -1,4 +1,4 @@
-"""Check the prompt bank's revision contract, storage port and size limits."""
+"""Check the prompt bank: its documents, revisions, storage port and limits."""
 
 import concurrent.futures
 import contextlib
@@ -6,6 +6,7 @@ import pathlib
 import tempfile
 import threading
 import typing as typ
+from unittest import mock
 
 import pytest
 from hypothesis import settings
@@ -14,6 +15,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 from ishiban import roadmap_bank
 from ishiban.roadmap_bank import SaveProfile, SaveTemplate, read_bank, save_bank
+from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_examples import BUILTINS
 from ishiban.roadmap_files import BankFiles
 
@@ -192,6 +194,17 @@ class _MemoryBank:
         self.profiles[repository] = source
 
 
+def test_read_bank_never_writes() -> None:
+    """A bank query reads local documents even when writes are forbidden."""
+    store = _MemoryBank()
+    failure = AssertionError("A query attempted a write.")
+    with (
+        mock.patch.object(store, "write_template", side_effect=failure),
+        mock.patch.object(store, "write_profile", side_effect=failure),
+    ):
+        assert read_bank(store, _REPO)["revision"], "Read the starter bank."
+
+
 def test_bank_policy_runs_on_any_store() -> None:
     """The port carries the whole contract, including the lock."""
     store = _MemoryBank()
@@ -311,3 +324,44 @@ def test_concurrent_saves_share_one_revision(tmp_path: pathlib.Path) -> None:
     assert {name for name, _ in store.templates()} == set(results) - {None}, (
         "Persist only the winning template."
     )
+
+
+def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
+    """A template read never follows a link outside the configured bank."""
+    source = tmp_path / "outside.md"
+    source.write_text("private")
+    bank = tmp_path / "bank"
+    (bank / "templates").mkdir(parents=True)
+    (bank / "templates" / "Link.md").symlink_to(source)
+    with pytest.raises(ValueError, match="regular Markdown"):
+        list(BankFiles(bank).templates())
+    assert source.read_text() == "private", "A failed read must not change the target."
+
+
+def test_document_header_ignores_line_endings() -> None:
+    """A template saved on Windows has the same settings and body."""
+    source = "---\nfocus: local\n---\n# Body\n"
+    expected = ({"focus": "local"}, "# Body\n")
+    assert split_document(source) == expected, "Separate the header."
+    assert split_document(source.replace("\n", "\r\n")) == expected, "Treat CRLF as LF."
+
+
+def test_unclosed_document_header_is_rejected() -> None:
+    """A missing marker must not turn the whole body into settings."""
+    with pytest.raises(ValueError, match="Close the YAML header"):
+        split_document("---\nfocus: local\n# Body\n")
+
+
+@pytest.mark.parametrize("header", ["skills: [", "no closing line", "a: &x 1\nb: *x"])
+def test_broken_template_still_opens(tmp_path: pathlib.Path, header: str) -> None:
+    """One invalid imported header must not lock the operator out of the bank."""
+    files = BankFiles(tmp_path)
+    closing = "" if header.startswith("no") else "\n---\n"
+    files.write_template("Broken", f"---\n{header}{closing}")
+    files.write_profile("a/b", "---\ntemplate: Broken.md\n---\n")
+    bank = read_bank(files, "a/b")
+    assert "Broken" in str(bank["templates"]), "Offer the source for repair."
+    assert bank["documents"] == {
+        "withFiles": "discovered",
+        "withoutFiles": "template",
+    }, "An unreadable header lists nothing."

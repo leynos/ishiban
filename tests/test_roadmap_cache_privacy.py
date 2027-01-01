@@ -74,7 +74,7 @@ async def seeded(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]
         key = RoadmapKey(name, "1" * 40, "a" * 64)
         for revision in _REVISIONS:
             await SharedPublications(cache, _NOW, revision).save(
-                key, RoadmapSource("docs/roadmap.md", "abc", f"# {name}")
+                key, RoadmapSource("docs/roadmap.md", "abc", f"# {name}", documents=())
             )
     yield cache
     await cache.close()
@@ -189,6 +189,7 @@ async def test_restored_access_requires_a_fresh_roadmap(
         support.roadmap_frame("# Private release", name=name),
         support.head_frame(support.SECOND_COMMIT, name=name),
         support.roadmap_frame("# New", name=name),
+        support.directory_frame(repository=name),
     )
     for revision in _REVISIONS:
         await reader.refresh(github, name, is_forced=False, revision=revision)
@@ -221,6 +222,7 @@ async def test_read_cannot_outlive_its_access(
         if revision == RoadmapRevision.RELEASE
         else support.head_frame(commit, name=name),
         support.roadmap_frame("# Old", name=name),
+        support.directory_frame(repository=name),
     )
     lookup = SharedPublications.lookup
 
@@ -311,6 +313,7 @@ async def test_read_during_disposal_cannot_restore_the_old_snapshot(
     fresh = support.scripted_github(
         support.head_frame(support.SECOND_COMMIT, name=name),
         support.roadmap_frame("# New", name=name),
+        support.directory_frame(repository=name),
     )
     result = await reader.refresh(
         fresh, name, is_forced=False, revision=RoadmapRevision.HEAD

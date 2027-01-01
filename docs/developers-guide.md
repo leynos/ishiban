@@ -2918,6 +2918,11 @@ repositories on that installation when GitHub reports a balance.
 
 ## Duplication review
 
+The `TYPE_CHECKING` guards and annotation imports shared by collector, Studio,
+API, storage and test modules have an allowance in `pyproject.toml`. Check the
+exact member list there when imports change. The repeated declarations keep
+runtime dependencies local to each component.
+
 `ishiban/native_sweep_batch.py` and `ishiban/enrichment_sweep.py` share imports
 for `run_bounded_workers` and their annotations. The worker logic already has
 one owner in `ishiban/task_ownership.py`, so leave the import blocks alone.
@@ -3853,6 +3858,7 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
+| `ishiban.studio_roadmap`                | The files beside a roadmap could not be listed; the roadmap is still served       | `Studio document listing unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>`                                                                             |
 | `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage>`                                                                                      |
 | `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
 | `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
@@ -4783,8 +4789,10 @@ composer. Shell quoting stays in `cli-builder.ts`.
 Hecate checks five groups in `architecture.toml`. Each group can import its own
 members. The following list gives the permitted external edges.
 
-- `roadmap_facts` covers `roadmap_context`, `roadmap_examples`,
-  `roadmap_profile` and `roadmap_resolution`. These can import `codec`.
+- `roadmap_facts` covers `roadmap_collection`, `roadmap_context`,
+  `roadmap_document_policy`, `roadmap_examples`, `roadmap_plans`,
+  `roadmap_profile`, `roadmap_resolution` and `roadmap_summary`. Its only
+  permitted external group is `codec`.
 - `templates` contains Jinja2 and PyYAML and has no outgoing edges.
 - `prompt_rendering` covers `roadmap_documents` and `roadmap_render`. Both can
   use `roadmap_facts`, `templates` and `codec`.
@@ -4817,6 +4825,22 @@ The reader has these parts:
 - `roadmap_resolution.py` decides whether the stored export for this commit and
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
+- `ResolutionPorts.discover` is an optional port that lists the files beside a
+  roadmap. `Roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
+  only, because drafts use the default branch. `list_documents` gives
+  `GitHubRoadmaps.documents` five seconds. After a failure it logs a category
+  and returns `ListingState.FAILED`, so the roadmap stays available.
+- `RoadmapSource.documents` starts at `ListingState.NOT_LISTED`. A tuple, even
+  an empty one, records a successful listing. Only tuples are persisted as
+  JSON. Both other states map to SQL NULL and permit a later retry without
+  exporting again.
+- `default_documents` in `roadmap_document_policy.py` selects the paths to
+  offer using `DOCUMENT_EXCLUSIONS` and `_DOCUMENT_SUFFIXES`. The reader
+  applies this policy to stored names when extending `browser_document`, so a
+  changed policy needs no new listing. The browser receives `documents` only
+  for the default branch. A null value signals a failed listing and an empty
+  array signals a successful listing without eligible paths. MAIN and RELEASE
+  omit the key because they skip discovery.
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. For a private repository, the
@@ -4845,17 +4869,20 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `RoadmapRead`, the `browser_document` wire format and the fixed
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
-`studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
-only the `studio` group may import it. In `architecture.toml`, the group
-`studio_http` holds the routes in `studio_api.py`, which parse a request and
-call the service, and the group `roadmap_github` holds this module. The routes
-therefore cannot name a GraphQL document. `GitHubRoadmaps` sends them for one
-refresh and records the quota each used. `REVISION_QUERIES` with
-`decode_revision` finds the commit behind the default branch, `main` or the
-latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
-then reads one path at that commit and refuses truncated text or more than
-`MAX_BYTES` (1 MiB). Both decoders reject a partial response or one for another
-repository.
+The roadmap and ExecPlan readers share the tree query and entry schema in
+`studio_github_directory.py`. Both it and `studio_roadmap_github.py` belong to
+`roadmap_github`. For calls from another group, only the `studio` group may
+import them. In `architecture.toml`, the group `studio_http` holds the routes in
+`studio_api.py`, which parse a request and call the service, and the group
+`roadmap_github` holds this module. The routes therefore cannot name a GraphQL
+document. `GitHubRoadmaps` sends them for one refresh and records the quota
+each used. `REVISION_QUERIES` with `decode_revision` finds the commit behind
+the default branch, `main` or the latest release without downloading text.
+`BLOB_QUERY` with `decode_roadmap` then reads one path at that commit and
+refuses truncated text or more than `MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with
+`decode_documents` lists the regular files in `docs`. `studio_execplan.py`
+reuses that query and its `Directory` type for its own directories. Every
+decoder rejects a partial response or one for another repository.
 
 ### Removing repository text
 
@@ -4880,6 +4907,18 @@ only, so an edit that another program makes during a save can be replaced.
 `roadmap_profile.py` holds the rules and takes parsed values only,
 `roadmap_documents.py` is the only YAML boundary and `roadmap_files.py` is the
 only module that touches the configuration directory.
+
+`document_choice` in `roadmap_profile.py` is the only rule for the documents
+that a draft starts with. It returns a `DocumentSource`: the project's list,
+the template's list or the discovered files. `has_files` says whether discovery
+found any. Only the editor knows that for the roadmap on screen, so `read_bank`
+sends both decisions as `documents.withFiles` and `documents.withoutFiles`. The
+editor looks one up and adds no rule of its own. A saved list is
+`ProfileSelection.references`. `ProfileSelection.is_inheriting` records the
+saved choice `document_source: template`, a field that only the document
+control may set. `readable_settings` returns None for a template header that
+cannot be read, and `document_choice` then treats the template as listing
+nothing, so the bank still opens for repair.
 
 `roadmap_examples.py` ships the starting content. `BUILTINS` maps each starter
 template's name to its source. To add one, add an entry there; the name is then
@@ -4908,14 +4947,17 @@ The calls are balanced because Python compiles at most 200 nested calls.
 `ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
 needs `mapsplice` with `export --format json` and `format_version` 2, 3 or 4.
 `commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
-exporter, so no gate needs an installed binary. The exports table requires
-remote-cache schema version 2.
+exporter, so no gate needs an installed binary. The `roadmap_exports` table
+requires remote-cache schema version 3, which adds the nullable
+`documents_json` column.
 
 ### Roadmap browser modules
 
 - `gist/sources.tsx` owns the repository picker. It shows the totals that the
   repository list carries and requests no roadmap for the other rows. The
-  collector checks the linked repositories one at a time.
+  collector checks the linked repositories one at a time. The `Document` schema
+  accepts an optional `documents` array of paths. An empty array means no files
+  were found and `null` means discovery was unavailable.
 - `gist/workspace.tsx` owns the selection, filters and view. After a jump it
   moves focus to the ledger only when the control that was used has gone.
 - `gist/catalogue.tsx` and `gist/ledger.tsx` render that state. Totals always
@@ -4923,10 +4965,19 @@ remote-cache schema version 2.
 - `issue-studio/roadmap-page.tsx` loads one repository's roadmap. It shows the
   structured view, or the Markdown outline when there is no export, and keeps
   the drafts. `tests/roadmap-fallback.test.tsx` covers the fallback.
+- The roadmap page and outline pass document suggestions through `Draft` in
+  `issue-studio/roadmap-draft.tsx` to `PromptBank`. Its `suggestions` type is
+  `readonly string[] | null | undefined`. A missing field leaves suggestions
+  undefined and a failed lookup supplies `null`.
 - `issue-studio/prompt-bank.tsx` edits the shared templates and one repository's
   settings through `/api/v1/roadmap-prompts`. It rejects a frame from another
   repository or workspace. A preview waits for a pause in typing, and a newer
-  one cancels it. A save sends the revision that was loaded.
+  one cancels it. A save sends the revision that was loaded. The editor selects
+  `documents.withFiles` for a non-empty list and `documents.withoutFiles`
+  otherwise. The `project` choice uses repository references, `template`
+  enables inheritance and `discovered` uses the listing. When suggestions are
+  `null` and the choice with files is `discovered`, `ProjectControls` uses
+  `isUndiscovered` to offer manual entry or a refresh.
   `tests/roadmap-bank.test.tsx` and `tests/roadmap-bank-rules.test.tsx` cover
   it.
 - `issue-studio/roadmap.ts` builds the Markdown outline. `tests/roadmap.test.ts`

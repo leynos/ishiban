@@ -1,5 +1,6 @@
 """Exercise portable profiles, rendering and local configuration ownership."""
 
+import pathlib
 import re
 import shlex
 import tracemalloc
@@ -14,17 +15,14 @@ from hypothesis import strategies as st
 
 from ishiban import roadmap_render
 from ishiban.api import AppConfig, create_app
+from ishiban.roadmap_bank import read_bank
 from ishiban.roadmap_context import Task, facts
-from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_files import BankFiles
-from ishiban.roadmap_profile import check_bank
 from ishiban.roadmap_render import Preview, _shell_quote, render
 from ishiban.storage import Store
 from tests.roadmap_prompt_support import prompt_client
 
 if typ.TYPE_CHECKING:
-    import pathlib
-
     from syrupy.assertion import SnapshotAssertion
 
 _URL = "/api/v1/roadmap-prompts?repo=leynos/statelet"
@@ -46,35 +44,7 @@ _FACTS = {
 }
 
 
-@given(
-    count=st.integers(min_value=0, max_value=66),
-    size=st.integers(min_value=0, max_value=17_000),
-)
-def test_template_bank_enforces_file_count_and_total_bytes(
-    count: int, size: int
-) -> None:
-    """The whole bank stays within both independent storage limits."""
-    templates: dict[str, str] = {
-        f"template-{index}": "x" * size for index in range(count)
-    }
-    is_excessive = count > 64 or count * size > 1024 * 1024
-    if is_excessive:
-        with pytest.raises(ValueError, match="64 templates"):
-            check_bank(templates)
-    else:
-        check_bank(templates)
-
-
-def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
-    """A template read never follows a link outside the configured bank."""
-    source = tmp_path / "outside.md"
-    source.write_text("private")
-    bank = tmp_path / "bank"
-    (bank / "templates").mkdir(parents=True)
-    (bank / "templates" / "Link.md").symlink_to(source)
-    with pytest.raises(ValueError, match="regular Markdown"):
-        list(BankFiles(bank).templates())
-    assert source.read_text() == "private", "A failed read must not change the target."
+_INHERITED = {"withFiles": "template", "withoutFiles": "template"}
 
 
 @pytest.mark.asyncio
@@ -138,8 +108,8 @@ async def test_bank_persistence(tmp_path: pathlib.Path) -> None:
             "options": "focus: local",
             "references": ["docs/a.md", "docs/a.md"],
         }
-        result = await client.put(_URL, json=profile)
-        assert result.status_code == 200, "Save one project association."
+        saved = await client.put(_URL, json=profile)
+        assert saved.status_code == 200, "Save one project association."
     async with testing.ASGIConductor(create_app(store, config)) as client:
         own = (await client.get(_URL)).json
         other = (await client.get(_URL.replace("leynos/", "other/"))).json
@@ -148,8 +118,18 @@ async def test_bank_persistence(tmp_path: pathlib.Path) -> None:
         assert "Brief" in other["templates"], "Templates are reusable."
         assert other["template"] == "Implement", "Do not leak the project selection."
         assert other["references"] is None, "Other owners inherit their own defaults."
+        inherited = await client.put(
+            _URL, json={**profile, "revision": own["revision"], "references": None}
+        )
+        assert inherited.json["documents"] == _INHERITED, (
+            "Remember explicit inheritance."
+        )
+        assert (await client.get(_URL)).json["documents"] == _INHERITED, (
+            "Restore on reopen."
+        )
         invalid = await client.put(
-            _URL, json={**template, "name": "../bad", "revision": own["revision"]}
+            _URL,
+            json={**template, "name": "../bad", "revision": inherited.json["revision"]},
         )
         assert invalid.status_code == 400, "Names cannot address arbitrary paths."
     await store.close()
@@ -364,15 +344,29 @@ def test_short_concatenation_keeps_its_text() -> None:
     assert rendered["prompt"] == "Plan 2.2.11 'ab'\n", "Join values in order."
 
 
-def test_document_header_ignores_line_endings() -> None:
-    """A template saved on Windows has the same settings and body."""
-    source = "---\nfocus: local\n---\n# Body\n"
-    expected = ({"focus": "local"}, "# Body\n")
-    assert split_document(source) == expected, "Separate the header."
-    assert split_document(source.replace("\n", "\r\n")) == expected, "Treat CRLF as LF."
-
-
-def test_unclosed_document_header_is_rejected() -> None:
-    """A missing marker must not turn the whole body into settings."""
-    with pytest.raises(ValueError, match="Close the YAML header"):
-        split_document("---\nfocus: local\n# Body\n")
+def test_weaver_profile(tmp_path: pathlib.Path) -> None:
+    """The documented profile reuses the workflow and accepts discovered paths."""
+    example = pathlib.Path(__file__).parents[1] / "docs/examples/weaver.proj.md"
+    target = tmp_path / "projects/leynos/weaver.proj.md"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(example.read_bytes())
+    repo = "leynos/weaver"
+    settings = read_bank(BankFiles(tmp_path), repo)
+    assert settings["template"] == "ExecPlan Prompt", "Use the shared workflow."
+    assert settings["references"] is None, "Leave document selection open."
+    templates = msgspec.convert(settings["templates"], type=dict[str, str])
+    preview = Preview(
+        templates["ExecPlan Prompt"],
+        str(settings["options"]),
+        ["docs/weaver-design.md"],
+        msgspec.convert(_FACTS, type=Task),
+    )
+    prompt = str(render(repo, preview)["prompt"])
+    for fragment in (
+        "weaver repository",
+        "daemon",
+        "$hexagonal-architecture",
+        "docs/weaver-design.md",
+        "2.2.1",
+    ):
+        assert fragment in prompt, "Use the profile, task and discovered documents."

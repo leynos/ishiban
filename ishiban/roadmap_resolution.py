@@ -16,6 +16,16 @@ if typ.TYPE_CHECKING:
 ROADMAP_PATHS = ("docs/roadmap.md", "roadmap.md")
 
 
+class ListingState(enum.Enum):
+    """An unattempted or unsuccessful listing, distinct from an empty tuple."""
+
+    NOT_LISTED = enum.auto()
+    FAILED = enum.auto()
+
+
+type DocumentListing = tuple[str, ...] | ListingState
+
+
 class UnknownRevisionError(ValueError):
     """A revision outside ``RoadmapRevision``, for example ``"nightly"``."""
 
@@ -84,6 +94,7 @@ class RoadmapSource:
     blob_oid: str
     markdown: str
     export: dict[str, object] | None = None
+    documents: DocumentListing = ListingState.NOT_LISTED
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -170,6 +181,7 @@ class ResolutionPorts:
     identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]]
     render: cabc.Callable[[str, ExporterIdentity], cabc.Awaitable[ExportOutcome]]
     publications: Publications
+    discover: cabc.Callable[[RoadmapKey], cabc.Awaitable[DocumentListing]] | None = None
 
     async def refresh(self, repository: str) -> Resolution:
         """Reuse the export for the resolved commit and binary, or replace it.
@@ -188,17 +200,34 @@ class ResolutionPorts:
         exporter = await self.identify()
         key = RoadmapKey(repository, ref.oid, exporter.sha256 if exporter else None)
         hit = await self.publications.lookup(key)
-        if hit is not None:
+        if hit is None:
+            # Retire the superseded row even if the new blob never arrives.
+            await self.publications.forget(repository)
+            key, result = await self._build(key)
+        else:
             # Saving again restarts the period in which reads skip GitHub.
-            is_saved = await self.publications.save(key, hit.source)
-            return Resolution(hit.source, "revalidated", is_final=is_saved, ref=ref)
-        # Retire the superseded row even if the new blob never arrives.
-        await self.publications.forget(repository)
-        key, result = await self._build(key)
-        result = result._replace(ref=ref)
+            result = Resolution(hit.source, "revalidated")
+        source = await self._with_documents(key, result.source)
+        result = result._replace(source=source, ref=ref)
         if result.is_final and not await self.publications.save(key, result.source):
             return result._replace(is_final=False)
         return result
+
+    async def _with_documents(
+        self, key: RoadmapKey, source: RoadmapSource | None
+    ) -> RoadmapSource | None:
+        """List the documents beside a roadmap that has no stored listing.
+
+        Returns
+        -------
+        RoadmapSource or None
+            The source, with a tuple only after a successful listing.
+        """
+        if source is None or self.discover is None:
+            return source
+        if isinstance(source.documents, ListingState):
+            source = dc.replace(source, documents=await self.discover(key))
+        return source
 
     async def _build(self, key: RoadmapKey) -> tuple[RoadmapKey, Resolution]:
         """Fetch the text at the keyed commit and export it.
