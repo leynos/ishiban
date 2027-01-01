@@ -21,7 +21,7 @@ dependencies = [
     "httpx2>=2.18,<3",
     "itsdangerous>=2.2,<3",
     "jinja2>=3.1.6,<4",
-    "pyyaml==6.0.3",
+    "pyyaml==6.0.5",
     "joserfc>=1.8,<2",
     "msgspec>=0.22.0",
     "sqlalchemy[asyncio]>=2,<3",
@@ -36,7 +36,7 @@ dev = [
     "pytest",
     "interrogate",
     "pip-audit",
-    "ruff==0.16.8",
+    "ruff==0.17.8",
     "cyclopts==4.25.2",
     "types-pyyaml",
     "pyright",
@@ -48,7 +48,7 @@ dev = [
     "hypothesis>=6.170.15",
     "syrupy>=6.1.1",
     "cmd-mox==0.2.0",
-    "packaging==26.3",
+    "packaging==26.4",
 ]
 
 [tool.ruff]
