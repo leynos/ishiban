@@ -3336,6 +3336,11 @@ independent model tracks only accepted stream identity and sequence. Keep its
 perturbation builders local to this decoder contract rather than duplicating
 validation policy in production.
 
+Lody leaves the inner `sessionId`, `machineId` and `title` out of some session
+changes. `decode_event` then takes the identity from the record around it, and
+the projection keeps the title and machine that it already has. An inner ID
+that contradicts the record is still rejected.
+
 Rendered Board search tests use distinct family titles, IDs, repositories and
 branches. Repository-only and branch-only queries must leave exactly the
 matching family mark visible. Removing either matching field makes its

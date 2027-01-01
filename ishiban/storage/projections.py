@@ -64,7 +64,7 @@ def apply_observation(
     generation: int,
     observed_at: int,
 ) -> SessionProjection:
-    """Merge persisted evidence or metadata without erasing known outcomes.
+    """Merge evidence, keeping known outcomes and any title or machine left out.
 
     Returns
     -------
@@ -78,8 +78,8 @@ def apply_observation(
     )
     projection.update({
         "sessionId": observed.session_id,
-        "machineId": observed.machine_id,
-        "title": observed.title,
+        "machineId": observed.machine_id or projection["machineId"],
+        "title": observed.title or projection["title"],
         "archived": observed.archived,
         "removed": False,
         "source": observed.source,
