@@ -37,6 +37,8 @@ RATE_LIMIT_SECONDS = 3600.0
 # A fast local clock can make GitHub's reset time look past.
 MIN_PAUSE_SECONDS = 60.0
 MAX_WORKTREES = 40
+# Slow disks must not use up the collector's two-minute refresh.
+WORKTREES_SECONDS = 30.0
 MAX_QUERIES = 2
 QUERY_SECONDS = 20.0
 _FAILURES = (GitHubAppError, ProtocolError, OSError, ValueError)
@@ -166,8 +168,11 @@ class InferredPullRequests:
         )
         verdicts: dict[str, Inference] = {}
         # One Git process at a time leaves the machine to its agents.
+        deadline = self.clock() + WORKTREES_SECONDS
         for key in chosen[:MAX_WORKTREES]:
-            self.checked[key] = self.clock()
+            if (now := self.clock()) >= deadline:
+                break
+            self.checked[key] = now
             verdict = await evidence.read(here[key])
             if verdict is not None:
                 verdicts[key] = verdict

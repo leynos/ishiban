@@ -223,22 +223,25 @@ async def _exchange(
 @pytest.mark.asyncio
 async def test_each_branch_keeps_its_own_answer() -> None:
     """Names travel as variables, so they cannot change the query."""
-    hostile = Upstream("leynos/ishiban", 'x"){viewer{login}}#')
+    hostile = Upstream("leynos/other", 'x"){viewer{login}}#')
+    other = {"nameWithOwner": "leynos/other"}
+    found = _pull(4, headRefName=hostile.branch, headRepository=other)
     pulls: dict[str, object] = {
         "r0": _repository(_list(_pull(3))),
-        "r1": _repository(_list(_pull(4, headRefName=hostile.branch))),
+        "r1": _repository(_list(found)) | other,
     }
     answers, sent = await _exchange(pulls, _FIX, hostile)
     numbers = {
-        key.branch: found.number
-        for key, found in answers.items()
-        if isinstance(found, BranchPullRequest)
+        key.branch: answer.number
+        for key, answer in answers.items()
+        if isinstance(answer, BranchPullRequest)
     }
     assert numbers == {"fix": 3, hostile.branch: 4}, "Do not mix up the aliases."
     query, variables = sent["query"], sent["variables"]
     assert "viewer" not in query, "Branch text stays out of the query."
     for index, upstream in enumerate((_FIX, hostile)):
-        assert variables[f"b{index}"] == upstream.branch, "Send each name."
+        bound = [variables[f"{key}{index}"] for key in "onb"]
+        assert bound == [*upstream.repository.split("/"), upstream.branch], "Bind it."
         assert query.count(f"headRefName:$b{index},") == 2, (
             "Ask the repository and its parent about this branch."
         )

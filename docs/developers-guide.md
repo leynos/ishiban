@@ -5687,8 +5687,10 @@ restart and `--no-github`.
 "answered". Keep that distinction in new adapters. A missing dictionary entry
 means unknown, and None means a confirmed absence. Reading is bounded: 40
 worktrees and two GitHub queries of 20 branches in each reconciliation, in
-rotation. Attached peer providers do not infer, because their worktrees are on
-other machines. See [ADR 002](adrs/adr-0002-workflow-evidence.md).
+rotation. Worktrees stop being read after 30 seconds, so that a slow disk
+leaves time for the rest of the two-minute refresh. Attached peer providers do
+not infer, because their worktrees are on other machines. See
+[ADR 002](adrs/adr-0002-workflow-evidence.md).
 
 `GIT` is in the command catalogue for this read only. The two queries,
 `for-each-ref` and `remote get-url`, run no hooks and change nothing.
