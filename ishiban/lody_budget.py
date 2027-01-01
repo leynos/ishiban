@@ -97,7 +97,7 @@ class Budget(msgspec.Struct):
     rooms: int = 0
     fresh: dict[str, float] = msgspec.field(default_factory=dict)
     negatives: dict[str, Negative] = msgspec.field(default_factory=dict)
-    catalogue: str = ""
+    members: list[str] | None = None
     offline_after: float = 0
     usage: Usage = msgspec.field(default_factory=Usage)
     allowance: Allowance = msgspec.field(default_factory=Allowance)

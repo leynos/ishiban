@@ -18,6 +18,8 @@ This page locates the proof of concept's runtime components and verification.
   same workspace twice.
 - `ishiban/agent_evidence.py` finds agent labels in the journal and Studio's
   cache before Lody is asked.
+- `ishiban/lody_membership.py` records which sessions the last online list
+  named.
 - `ishiban/lody_allowance.py` limits the collector's optional Lody reads.
   `lody_turns.py` lets the automation and schedule lists take the next slot.
   `lody_traffic.py` measures what each one receives and `tcp_counters.py` reads

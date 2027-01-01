@@ -233,6 +233,7 @@ prefixes = [
   "ishiban.lody_budget",
   "ishiban.lody_feedback",
   "ishiban.lody_history",
+  "ishiban.lody_membership",
   "ishiban.lody_observer",
   "ishiban.observer_ownership",
   "ishiban.lody_source",

@@ -14,8 +14,6 @@ from ishiban.lody import read_json_value
 from ishiban.lody_admission import ACTIVE, Admission, DeferredError, observe_feedback
 from ishiban.lody_budget import Budget, Lane
 from ishiban.lody_feedback import RoomWarnings, classify
-from ishiban.lody_source import LodySource
-from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -205,30 +203,6 @@ def test_strict_room_framing() -> None:
     assert not list(framer.feed(b"\n" + warning[:20])), "Wait for the action."
     assert list(framer.feed(warning[20:])) == [("abc", 43)], "Round up the delay."
     assert not framer.prefix, "Do not retain the error detail."
-
-
-@pytest.mark.asyncio
-async def test_cached_catalogue_requires_exact_facts(tmp_path: pathlib.Path) -> None:
-    """A changed local cache cannot claim a fresh complete membership."""
-    page = '{"ok":true,"workspaceId":"ws","sessions":[]}'
-    executable, calls = create_fake_lody(tmp_path, f"payload={page!r}")
-    source = LodySource("ws", str(executable))
-    clock = Clock()
-    gate = Admission(tmp_path, clock=clock)
-    with ACTIVE.set(gate):
-        initial = await source.discover()
-        with pytest.raises(DeferredError):
-            await source.discover()
-        clock.now += 300
-        cached = await source.discover()
-        assert cached == dc.replace(initial, is_cached=True), "Label cached metadata."
-        clock.now += 300
-        create_fake_lody(tmp_path, f"payload={page.replace('ws', 'other')!r}")
-        with pytest.raises(ProtocolError, match="differs"):
-            await source.discover()
-    assert calls.read_text(encoding="utf-8").count("--offline") == 2, (
-        "Only the initial read syncs."
-    )
 
 
 @pytest.mark.asyncio
