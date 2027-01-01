@@ -232,6 +232,20 @@ async def test_cached_catalogue_requires_exact_facts(tmp_path: pathlib.Path) -> 
 
 
 @pytest.mark.asyncio
+async def test_a_claimed_offline_read_names_its_wait(tmp_path: pathlib.Path) -> None:
+    """Another worker learns how long the first claim has left."""
+    clock = Clock()
+    first, second = (Admission(tmp_path, clock=clock) for _ in range(2))
+    await first.offline_slot()
+    clock.now += 100
+    with pytest.raises(DeferredError) as deferred:
+        await second.offline_slot()
+    assert deferred.value.retry_after == 200, "Report only the time that remains."
+    clock.now += 200
+    await second.offline_slot()
+
+
+@pytest.mark.asyncio
 async def test_schedule_deferral_keeps_progress(tmp_path: pathlib.Path) -> None:
     """A scan cannot burst pages or reset on a reconnect within its TTL."""
     executable, calls = create_fake_lody(
