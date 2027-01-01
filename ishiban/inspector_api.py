@@ -12,13 +12,11 @@ import typing as typ
 
 import falcon
 import msgspec
-from sqlalchemy.exc import OperationalError
 
-from ishiban import diagnostics
-from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.detail_pagination import parse_event_id
-from ishiban.domain import PullRequest, StorageUnavailableError
+from ishiban.domain import StorageUnavailableError
 from ishiban.session_identity import is_safe_session_id
+from ishiban.session_inspection import pull_request_urls, refresh_titles
 from ishiban.session_read_diagnostics import agent_projection_failure
 
 if typ.TYPE_CHECKING:
@@ -27,8 +25,6 @@ if typ.TYPE_CHECKING:
     from ishiban.pull_request_details import PullRequestTitles
     from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
-
-LOGGER = diagnostics.get_logger(__name__)
 
 
 def requested_session_id(req: asgi.Request, session_id: str | None) -> str:
@@ -205,24 +201,6 @@ class AgentDetailsResource:
         resp.media["outcome"] = agent.status.value
 
 
-async def _seed_shared_defaults(
-    store: Store, reader: PullRequestTitles
-) -> SharedDefaultsStatus:
-    """Seed the reader's read-through memo from the shared cache.
-
-    Returns
-    -------
-    SharedDefaultsStatus
-        ``storage`` when the shared store could not be read, else ``ok``.
-    """
-    try:
-        reader.seed_defaults(await store.repository_defaults())
-    except OperationalError:
-        LOGGER.warning("PR target defaults unavailable category=storage")
-        return SharedDefaultsStatus.STORAGE
-    return SharedDefaultsStatus.OK
-
-
 async def _session_pr_urls(
     req: asgi.Request, store: Store, session_id: str
 ) -> tuple[dict[str, object], list[str]]:
@@ -234,8 +212,7 @@ async def _session_pr_urls(
         The current projection and its associated PR URLs.
     """
     projection = await _existing_session(req, store, session_id)
-    prs = msgspec.convert(projection.get("pullRequests", []), type=list[PullRequest])
-    return projection, [pr.url for pr in prs]
+    return projection, pull_request_urls(projection)
 
 
 class PullRequestDetailsResource:
@@ -278,17 +255,8 @@ class PullRequestDetailsResource:
         """
         session_id = requested_session_id(req, session_id)
         projection, urls = await _session_pr_urls(req, self.store, session_id)
-        defaults = await _seed_shared_defaults(self.store, self.reader)
-        self.reader.record_uses(urls)
-        refresh = await self.reader.refresh(urls)
+        report = await refresh_titles(self.store, self.reader, urls)
         _set_scoped_detail(
-            resp,
-            (self.store.workspace_id, session_id),
-            "refresh",
-            {
-                "isPartial": refresh.is_partial,
-                "failure": refresh.failure,
-                "defaults": defaults.value,
-            },
+            resp, (self.store.workspace_id, session_id), "refresh", report
         )
         resp.media["lastEventId"] = projection["lastEventId"]

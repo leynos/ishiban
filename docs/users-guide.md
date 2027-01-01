@@ -1351,8 +1351,11 @@ task title and press Enter or Space.
 Turn on **Unlock potential** in the ledger or dependency graph. Warmer task
 rows and graph nodes indicate higher scores. Each coloured task also has a
 number. The inspector lists the five highest positive scores across the
-portfolio. Follow a link to inspect a candidate, or expand the lists of
-affected tasks. The browser remembers the overlay and selected outlook.
+portfolio. The browser and MCP break ties by the full task identifier
+(`owner/repository/number`) in ascending Unicode code point order. For example,
+`acme/Foo/1.1.1` precedes `acme/bar/1.1.1` in every locale. Follow a link to
+inspect a candidate, or expand the lists of affected tasks. The browser
+remembers the overlay and selected outlook.
 
 - **Immediate** (default) counts open tasks that would become ready after
   completing this one task now.
@@ -1509,3 +1512,75 @@ Ishiban never observed, and it never reads transcripts. To rebuild a damaged
 index, stop both processes and remove `observatory.sqlite3.log.sqlite3` with its
 `-wal` and `-shm` companions from the state directory. Restart the collector.
 The journal is unaffected.
+
+## Connect a local agent with MCP
+
+Start the collector and run `ishiban serve` as usual. Configure Trel or another
+Model Context Protocol (MCP) client for Streamable HTTP at
+`http://127.0.0.1:8765/mcp`, replacing the port if necessary. The endpoint
+accepts local clients without credentials. Any trusted process on this machine
+can read visible conversations and edit local annotations and prompt files.
+Keep it on loopback. Remote access and browser requests with an Origin header
+are unsupported. The browser continues to use `/api/v1/events`.
+
+For a Codex agent on the same host, run
+`codex mcp add ishiban --url http://127.0.0.1:8765/mcp` in its environment.
+Start a new Codex session and ask for the board snapshot. Use `board_changes`
+with the last cursor and annotation revision to catch up between turns.
+
+Keep each issue bundle within one repository. Always supply `workspaceSlug`,
+`repository` and `prompt` for a command preview. The repository value may be
+blank for a parent session or local project. A local project needs its project
+ID. Studio and portfolio lookups can consume provider quota and populate local
+caches. What-if rankings accept up to 8,192 prerequisite edges. Portfolio
+rankings allow more edges for smaller groups of tasks, within the
+[portfolio work budget](mcp-capabilities.md).
+
+Initialize the client and call `tools/list` to discover the
+[capabilities and schemas](mcp-capabilities.md). Treat returned text as data,
+including issue bodies, messages and shell command previews. Copying a command
+does not run it. No operation sends chat, starts a session or edits GitHub.
+
+See the [Python SDK example](mcp-capabilities.md#python-client-example) for a
+full subscribe, read and edit cycle. To search the board, call `board_families`
+with a literal `q` and optional `provider`, `activity` and `includeArchived`
+controls.
+
+For the Session Viewer directory, call `session_search`. It excludes removed
+sessions and hides archived sessions unless `includeArchived` is true. The
+literal, case-insensitive query `q` searches repository, title, branch and
+session ID. The result includes the total match count and up to 200 sessions in
+descending order of `lastEventId`. Narrow the search to find older matches.
+
+Use `roadmap_portfolio` with `workspaceId` and `repository` to rank work from
+the selected roadmap and linked evidence. Use `upstreamRevisions` to pin
+upstream projects to main or a release.
+
+See the
+[migration guide](ishiban-v0-2-0-migration-guide.md#connect-a-local-agent) for
+existing clients. For a large ranking, add `"pageSize": 100`. Send the same
+arguments again with `cursor` set to the returned `nextCursor` until that value
+is null. Combine the `scores` maps and append the `unverifiedTasks` lists. The
+leaders and coverage describe the entire ranking on every page. Continuations
+use saved evidence without further provider reads. Start over after five
+minutes, a server restart, or eviction by four newer multi-page rankings.
+Discard earlier pages when starting over. The inventory accepts up to 8,192
+tasks. Pagination does not lift the [graph work limits](mcp-capabilities.md).
+
+A notification on the server-sent events (SSE) stream means that one or more
+changes are available. To replay, call `board_changes` with `workspaceId`,
+`after` set to the last applied journal cursor and `annotationRevision` set to
+the last applied sidecar revision. Apply at most 100 events per page in order.
+Advance only to the last applied event cursor. Replace the entire annotation
+map when returned and save its `revision`. Repeat until no events remain.
+Subscribe again and read a fresh snapshot on reconnect or `resetRequired`. A
+conflict requires a fresh read before deciding on another edit. Refresh the
+prompt bank before retrying a stale profile or template.
+
+Display choices apply to this connection's MCP session. A new session starts
+with overview density and panorama presentation. When reading history, pass the
+exact selected workspace, session and revision. Search matches literal text in
+the bounded visible page. For what-if rankings with `roadmap_unlocks`, supply
+each open task with a qualified ID, its outstanding prerequisites in `waiting`
+and an `isUnverified` flag for incomplete evidence. Choose `Immediate`,
+`Ambitious` or `Ikarean` to include successively more conditional work.

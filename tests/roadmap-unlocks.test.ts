@@ -124,3 +124,34 @@ it('earns nothing upstream while a consumer waits for one open detail', () => {
   // Checking the task does not check its detail, so the consumer may still wait.
   expect(score('2.0.1.1')).toBe(0);
 });
+
+/** Build one numbered phase for the group expansion parity fixture. */
+const groupPhase = (number: string, count: number, requires: string[]) =>
+  roadmapWithTasks(
+    Array.from({length: count}, (_, i) => ({
+      number: `${number}.${i + 1}`,
+      title: 'Task',
+      state: 'open' as const,
+      requires
+    })),
+    number
+  );
+
+it('ranks 65 group selectors expanding to 8,320 edges identically to roadmap_portfolio', () => {
+  const parents = groupPhase('2.0', 128, []);
+  const consumers = groupPhase('2.1', 65, ['2.0']);
+  const phases = parents.phases.map((phase) => ({
+    ...phase,
+    steps: [...phase.steps, ...consumers.phases.flatMap((item) => item.steps)]
+  }));
+  const index = indexRoadmap({...parents, phases}, new Map());
+  const result = unlocks({repository: 'acme/app', options: ['acme/app']}, index, 'Ikarean');
+  const expected = {
+    immediate: [],
+    later: [],
+    shared: Array.from({length: 65}, (_, i) => ({id: `acme/app/2.1.${i + 1}`, credit: 0.5 ** 127})),
+    score: 65 * 0.5 ** 127
+  };
+  expect(result.scores).toEqual(new Map(Array.from({length: 128}, (_, i) => [`acme/app/2.0.${i + 1}`, expected])));
+  expect(result.leaders).toEqual([1, 10, 100, 101, 102].map((i) => [`acme/app/2.0.${i}`, expected]));
+});

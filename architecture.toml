@@ -12,6 +12,7 @@ strict = false
 name = "policy"
 prefixes = [
   "ishiban.background_policy",
+  "ishiban.roadmap_unlocks",
   "ishiban.background_schedule_policy",
   "ishiban.board_health",
   "ishiban.board_navigation",
@@ -308,6 +309,7 @@ prefixes = [
 ]
 allowed = [
   "http",
+  "shared_views",
   "export",
   "policy",
   "domain",
@@ -339,6 +341,7 @@ allowed = ["workspace_marker", "workspace_identity", "codec"]
 name = "composition"
 prefixes = [
   "ishiban.api",
+  "ishiban.workspace_protocol",
   "ishiban.api_readers",
   "ishiban.api_routes",
   "ishiban.cli",
@@ -349,6 +352,10 @@ prefixes = [
 ]
 allowed = [
   "composition",
+  "protocol_transport",
+  "operation_contract",
+  "mcp_tools",
+  "shared_views",
   "workspace_marker",
   "workspace_identity",
   "policy",
@@ -594,6 +601,7 @@ prefixes = [
 ]
 allowed = [
   "studio_http",
+  "shared_views",
   "studio",
   "studio_providers",
   "prompt_bank",
@@ -738,4 +746,68 @@ allowed = [
   "failures",
   "background",
   "observer_health",
+]
+
+[[tool.hecate.groups]]
+name = "protocol_transport"
+prefixes = ["ishiban.mcp_transport", "starlette", "mcp", "pydantic"]
+allowed = ["protocol_transport", "operation_contract", "domain", "codec"]
+
+[[tool.hecate.groups]]
+name = "operation_contract"
+prefixes = ["ishiban.mcp_contract"]
+allowed = ["operation_contract"]
+
+[[tool.hecate.groups]]
+name = "shared_views"
+prefixes = [
+  "ishiban.board_views",
+  "ishiban.display_choices",
+  "ishiban.log_frame",
+  "ishiban.roadmap_prompt_service",
+  "ishiban.roadmap_portfolio",
+  "ishiban.roadmap_portfolio_cached",
+  "ishiban.roadmap_portfolio_models",
+  "ishiban.roadmap_portfolio_publication",
+  "ishiban.session_inspection",
+  "ishiban.session_batch",
+  "ishiban.studio_roadmap_selection",
+]
+allowed = [
+  "shared_views", "storage", "presentation", "facts", "export", "codec",
+  "log_facts", "studio_providers", "prompt_bank", "prompt_rendering",
+  "roadmap_facts", "activity_resolution", "reads", "domain", "diagnostics",
+  "integration", "tasks", "policy",
+]
+
+[[tool.hecate.groups]]
+name = "mcp_tools"
+prefixes = [
+  "ishiban.mcp_board",
+  "ishiban.mcp_families",
+  "ishiban.mcp_portfolio",
+  "ishiban.mcp_portfolio_pages",
+  "ishiban.mcp_portfolio_policy",
+  "ishiban.mcp_portfolio_response",
+  "ishiban.mcp_commands",
+  "ishiban.mcp_unlocks",
+  "ishiban.mcp_composer_command",
+  "ishiban.mcp_composer",
+  "ishiban.mcp_composer_prompts",
+  "ishiban.mcp_studio_prompts",
+  "ishiban.mcp_composer_support",
+  "ishiban.mcp_sessions",
+  "ishiban.mcp_sessions_details",
+  "ishiban.mcp_sessions_ops",
+  "ishiban.mcp_studio",
+  "ishiban.mcp_studio_inputs",
+  "ishiban.mcp_studio_schemas",
+]
+allowed = [
+  "mcp_tools", "operation_contract", "shared_views", "annotations", "codec",
+  "github_facts", "ports", "roadmap_service", "export", "roadmap_picker",
+  "policy", "facts", "domain", "storage", "presentation", "reads",
+  "activity_resolution", "integration", "log_facts", "messages", "studio",
+  "studio_providers", "roadmap_facts", "prompt_rendering", "prompt_bank",
+  "templates", "tasks", "diagnostics",
 ]

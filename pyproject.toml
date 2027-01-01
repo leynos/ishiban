@@ -27,6 +27,9 @@ dependencies = [
     "sqlalchemy[asyncio]>=2,<3",
     "sqlitefts>=1.0.1,<2",
     "uvicorn>=0.54.0",
+    "mcp>=1.30,<2",
+    "starlette>=0.49",
+    "pydantic>=2.11",
 ]
 
 [project.scripts]
@@ -1492,3 +1495,94 @@ reason = "Only imports of the poll queue and poller match. Keep test dependencie
 [[tool.duplication_gate.allow]]
 members = ["ishiban/background_schedule.py", "ishiban/storage/session_activity.py"]
 reason = "Only two early returns match. A missing reset reason and a missing previous projection have independent meanings. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "ishiban/collector_publication.py",
+  "ishiban/collector_roadmaps.py",
+  "ishiban/storage/source_journal.py",
+  "ishiban/studio_config.py",
+  "ishiban/workspace_protocol.py",
+  "tests/test_mcp_sessions.py",
+  "tests/test_stale_active_reconciler_reconnect.py",
+  "ishiban/activity_enrichment.py",
+  "ishiban/api_routes.py",
+  "ishiban/enrichment_sweep.py",
+  "ishiban/mcp_board.py",
+  "ishiban/mcp_sessions.py",
+  "ishiban/storage/source_fence.py",
+  "tests/enrichment_boundary_support.py",
+  "tests/studio_roadmap_support.py",
+  "tests/test_collector_storage_recovery.py",
+  "tests/test_enrichment_boundary.py",
+  "ishiban/github_app_lookup.py",
+  "ishiban/mcp_transport.py",
+  "ishiban/pull_request_details.py",
+  "ishiban/storage/remote_cache_queries.py",
+  "ishiban/studio_payloads.py",
+  "tests/quiet_collector_support.py",
+  "tests/quiet_poll_support.py",
+  "tests/test_collector_diagnostic_phase.py",
+  "tests/test_session_history_slots.py",
+  "ishiban/api_readers.py",
+  "ishiban/board_api.py",
+  "ishiban/collector_enrichment.py",
+  "ishiban/inspector_api.py",
+  "ishiban/session_history_api.py",
+  "ishiban/source_supervision.py",
+  "ishiban/studio_roadmap.py",
+  "tests/test_background_tasks.py",
+  "ishiban/mcp_sessions_details.py",
+  "ishiban/session_inspection.py",
+  "ishiban/session_reads.py",
+  "tests/test_storage_snapshot_dedup.py",
+]
+reason = "Only type-checking guards and annotation imports match. Sharing these would couple unrelated runtime dependencies. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/mcp_composer_command.py", "ishiban/mcp_composer_prompts.py"]
+reason = "Only imports of the shared composer validators match. Command and prompt fields have different schemas. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/mcp_sessions_ops.py::require_revision", "ishiban/mcp_studio.py::_positive_integer"]
+reason = "Issue numbers start at one, whereas journal revisions include zero and have a SQLite upper bound. Keep these different domain checks separate. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py", "ishiban/mcp_composer_command.py", "ishiban/studio_responses.py"]
+reason = "Only an absent-value guard matches. Command projects, cursor parsing, key paths and cache reuse have different types. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/observer_diagnostics.py::__init__", "ishiban/roadmap_prompt_service.py::__init__", "ishiban/studio_github.py::__init__"]
+reason = "These constructors assign unrelated diagnostics, file store and GitHub service dependencies. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/github_facts.py::RepositoryRecord", "ishiban/mcp_composer_prompts.py::_IssueRequest", "ishiban/observation.py::SessionEvidence"]
+reason = "These declarations describe independent repository, prompt and session records. No transformation is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/board_views.py::__init__", "tests/studio_support.py::__init__"]
+reason = "The exception retains a batch size while the Studio test double binds fixture state. Only the assignment shape matches. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_candidates.py::EnrichmentProjection", "ishiban/mcp_composer_prompts.py::_Issue"]
+reason = "These are independent record field declarations for enrichment candidates and issue input. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/mcp_sessions_details.py", "ishiban/session_history_api.py"]
+reason = "Only the two-line success return matches. The HTTP and MCP adapters translate failures into distinct protocol types. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/roadmap_prompt_api.py::on_post", "ishiban/roadmap_prompt_api.py::on_put"]
+reason = "Falcon requires separate method names for POST and PUT. Both delegate to the same bounded submission helper. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/dashboard_dump.py", "ishiban/mcp_families.py"]
+reason = "Both adapters import the same family grouping functions. Keep their dependencies explicit. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/roadmap_portfolio_cached.py", "ishiban/roadmap_portfolio_publication.py"]
+reason = "Both decoders import the same work bounds and graph types from roadmap_portfolio_models. No decoding logic matches. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/mcp_portfolio.py", "ishiban/mcp_unlocks.py"]
+reason = "Only imports of the shared tool contracts and roadmap helpers match. The evidence and what-if tools have separate inputs. See docs/developers-guide.md#duplication-review."

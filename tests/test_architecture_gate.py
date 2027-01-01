@@ -116,6 +116,12 @@ def _assert_allowed(
     ("caller", "dependency"),
     [
         ("board_queries", "dashboard_families"),
+        ("mcp_board", "board_api"),
+        ("board_api", "mcp_transport"),
+        ("mcp_sessions", "inspector_api"),
+        ("mcp_studio", "studio_api"),
+        ("board_views", "mcp_board"),
+        ("mcp_transport", "storage.store"),
         ("board_queries", "lody_links"),
         ("board_queries", "public_projection"),
         ("board_queries", "health_projection"),

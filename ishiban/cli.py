@@ -368,12 +368,13 @@ def _serve_board(
     """
     with command_diagnostics.owned_stderr_handler():
         store = Store(database_url(state_directory), config.workspace_id)
+        web = create_app(
+            store,
+            app_config,
+            sources=ApiReaders(workspace_slug=config.selector),
+        )
         uvicorn.run(
-            create_app(
-                store,
-                app_config,
-                sources=ApiReaders(workspace_slug=config.selector),
-            ),
+            web.with_mcp(),
             host="127.0.0.1",
             port=port,
             workers=1,

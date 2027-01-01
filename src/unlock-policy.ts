@@ -118,11 +118,23 @@ function record(result: Impact, {node, credit}: Visit, immediate: boolean) {
   else result.later.push(node.id);
 }
 
+/** Match Python string ordering across locales, including characters beyond U+FFFF. */
+function compareIdentity(left: string, right: string): number {
+  let offset = 0;
+  for (const character of left) {
+    const difference = (character.codePointAt(0) ?? 0) - (right.codePointAt(offset) ?? -1);
+    if (difference !== 0) return difference;
+    // Equal code points occupy the same number of UTF-16 units on both sides.
+    offset += character.length;
+  }
+  return left.length - right.length;
+}
+
 /** List the best candidates first, breaking ties by name. */
 function shortlist(scores: ReadonlyMap<string, Impact>) {
   return [...scores]
     .filter(([, impact]) => impact.score > 0)
-    .toSorted(([a, x], [b, y]) => y.score - x.score || a.localeCompare(b))
+    .toSorted(([a, x], [b, y]) => y.score - x.score || compareIdentity(a, b))
     .slice(0, 5);
 }
 
