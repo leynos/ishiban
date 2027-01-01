@@ -1,7 +1,7 @@
 /** @file Derive links and progress from validated roadmaps without changing canonical tasks. */
 import type {Session} from '../../contracts';
 import {resolve, type Item, type Snapshot} from './external';
-import type {Anchor, Data, Detail, NumberedDetail, Task} from './format';
+import type {Anchor, Data, Detail, NumberedDetail, Step, Task} from './format';
 
 export type Status = 'unverified' | 'done' | 'ready' | 'blocked' | 'in flight';
 export interface Link {
@@ -180,3 +180,29 @@ export function indexRoadmap(
   };
 }
 export type Index = ReturnType<typeof indexRoadmap>;
+
+/** Resolve a numbered detail through the existing source-order owner index.
+ * @param index Indexed roadmap.
+ * @param anchor Task or nested detail number.
+ * @returns The task whose row contains the anchor, when present.
+ * @example taskForAnchor(indexRoadmap(roadmap, new Map()), '2.1.1')
+ */
+export function taskForAnchor(index: Index, anchor: string): Task | undefined {
+  const item = index.items.find((candidate) => candidate.number === anchor);
+  return item?.owner ?? index.tasks.find((task) => task.number === anchor);
+}
+
+/** Locate the source step for a task, detail or step anchor.
+ * @param data Verified roadmap document.
+ * @param index Indexed task and detail ownership.
+ * @param anchor Source number to locate.
+ * @returns The containing step, or undefined for another kind of anchor.
+ * @example stepForAnchor(roadmap, index, '2.1.1')
+ */
+export function stepForAnchor(data: Data, index: Index, anchor: string): Step | undefined {
+  const steps = data.phases.flatMap((phase) => phase.steps);
+  const direct = steps.find((step) => step.number === anchor);
+  if (direct) return direct;
+  const task = taskForAnchor(index, anchor);
+  return task ? steps.find((step) => step.tasks.includes(task)) : undefined;
+}

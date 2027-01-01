@@ -3,7 +3,7 @@ import {HeatControls} from './heatmap';
 import {mark} from './use-heatmap';
 import {TaskMenu} from './task-actions';
 import {describeFact} from './external';
-import {Ledger, type Controls} from './ledger';
+import {Ledger, type Controls, type LedgerControls} from './ledger';
 import type {Anchor, Data} from './format';
 import {filters, type Filter, type Index, type Status} from './model';
 
@@ -14,7 +14,7 @@ interface Input {
   mode: Mode;
   choose: (mode: Mode) => void;
   data: Data;
-  controls: Controls;
+  controls: LedgerControls;
   query: string;
   filter: Filter;
 }

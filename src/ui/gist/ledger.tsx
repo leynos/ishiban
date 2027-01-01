@@ -5,14 +5,19 @@ import {PhrasingTable, SemanticTable} from './entry-table';
 import type {Anchor, Data, Detail, Entry, Phase, Step, Task} from './format';
 import type {Index, Link, Status} from './model';
 import {type Filters, isPhaseShown, visibleSteps} from './search-text';
+import {isStepExpanded} from './step-disclosure';
 
 export interface Controls {
   heatmap?: Heatmap;
   index: Index;
   selected: string;
-  jump: (anchor: string) => void;
+  jump: (anchor: string, expandStep?: boolean) => void;
   /** Record the selection in history before a native link replaces it. */
   leave?: () => void;
+}
+export interface LedgerControls extends Controls {
+  expandedSteps: ReadonlyMap<string, boolean>;
+  toggleStep: (step: Step) => void;
 }
 const tags = {
   done: ['', 'Done'],
@@ -174,15 +179,21 @@ function Trailing({entries}: {entries: readonly Entry[]}) {
   );
 }
 /** Render all visible tasks with their original step total. */
-function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[]; controls: Controls}) {
+function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[]; controls: LedgerControls}) {
   const {done, total} = controls.index.counts(step.number);
+  const expanded = isStepExpanded(controls.index, controls.expandedSteps, step);
   return (
     <section className="step-block" id={`anchor-${step.number}`}>
       <button
         type="button"
         className="step-head"
         aria-pressed={controls.selected === step.number}
-        onClick={() => controls.jump(step.number)}
+        aria-expanded={expanded}
+        aria-controls={`step-content-${step.number}`}
+        onClick={() => {
+          controls.jump(step.number, false);
+          controls.toggleStep(step);
+        }}
       >
         <span className="step-head__row">
           <span className="step-head__title">
@@ -192,18 +203,24 @@ function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[];
             {done}/{total} tasks
           </span>
         </span>
-        {step.question && <em className="step-question">Question: {step.question}</em>}
-        {step.entries.length > 0 && <Entries entries={step.entries} />}
       </button>
-      {tasks.map((task) => (
-        <Row key={task.number} {...{task, controls}} />
-      ))}
-      <Trailing entries={step.trailing} />
+      <div id={`step-content-${step.number}`} hidden={!expanded}>
+        {expanded && (
+          <>
+            {step.question && <em className="step-question">Question: {step.question}</em>}
+            {step.entries.length > 0 && <Entries entries={step.entries} />}
+            {tasks.map((task) => (
+              <Row key={task.number} {...{task, controls}} />
+            ))}
+            <Trailing entries={step.trailing} />
+          </>
+        )}
+      </div>
     </section>
   );
 }
 /** Keep phase notes around matching steps, including phases with notes alone. */
-function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Controls; filters: Filters}) {
+function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: LedgerControls; filters: Filters}) {
   const {done, total} = controls.index.counts(phase.number);
   const steps = visibleSteps(phase, controls.index, filters);
   if (!isPhaseShown(phase, steps, filters)) return null;
@@ -239,7 +256,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
  * @param filters Search and readiness predicates.
  * @returns The navigable roadmap.
  */
-export function Ledger({data, controls, filters}: {data: Data; controls: Controls; filters: Filters}) {
+export function Ledger({data, controls, filters}: {data: Data; controls: LedgerControls; filters: Filters}) {
   return (
     <div className="ledger-body">
       {data.phases.map((phase) => (

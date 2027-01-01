@@ -1,6 +1,6 @@
 /** @file List the roadmap text that a search can match, without the export's key names. */
-import type {Detail, Entry, Phase, Step, Task} from './format';
-import type {Filter, Index} from './model';
+import type {Data, Detail, Entry, Phase, Step, Task} from './format';
+import {stepForAnchor, taskForAnchor, type Filter, type Index} from './model';
 
 /**
  * Collect the words that a reader sees in some entries.
@@ -104,8 +104,8 @@ export function showsNotes(section: Step | Phase, texts: readonly string[], {fil
 export function visibleSteps(phase: Phase, index: Index, filters: Filters): readonly VisibleStep[] {
   return phase.steps.flatMap((step) => {
     const tasks = step.tasks.filter((task) => matches(task, {step, phase}, index, filters));
-    const isShown =
-      step.tasks.length > 0 ? tasks.length > 0 : showsNotes(step, [...phaseText(phase), ...stepText(step)], filters);
+    if (step.tasks.length > 0) return tasks.length > 0 ? [{step, tasks}] : [];
+    const isShown = filters.filter === 'all' && showsText([...phaseText(phase), ...stepText(step)], filters.query);
     return isShown ? [{step, tasks}] : [];
   });
 }
@@ -120,4 +120,23 @@ export function visibleSteps(phase: Phase, index: Index, filters: Filters): read
 export function isPhaseShown(phase: Phase, steps: readonly VisibleStep[], filters: Filters) {
   if (steps.length > 0) return true;
   return phase.steps.every((step) => step.tasks.length === 0) && showsNotes(phase, phaseText(phase), filters);
+}
+
+/** Check filtered task membership independently of a step's disclosure state.
+ * @param data Full roadmap document.
+ * @param index Indexed task ownership and status.
+ * @param filters Current search and status choices.
+ * @param anchor Step, task or detail number.
+ * @returns Whether a visible step contains the requested anchor.
+ * @example isAnchorShown(data, index, {query: '', filter: 'all'}, '2.1.1')
+ */
+export function isAnchorShown(data: Data, index: Index, filters: Filters, anchor: string): boolean {
+  const step = stepForAnchor(data, index, anchor);
+  if (!step) return false;
+  const task = taskForAnchor(index, anchor);
+  for (const phase of data.phases) {
+    const visible = visibleSteps(phase, index, filters).find((candidate) => candidate.step.number === step.number);
+    if (visible) return task ? visible.tasks.some((candidate) => candidate.number === task.number) : true;
+  }
+  return false;
 }
