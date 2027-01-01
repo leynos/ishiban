@@ -5592,6 +5592,16 @@ Studio. It reflects access and evidence at ranking time. New requests fetch
 current evidence. Keep this cache within the single-workspace API boundary. The
 unpaged contract has no continuation fields.
 
+## Studio dispatch choices on demand
+
+`useCatalogues` starts no request until `ChoiceDemand.requests` is above zero.
+A control that offers Lody machines, roles, configurations, projects or MCP
+servers takes `RequestChoices` from context and calls it on focus. Add the same
+call to any new control of this kind. Do not request choices when a page or a
+draft opens, because each complete refresh starts five Lody commands. The
+demand belongs to one visit to a Studio page. Demo mode never records it.
+`tests/issue-studio-demand.test.tsx` counts the requests.
+
 ## Lody command admission
 
 [ADR 0023](adrs/adr-0023-lody-admission.md) supersedes automatic family recency

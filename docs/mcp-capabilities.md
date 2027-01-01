@@ -59,11 +59,13 @@ The maintainer approved the following presentation-only scope for version 1 on
 action or exposes new information.
 
 Layout, scrolling, focus, animation, icons, tooltips, graph geometry, clipboard
-access and editor selection are presentation-only. Their underlying facts,
-links and copyable text travel in the corresponding results. Local search,
-selection of upstream revisions and the optional inclusion of archived sessions
-do not grant access to any other workspace. Use `roadmap_portfolio` to rank the
-visible linked projects from Studio evidence. For a what-if calculation,
+access and editor selection are presentation-only. So is the moment at which
+the Studio page first asks for Lody choices. The `studio_lody_catalogues` tool
+still reads them whenever a client calls it. Their underlying facts, links and
+copyable text travel in the corresponding results. Local search, selection of
+upstream revisions and the optional inclusion of archived sessions do not grant
+access to any other workspace. Use `roadmap_portfolio` to rank the visible
+linked projects from Studio evidence. For a what-if calculation,
 `roadmap_unlocks` uses the outstanding dependencies supplied by the client. The
 what-if tool accepts up to 8,192 prerequisite edges. Portfolio source graphs
 each allow 8,192 local and external selectors. Cached graphs count them before

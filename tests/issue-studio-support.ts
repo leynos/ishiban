@@ -208,6 +208,14 @@ export function resetStudioAfterEach() {
 function notFound() {
   return new Response('Not Found', {status: 404});
 }
+/**
+ * Name the Lody choice reads among a page's requests.
+ * @param fetchSpy Spy returned by installStudioFetchMock.
+ * @returns Requested URLs in order.
+ */
+export function choiceReads(fetchSpy: ReturnType<typeof installStudioFetchMock>) {
+  return fetchSpy.mock.calls.map(([input]) => String(input)).filter((url) => url.includes('lody-catalogues'));
+}
 /** Choose a stale issue list, a board snapshot or other issue details for one test. */
 interface StudioFixture {
   /** Extra responses by path, for example the roadmap document. */

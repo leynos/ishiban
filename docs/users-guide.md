@@ -1238,6 +1238,13 @@ longer opens history to scan every family. Family selection can remain
 provisional until fresh evidence becomes available. Explicit recency requests
 remain available through the API and MCP.
 
+Studio asks for Lody choices only when a control needs them. Move to **Agent
+role**, **Machine**, **Agent config**, **Project** or **MCP servers** by
+keyboard or pointer to load them. Browsing issues, reading a roadmap, editing a
+draft and copying a prompt start no such read. If a read fails, move to another
+control and back to retry. **Refresh data** asks Lody for new choices only
+after a control on the page has used them.
+
 Studio needs five Lody lists before it can offer a new set of machines, agent
 configurations, roles, projects and MCP servers. It reads them one at a time as
 the allowance permits, so a first load takes about a minute. The page shows

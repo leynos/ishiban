@@ -1,9 +1,10 @@
 /** @file Configure and copy a Lody command without executing it. */
-import {useState} from 'react';
+import {useContext, useState} from 'react';
 import type {Catalogue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
 import type {CommandParent, ParentChoice} from './command-parents';
 import {StudioCheckbox} from './common-controls';
+import {RequestChoices} from './use-catalogues';
 import {WorkContextSettings} from './work-context';
 
 /**
@@ -87,6 +88,7 @@ function quotaDetail(entry: MachineQuota, configs: Catalogue['agentConfigs']) {
 
 /** Disable manual agent settings while a role supplies them. */
 function AgentSettings({resources, role, machine, config, model, setMachine, setConfig, setModel}: AgentSettingsProps) {
+  const requestChoices = useContext(RequestChoices);
   const quotas = resources.machines.find((item) => item.machineId === machine)?.quota;
   return (
     <fieldset disabled={!!role}>
@@ -94,6 +96,7 @@ function AgentSettings({resources, role, machine, config, model, setMachine, set
         Machine
         <select
           value={machine}
+          onFocus={requestChoices}
           onChange={(e) => {
             setMachine(e.target.value);
             setConfig('');
@@ -110,7 +113,7 @@ function AgentSettings({resources, role, machine, config, model, setMachine, set
       {quotas?.length ? <p>{quotas.map((entry) => quotaDetail(entry, resources.agentConfigs)).join(' / ')}</p> : null}
       <label>
         Agent config
-        <select value={config} onChange={(e) => setConfig(e.target.value)}>
+        <select value={config} onFocus={requestChoices} onChange={(e) => setConfig(e.target.value)}>
           <option value="">Default configuration</option>
           {resources.agentConfigs
             .filter((item) => !machine || !item.machineId || item.machineId === machine)
@@ -138,9 +141,12 @@ function McpServerSettings({
   available: Catalogue['mcpServers'];
   setServers: (value: string[]) => void;
 }) {
+  const requestChoices = useContext(RequestChoices);
   return (
     <details>
-      <summary>MCP servers · {serverCount(servers)}</summary>
+      <summary onFocus={requestChoices} onClick={requestChoices}>
+        MCP servers · {serverCount(servers)}
+      </summary>
       {available.map((item) => (
         <StudioCheckbox
           key={item.serverId}
@@ -215,6 +221,7 @@ export function DispatchBuilder({
   canCopyCommand = true,
   ...control
 }: Props & BranchControl) {
+  const requestChoices = useContext(RequestChoices);
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
@@ -255,7 +262,7 @@ export function DispatchBuilder({
       </p>
       <label>
         Agent role
-        <select value={role} onChange={(e) => setRole(e.target.value)}>
+        <select value={role} onFocus={requestChoices} onChange={(e) => setRole(e.target.value)}>
           <option value="">Manual configuration</option>
           {resources.agentRoles.map((item) => (
             <option key={item.roleId} value={item.roleId}>

@@ -55,6 +55,7 @@ describe('IssueStudio', () => {
 
   it('shows each quota window without treating an exhausted provider as a machine ban', async () => {
     const {user} = renderLive();
+    await user.click(await screen.findByLabelText('Machine'));
     const machine = await screen.findByRole('option', {
       name: 'workstation-01 · online · codex exhausted · anthropic 12.5% used'
     });
@@ -96,6 +97,8 @@ describe('IssueStudio', () => {
     expect(screen.getByRole('status').textContent).toContain('rate_limited');
     expect(screen.getByText(/Read-only preview/i)).toBeTruthy();
 
+    await user.click(screen.getByLabelText('Agent role'));
+    await screen.findByRole('option', {name: 'python-architect'});
     await user.selectOptions(screen.getByLabelText('Agent role'), 'r1');
     const bundleBox = screen.getByLabelText('Select issue #108 for bundle');
     await user.click(bundleBox);

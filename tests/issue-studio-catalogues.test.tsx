@@ -1,6 +1,6 @@
 /** @file Check that the browser follows a deferred Lody refresh without repeating it. */
 import {expect, it, mock} from 'bun:test';
-import {act, render, renderHook, screen, waitFor} from '@testing-library/react';
+import {act, fireEvent, render, renderHook, screen, waitFor} from '@testing-library/react';
 import {useCatalogues} from '../src/ui/issue-studio/use-catalogues';
 import type {Catalogue} from '../src/studio-contracts';
 import {catalogueFrame, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
@@ -38,7 +38,7 @@ it('asks for a refresh once, then follows it to the finished snapshot', async ()
     () => catalogueFrame(pending(3)),
     () => catalogueFrame()
   ]);
-  const view = renderHook(() => useCatalogues(true, true));
+  const view = renderHook(() => useCatalogues({requests: 1, isRefresh: true}));
   await waitFor(() => expect(view.result.current.data?.machines).toHaveLength(1));
   expect(spy.mock.calls.map(([input]) => String(input))).toEqual([`${ROUTE}?refresh=1`, ROUTE, ROUTE]);
   await act(() => Bun.sleep(30));
@@ -47,7 +47,7 @@ it('asks for a refresh once, then follows it to the finished snapshot', async ()
 
 it('keeps the last frame when a later read fails, and stops', async () => {
   const spy = answerInOrder([() => catalogueFrame(pending(2)), () => new Response(null, {status: 503})]);
-  const view = renderHook(() => useCatalogues(true, false));
+  const view = renderHook(() => useCatalogues({requests: 1, isRefresh: false}));
   await waitFor(() => expect(view.result.current.failed).toBe(true));
   expect(view.result.current.data?.refresh?.completed).toBe(2);
   await act(() => Bun.sleep(30));
@@ -56,7 +56,7 @@ it('keeps the last frame when a later read fails, and stops', async () => {
 
 it('stops following when the page leaves', async () => {
   const spy = answerInOrder([() => catalogueFrame(pending(1))]);
-  const view = renderHook(() => useCatalogues(true, false));
+  const view = renderHook(() => useCatalogues({requests: 1, isRefresh: false}));
   await waitFor(() => expect(view.result.current.data).toBeDefined());
   view.unmount();
   const reads = spy.mock.calls.length;
@@ -69,6 +69,7 @@ it('shows progress while issues stay usable', async () => {
     routes: {[ROUTE]: () => catalogueFrame({...pending(2), refresh: {completed: 2, total: 5, retryAfterSeconds: 60}})}
   });
   render(<StudioPage isDemo={false} />);
+  fireEvent.focus(await screen.findByLabelText('Machine'));
   await screen.findByText(/Reading Lody choices · 2 of 5/);
   expect(await screen.findByLabelText<HTMLTextAreaElement>('Composed prompt')).toBeDefined();
 });

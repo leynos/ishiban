@@ -12,7 +12,14 @@ import {useNavigation} from '../gist/navigation';
 import type {PageState} from '../gist/workspace';
 import type {FallbackMemory} from './roadmap-outline';
 import {Roadmap} from './roadmap-page';
-import {type CatalogueRead, dispatchNotice, useCatalogues} from './use-catalogues';
+import {
+  type CatalogueRead,
+  type ChoiceDemand,
+  dispatchNotice,
+  NO_DEMAND,
+  RequestChoices,
+  useCatalogues
+} from './use-catalogues';
 import {PageHeading} from '../page-heading';
 import {ISSUE_HEADING, ROADMAP_HEADING} from './studio-headings';
 interface Props {
@@ -27,11 +34,11 @@ function useProjection<T>(path: string, schema: Schema.Decoder<T>, isDemo: boole
   const frame = useRead(isDemo ? '' : path, schema);
   return {data: frame?.data, failed: frame?.failed ?? false};
 }
-/** Fetch independent projections in parallel. */
-function useWorkspace({isDemo, refresh}: {isDemo: boolean; refresh: boolean}) {
+/** Fetch independent projections in parallel. Dispatch choices wait until a control needs them. */
+function useWorkspace({isDemo, refresh, demand}: {isDemo: boolean; refresh: boolean; demand: ChoiceDemand}) {
   const suffix = refresh ? '?refresh=1' : '';
   const repos = useProjection(`/api/v1/studio/repositories${suffix}`, Repositories, isDemo);
-  const configs = useCatalogues(!isDemo, refresh);
+  const configs = useCatalogues(isDemo ? NO_DEMAND : demand);
   const board = useProjection('/api/v1/snapshot', SnapshotSchema, isDemo);
   return joinWorkspace({isDemo, repos, configs, board});
 }
@@ -101,6 +108,16 @@ function repositoryOptions({
   const repository = current?.accessStatus === 'accessible' ? current.repository : '';
   return {options, current, repository};
 }
+/** Read once for any number of controls, and again only after a failure. */
+function requestChoices(
+  configs: CatalogueRead,
+  seen: ChoiceDemand,
+  setDemand: (change: (current: ChoiceDemand) => ChoiceDemand) => void
+) {
+  if (configs.isWanted && !configs.failed) return;
+  // One click can report both focus and activation before the page renders again.
+  setDemand((current) => (current.requests > seen.requests ? current : {...current, requests: seen.requests + 1}));
+}
 /** Resolve the selected workspace before rendering either Studio page. */
 function Workspace({
   roadmap,
@@ -111,21 +128,31 @@ function Workspace({
   setChoice,
   memory,
   pages,
-  fallbackPages
+  fallbackPages,
+  demand,
+  setDemand
 }: Props &
   Pick<LedgerProps, 'refresh'> & {
+    demand: ChoiceDemand;
+    setDemand: (change: (current: ChoiceDemand) => ChoiceDemand) => void;
     choice: string;
     setChoice: (value: string) => void;
     pages: Map<string, PageState>;
     fallbackPages: Map<string, FallbackMemory>;
   }) {
-  const data = useWorkspace({isDemo, refresh});
+  const data = useWorkspace({isDemo, refresh, demand});
   const {repos, snapshot, catalogue, id} = data;
-  if (roadmap) return <RoadmapWorkspace {...{isDemo, workspaceSlug, data, refresh, pages, fallbackPages}} />;
+  const request = () => isDemo || requestChoices(data.configs, demand, setDemand);
+  if (roadmap)
+    return (
+      <RequestChoices value={request}>
+        <RoadmapWorkspace {...{isDemo, workspaceSlug, data, refresh, pages, fallbackPages}} />
+      </RequestChoices>
+    );
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos.data, choice});
   const notice = workspaceNotice({isDemo, data, current});
   return (
-    <>
+    <RequestChoices value={request}>
       <select
         className="max-w-lg"
         aria-label="Repository"
@@ -142,7 +169,7 @@ function Workspace({
         key={repository}
         {...{repository, isDemo, refresh, catalogue, snapshot, workspaceSlug: id ?? workspaceSlug, notice, memory}}
       />
-    </>
+    </RequestChoices>
   );
 }
 /** Keep live drafts apart from synthetic ones across remounts of the data boundary. */
@@ -158,6 +185,7 @@ function useModeMemory<T>(isDemo: boolean): Map<string, T> {
 export function IssueStudio(props: Props) {
   const [choice, setChoice] = useState('');
   const [revision, setRevision] = useState(0);
+  const [demand, setDemand] = useState(NO_DEMAND);
   const pages = useModeMemory<PageState>(props.isDemo);
   const fallbackPages = useModeMemory<FallbackMemory>(props.isDemo);
   return (
@@ -167,7 +195,11 @@ export function IssueStudio(props: Props) {
           className="btn btn-sm"
           type="button"
           disabled={props.isDemo}
-          onClick={() => setRevision((value) => value + 1)}
+          onClick={() => {
+            setRevision((value) => value + 1);
+            // Choices that nothing used yet need no new Lody reads.
+            setDemand((current) => ({...current, isRefresh: current.requests > 0}));
+          }}
         >
           Refresh data
         </button>
@@ -177,6 +209,8 @@ export function IssueStudio(props: Props) {
         setChoice={setChoice}
         pages={pages}
         fallbackPages={fallbackPages}
+        demand={demand}
+        setDemand={setDemand}
         key={String(props.isDemo) + revision}
         {...props}
         refresh={revision > 0}
