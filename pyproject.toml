@@ -1270,6 +1270,10 @@ members = ["tests/test_agent_evidence.py", "tests/test_mcp_lody_usage.py", "test
 reason = "Only the imports of shared test support match. Each suite uses the same journal, Studio and MCP helpers to check a different reader. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/inferred_pull_requests.py", "ishiban/worktree_upstreams.py"]
+reason = "Only the imports of the shared inference types match. One module asks Git and the other caches answers. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["tests/studio_support.py", "tests/test_studio_api.py"]
 reason = "Only runtime and typing imports match. The fixture module already owns the shared Studio service, client and Lody stubs. See docs/developers-guide.md#duplication-review."
 
@@ -1557,7 +1561,9 @@ members = [
   "tests/test_collector_storage_recovery.py",
   "tests/test_enrichment_boundary.py",
   "ishiban/agent_evidence.py",
+  "ishiban/collector_catalogue.py",
   "ishiban/github_app_lookup.py",
+  "ishiban/inferred_pull_requests.py",
   "ishiban/mcp_transport.py",
   "ishiban/pull_request_details.py",
   "ishiban/storage/remote_cache_queries.py",

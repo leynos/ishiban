@@ -9,7 +9,7 @@ from ishiban import collector_publication as publication
 from ishiban import collector_retry as retry
 from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
-from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
+from ishiban.collector_catalogue import resolve_session_entry
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
 from ishiban.collector_health import (
     SourceHealth,
@@ -120,7 +120,7 @@ class Collector:
             selected.github_transport or unconfigured_transport
         )
         self._sleep = scope.settings.sleep
-        self.enrichment = enrichment.EnrichmentCaches()
+        self.enrichment = enrichment.EnrichmentCaches(selected.inferred)
         shared = CollectorResources(workspace, selected, read_background_tasks)
         readers = collector_wiring.CollectorReaders(store, workspace, selected, shared)
         self.lody_semaphore = shared.lody_semaphore
@@ -153,6 +153,7 @@ class Collector:
                 self.activity_enrichment,
             )
             return
+        catalogue = await self.enrichment.inferred.fill(catalogue)
         urls = [r.url for s in catalogue.sessions for r in s.pull_requests]
         enrich = functools.partial(self._enrich_prs, catalogue) if self.github else None
         sync = SharedDefaultsSync(
@@ -226,11 +227,7 @@ class Collector:
         return resolve_session_entry(
             session,
             persisted,
-            SessionEvidence(
-                self.enrichment.pr_cache,
-                self.enrichment.pr_stack_cache,
-                self.default_branch_cache,
-            ),
+            self.enrichment.evidence(self.default_branch_cache),
             background_task_sources=sources,
         )
 

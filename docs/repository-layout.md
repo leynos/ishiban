@@ -10,6 +10,10 @@ This page locates the proof of concept's runtime components and verification.
   and `studio_recovery.py` repeats a read after replacing a damaged cache.
   `studio_config.py` defines `StudioServiceConfig`, the service's injected
   dependencies.
+- `ishiban/pr_inference.py` decides what a tracked upstream implies.
+  `ishiban/worktree_upstreams.py` reads the upstream from Git,
+  `ishiban/github_branch_prs.py` asks GitHub about it, and
+  `ishiban/inferred_pull_requests.py` caches the answers for the collector.
 - `ishiban/observer_ownership.py` keeps one user's collectors from observing the
   same workspace twice.
 - `ishiban/agent_evidence.py` finds agent labels in the journal and Studio's

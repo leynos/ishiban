@@ -213,6 +213,33 @@ with a clear remediation message if either is missing or unreadable; pass
 the local board cleanly when GitHub App configuration is absent, or when no
 configuration directory can be found.
 
+### Pull requests inferred from a branch
+
+Lody sometimes omits a task's pull request. When Lody lists none,
+`ishiban collect` looks for the most recent pull request from the GitHub branch
+that the task's Git worktree tracks. The board then uses it like any other pull
+request, including for the workflow stage. The inspector marks it "inferred from
+`owner/repository:branch`", and the task tooltip says "inferred from branch".
+In the HTTP and MCP responses, `inferredFrom` on the pull request names the
+branch.
+
+- A pull request that Lody lists always replaces an inferred one.
+- Open, closed and merged pull requests all count. The latest creation time
+  wins, whatever was commented on since. Pull requests from a fork count when
+  the task tracks the fork's branch.
+- A task has no inferred pull request if its branch tracks nothing, tracks the
+  repository's default branch, or tracks a branch outside GitHub. The local
+  branch name alone is not enough.
+- **Only tasks whose worktree is on the collector's computer qualify.** Lody
+  does not report the tracked branch, so Ishiban reads it from Git below
+  `~/.lody/repos`, or below `LODY_DATA_DIR` if that is set. For tasks that run
+  on another computer, run the collector there.
+
+The collector checks a branch again after 15 minutes, or after a day for an
+archived task. If GitHub fails or limits requests, or the worktree is gone, the
+last inferred pull request stays. It goes when GitHub confirms that there is
+none, or when the task tracks another branch.
+
 ## Draft a prompt from GitHub issues
 
 Choose **Issue → Prompt** or open `/studio/issues` on the local server. Select
@@ -449,22 +476,24 @@ directly across task marks updates immediately, focus and Tab open it at once,
 and a tooltip opened just after another closes appears without delay. The
 tooltip headlines the primary pull request's title when the collector has
 supplied one, and otherwise the session title. It lists the repository, branch,
-pull-request number, workflow stage, current-tab activity, failure or blocked
-condition, and evidence provenance as separate, labelled rows. The number names
-the recorded primary PR and adds how many further PRs the task carries. If no
-primary is recorded, the tooltip uses the available PR statuses and URLs. While
-the inspector is open, both views also use any stack evidence it loads to
-identify the top PR. A task with no PR reads "No pull request". An empty
-condition reads as "None reported", and activity the collector has not resolved
-reads "unknown" rather than a guessed state. When the selected tab is still
-provisional, the tooltip says so rather than implying a settled choice. Select
-the task to open the inspector for turn errors, evidence history, and
-interactive Lody and pull-request links; the tooltip itself never holds a
-control. Escape closes the tooltip first and the inspector second, and focus
-stays on the mark; when closing the inspector restores focus to a mark, that
-mark's tooltip reopens on the restored focus. Moving the pointer onto the
-tooltip keeps it readable. Empty cells never open a tooltip. List view keeps
-its larger session buttons unchanged.
+pull-request number (marked when
+[inferred from a branch](#pull-requests-inferred-from-a-branch)), workflow
+stage, current-tab activity, failure or blocked condition, and evidence
+provenance as separate, labelled rows. The number names the recorded primary PR
+and adds how many further PRs the task carries. If no primary is recorded, the
+tooltip uses the available PR statuses and URLs. While the inspector is open,
+both views also use any stack evidence it loads to identify the top PR. A task
+with no PR reads "No pull request". An empty condition reads as "None
+reported", and activity the collector has not resolved reads "unknown" rather
+than a guessed state. When the selected tab is still provisional, the tooltip
+says so rather than implying a settled choice. Select the task to open the
+inspector for turn errors, evidence history, and interactive Lody and
+pull-request links; the tooltip itself never holds a control. Escape closes the
+tooltip first and the inspector second, and focus stays on the mark; when
+closing the inspector restores focus to a mark, that mark's tooltip reopens on
+the restored focus. Moving the pointer onto the tooltip keeps it readable.
+Empty cells never open a tooltip. List view keeps its larger session buttons
+unchanged.
 
 Opening a tooltip is passive. It reads only the task facts the board already
 holds, so it never contacts Lody or GitHub, starts a collector read, or moves

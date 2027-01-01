@@ -358,6 +358,8 @@ def _pull_request_projection(request: domain.PullRequest) -> dict[str, object]:
         encoded["defaultBranchName"] = request.default_branch_name
     if request.has_coderabbit_review:
         encoded["hasCodeRabbitReview"] = True
+    if request.inferred_from is not None:
+        encoded["inferredFrom"] = request.inferred_from
     return encoded
 
 

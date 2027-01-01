@@ -37,6 +37,7 @@ _ALLOWED = {
         "typing",
     },
     "pr_identity": {"re"},
+    "pr_inference": {"collections.abc", "typing"},
     "primary_pr": _DOMAIN,
     "pure": frozenset(),
     "refresh_policy": {"dataclasses", "typing"},

@@ -96,6 +96,12 @@ export function PullRequestDetails(props: {readonly session: Session}): ReactEle
   );
 }
 
+/** Describe the lifecycle and any inference; for example, "open; inferred from leynos/ishiban:fix". */
+function pullRequestState({status, inferredFrom}: Session['pullRequests'][number]): string {
+  const state = status.replaceAll('-', ' ');
+  return inferredFrom ? `${state}; inferred from ${inferredFrom}` : state;
+}
+
 /** Render one safe PR link with its status; for example, show a fallback for a blank title. */
 function PullRequestRow({pullRequest}: {readonly pullRequest: Session['pullRequests'][number]}): ReactElement {
   const hasWebUrl = isWebUrl(pullRequest.url);
@@ -111,7 +117,7 @@ function PullRequestRow({pullRequest}: {readonly pullRequest: Session['pullReque
         <span>{title}</span>
       )}
       <PullRequestNumber url={pullRequest.url} />
-      <small>{pullRequest.status.replaceAll('-', ' ')}</small>
+      <small>{pullRequestState(pullRequest)}</small>
     </li>
   );
 }

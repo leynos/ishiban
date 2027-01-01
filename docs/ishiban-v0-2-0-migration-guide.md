@@ -60,6 +60,10 @@ refreshes. Older clients can omit both. An incomplete or malformed pair returns
 HTTP 400. A changed workspace or revision returns HTTP 409. Reload the board
 and check the selection before retrying.
 
+The board can now show a pull request that Lody did not list, which can move a
+task out of Planning. The inspector says which branch it was inferred from. See
+[pull requests inferred from a branch](users-guide.md#pull-requests-inferred-from-a-branch).
+
 ## Issue-to-Prompt Studio
 
 Version 0.2.0 adds a page at `/studio/issues` that turns a linked GitHub issue

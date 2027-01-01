@@ -31,7 +31,10 @@ from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
 from ishiban.cli_directories import CommandDirectories, OptionalLimit, working_directory
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_github import build_collector_github_transport
+from ishiban.collector_github import (
+    build_collector_github_transport,
+    build_inference,
+)
 from ishiban.collector_log import log_worker
 from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import collector_lock
@@ -167,6 +170,7 @@ async def collect(
                         gh_transport.read_pr_batch if gh_transport is not None else None
                     ),
                     companions=companions,
+                    inferred=build_inference(gh_transport, environ=os.environ),
                 ),
             )
         finally:

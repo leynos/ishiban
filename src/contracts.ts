@@ -31,7 +31,8 @@ export const PullRequestSchema = Schema.Struct({
   status: Schema.String,
   baseRefName: Schema.optional(Schema.NullOr(Schema.String)),
   defaultBranchName: Schema.optional(Schema.NullOr(Schema.String)),
-  hasCodeRabbitReview: Schema.optional(Schema.Boolean)
+  hasCodeRabbitReview: Schema.optional(Schema.Boolean),
+  inferredFrom: Schema.optional(Schema.NullOr(Schema.String))
 });
 const BackgroundTaskSourceSchema = Schema.Literals(['automation', 'schedule', 'native_background']);
 const NavigationSchema = Schema.Struct({

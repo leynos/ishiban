@@ -106,6 +106,7 @@ _WARNING_LOGGERS = (
     "ishiban.cached_lody_reads",
     "ishiban.github_app_transport",
     "ishiban.github_pr",
+    "ishiban.inferred_pull_requests",
     "ishiban.session_inspection",
     "ishiban.live_background_probe",
     "ishiban.mcp_sessions_ops",

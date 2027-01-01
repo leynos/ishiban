@@ -53,6 +53,7 @@ if typ.TYPE_CHECKING:
     from ishiban.domain import IdleStatusReader
     from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
+    from ishiban.inferred_pull_requests import InferredPullRequests
     from ishiban.observation import SourcePorts
     from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
@@ -147,6 +148,7 @@ class CollectorOptions:
     supervision: SourceSupervision = dc.field(default_factory=SourceSupervision)
     auxiliary_tasks: bool = True
     companions: tuple[Companion, ...] = ()
+    inferred: InferredPullRequests | None = None
 
     def __post_init__(self) -> None:
         """Reject conflicting modes before constructing any auxiliary readers.
