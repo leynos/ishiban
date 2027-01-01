@@ -46,6 +46,16 @@ export is available, and sends the selected task as data with each preview. The
 worker checks the task's number and limits, but does not compare the task with
 the roadmap, because the operator reviews the text before copying it.
 
+A structured step is a distinct preview target. The browser takes its original
+Markdown from the selected revision and all task blocks from that revision's
+outline, independent of filters and disclosure. It refuses a preview when an
+exported task has no source block. The worker accepts exactly one task or step
+target, validates parent numbering and source size, and uses the same template
+limits, project settings and document references for both. Task-only free
+variables receive an explicit error in step mode; the starter step template
+shows the supported task loop. Browser memory uses a step-prefixed draft key
+within the existing document key. MCP and HTTP use the same renderer and bank.
+
 A revision is the SHA-256 digest of the sorted JSON array
 `[repository, templates, profile]`, where `templates` maps every name, starters
 included, to its source. Two consequences follow. A shared template edit

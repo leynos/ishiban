@@ -1416,6 +1416,34 @@ The draft shows prerequisites from the structured roadmap when it is available.
 The Markdown fallback reads each task's own `Requires` clauses and keeps its
 source excerpt intact, including nested detail text.
 
+To prepare one brief for a whole structured step, select its heading and use
+**Draft full step prompt** in the inspector, or choose **Prepare step prompt**
+from the heading's context menu. The editor identifies the project, phase and
+step, and shows the original Markdown. Its preview includes every task in
+source order, including completed or filtered tasks and tasks inside a closed
+step. An empty step has an empty `tasks` list. Missing source blocks produce an
+explicit unavailable message. Step drafts have their own edit and reset state
+within the selected project and roadmap revision. They never start a session.
+The Markdown-only fallback explains that full-step prompts need a structured
+roadmap export; its single-task drafts remain available.
+
+The same template bank, project YAML and document references apply. The
+project's selected template stays selected. A task-only template reports that
+it needs a task; choose **Step overview** or edit a template for step facts.
+The **Step overview** example iterates over the full list. To build a similar
+template, put `{% for item in tasks %}`, `{{ item.block }}` and `{% endfor %}`
+on three consecutive lines. Each iteration includes the task and its original
+checkbox.
+
+`step.number`, `step.title`, `step.question`, `step.phaseNumber`,
+`step.phaseTitle`, `step.markdown` and `step.tasks` describe the selected step.
+`tasks` holds each task's `number`, `text`, `block`, `checked`, `path` and
+`sections`. `phase.number` and `phase.title` describe its parent;
+`roadmap_excerpt` holds the exact phase introduction and full step Markdown. The
+`block` includes nested details and written prerequisites. The preview still
+has the usual `project`, `references`, `branch` and `roadmap.path` variables.
+Copying the prompt is an operator action; no Lody command is run.
+
 ### Reuse a project prompt
 
 In a live project, choose a task and **Draft prompt**. **Template** selects

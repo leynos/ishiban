@@ -292,9 +292,31 @@ Required references:
 Check prerequisites and repository guidance. Report verification evidence and risks.
 """
 
+_STEP_BRIEF = """Prepare step {{ step.number }} for {{ project_name }}.
+
+{% if step.question %}Question: {{ step.question }}
+{% endif %}
+Source: {{ roadmap.path }}
+
+{{ roadmap_excerpt }}
+
+Task source blocks, in roadmap order:
+{% for item in tasks %}
+{{ item.block }}
+{% endfor %}
+{% if references %}
+Required references:
+{% for ref in references %}
+- {{ ref | code }}
+{% endfor %}
+{% endif %}
+Check the complete step and report verification evidence and risks.
+"""
+
 BUILTINS = {
     "Implement": "Implement " + _BRIEF,
     "ExecPlan Prompt": _EXECPLAN,
     "Review": "Review the implementation of " + _BRIEF,
+    "Step overview": _STEP_BRIEF,
 }
 PROFILES = {"leynos/statelet": _STATELET}

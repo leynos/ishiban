@@ -9,6 +9,7 @@ from ishiban.mcp_composer_support import (
     object_fields,
     optional_string,
 )
+from ishiban.mcp_studio_schemas import STEP_PROMPT_SCHEMA
 
 type Handler = cabc.Callable[[dict[str, object]], dict[str, object]]
 type ToolContract = tuple[str, dict[str, object], Handler]
@@ -153,17 +154,19 @@ COMPOSERS: dict[str, ToolContract] = {
         compose_issue_prompt,
     ),
     "studio.compose_roadmap_prompt": (
-        "Render a roadmap task prompt and branch with the shared local template rules.",
+        "Render a roadmap task or step prompt with the shared local template rules.",
         {
             "type": "object",
             "additionalProperties": False,
-            "required": ["repository", "source", "options", "references", "task"],
+            "required": ["repository", "source", "options", "references"],
+            "oneOf": [{"required": ["task"]}, {"required": ["step"]}],
             "properties": {
                 "repository": _STRING,
                 "source": _STRING,
                 "options": _STRING,
                 "references": {"type": ["array", "null"], "items": _STRING},
                 "task": _TASK,
+                "step": STEP_PROMPT_SCHEMA,
                 "template": _STRING,
                 "branch": _STRING,
             },
