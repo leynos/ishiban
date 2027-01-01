@@ -11,6 +11,7 @@ from ishiban.roadmap_resolution import (
     ExportOutcome,
     ResolutionPorts,
     RoadmapKey,
+    RoadmapRef,
     RoadmapSource,
 )
 
@@ -31,16 +32,16 @@ class _World:
         self.stored: tuple[RoadmapKey, RoadmapSource | None] | None = None
         self.exports = 0
 
-    async def head(self, repository: str) -> str | None:
-        """Return the current commit.
+    async def ref(self, repository: str) -> RoadmapRef | None:
+        """Resolve the scripted branch to the current commit.
 
         Returns
         -------
-        str or None
+        RoadmapRef or None
             None for an empty repository.
         """
         del repository
-        return self.commit
+        return None if self.commit is None else RoadmapRef("main", self.commit)
 
     async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
         """Return one file at the current commit.
@@ -110,7 +111,7 @@ class _World:
         ResolutionPorts
             Ports without an external effect.
         """
-        return ResolutionPorts(self.head, self.text, self.identify, self.render, self)
+        return ResolutionPorts(self.ref, self.text, self.identify, self.render, self)
 
 
 @pytest.mark.asyncio
@@ -161,6 +162,19 @@ _STEPS = st.lists(
 )
 
 
+def _check_source(
+    source: RoadmapSource | None, markdown: str, binary: ExporterIdentity | None
+) -> None:
+    """Require the preferred document and no export from another binary."""
+    assert source is not None, "A present document must be served."
+    assert source.markdown == markdown, "Prefer docs, and read only the checked commit."
+    if source.export is not None:
+        assert binary is not None, "Only an installed binary can export."
+        assert source.export["by"] == binary.sha256, (
+            "Never reuse another binary's export."
+        )
+
+
 @given(steps=_STEPS)
 @pytest.mark.asyncio
 async def test_every_read_matches_its_commit_and_binary(
@@ -177,18 +191,13 @@ async def test_every_read_matches_its_commit_and_binary(
         world.is_transient = is_transient
         before = world.stored
         result = await world.ports().refresh("a/b")
+        assert result.ref == (commit and RoadmapRef("main", commit)), (
+            "Every outcome must name the commit that was checked."
+        )
         if commit is None or not paths:
             assert result.source is None, "An absent document has no source."
             continue
-        assert result.source is not None, "A present document must be served."
-        assert result.source.markdown == f"{commit}:{paths[0]}", (
-            "Prefer docs, and read only the checked commit."
-        )
-        if result.source.export is not None:
-            assert binary is not None, "Only an installed binary can export."
-            assert result.source.export["by"] == binary.sha256, (
-                "Never reuse another binary's export."
-            )
+        _check_source(result.source, f"{commit}:{paths[0]}", binary)
         if not result.is_final:
             assert world.stored == before, "A transient failure must not be stored."
 

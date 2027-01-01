@@ -6,7 +6,7 @@ from unittest import mock
 
 from ishiban.github_app_http import GitHubRateLimitSnapshot
 from ishiban.github_app_transport import GitHubGraphQLResponse
-from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
+from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome, RoadmapRevision
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
@@ -45,6 +45,17 @@ def head_frame(
         The cheap commit check that precedes any text download.
     """
     return _frame(None if commit is None else {"oid": commit}, name)
+
+
+def release_frame(tag: str, commit: str, *, name: str = "a/b") -> GitHubGraphQLResponse:
+    """Return the latest published release, for example ``v1.0``, at a commit.
+
+    Returns
+    -------
+    GitHubGraphQLResponse
+        The commit check for the ``release`` revision.
+    """
+    return _frame({"tagName": tag, "tagCommit": {"oid": commit}}, name)
 
 
 def roadmap_frame(markdown: str | None, *, name: str = "a/b") -> GitHubGraphQLResponse:
@@ -101,7 +112,9 @@ async def read_roadmap(
         What the reader established about the repository.
     """
     transport = typ.cast("GitHubAppTransport", github)
-    return await reader.refresh(transport, "a/b", is_forced=refresh)
+    return await reader.refresh(
+        transport, "a/b", is_forced=refresh, revision=RoadmapRevision.HEAD
+    )
 
 
 def requested_expressions(github: mock.AsyncMock) -> list[str]:

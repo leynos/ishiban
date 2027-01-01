@@ -110,14 +110,8 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Roadmap export not saved reason=access",
     }),
     "ishiban.studio_roadmap": frozenset({
-        "Studio roadmap read unavailable category=deadline",
-        "Studio roadmap read unavailable category=protocol",
-        "Studio roadmap read unavailable category=auth",
-        "Studio roadmap read unavailable category=not_installed",
-        "Studio roadmap read unavailable category=rate_limited",
-        "Studio roadmap read unavailable category=http",
+        # The access check fails before a revision is resolved.
         "Studio roadmap read unavailable category=storage",
-        "Studio roadmap read unavailable category=os",
     }),
     "ishiban.roadmap_prompt_api": frozenset({
         "Roadmap prompt request rejected category=conflict",

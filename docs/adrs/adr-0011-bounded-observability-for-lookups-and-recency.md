@@ -650,6 +650,27 @@ Each carries pseudonymous workspace and session tags. Fixed counters record
 cache decisions, stale selections and limited turn lookups. Message text, turn
 IDs and session IDs stay out of every record.
 
+### 2026-12-24: Roadmap revision diagnostics
+
+Studio can read a roadmap from the default branch, from `main` or from the
+latest release. Each record of such a read now names that revision:
+
+- `Studio roadmap read unavailable category=<c> revision=<r>`
+  (`ishiban.studio_roadmap`) replaces the message of 2026-12-23 that has no
+  `revision`. The categories do not change, and `<r>` is `head`, `main` or
+  `release`. A storage failure outside the revision's own read, such as in the
+  access check, stays `category=storage` without `revision`.
+- `Studio roadmap read outcome=<o> revision=<r>` (`ishiban.studio_roadmap`) is
+  recorded at `DEBUG` when GitHub answers, because absence is a normal result.
+  `<o>` is `refreshed` after a new export, `revalidated` when the commit and
+  the exporter have not changed, or `absent`.
+
+`revision` is one of three fixed values, so it adds no caller-supplied text.
+Repository names, release tags and commits stay out of these records.
+[PR #180](https://github.com/leynos/ishiban/pull/180) proposes the metrics for
+these reads. The developer guide Table 1 carries the same allowlist as
+`tests/diagnostic_assertions.py` and `tests/diagnostic_patterns.py`.
+
 ### 2026-12-25: Uneven roadmap tables
 
 `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
