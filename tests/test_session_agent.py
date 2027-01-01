@@ -297,9 +297,9 @@ async def test_cache_is_keyed_by_session_and_expires_successfully(
     assert await service.read("lody-session-1") is not None, (
         "A successful cache entry must refresh after five minutes."
     )
-    assert len(await wait_for_calls(call_log, 3)) == 3, (
-        "The session must be read again, but its configuration name is still fresh."
-    )
+    calls = await wait_for_calls(call_log, 3)
+    assert len(calls) == 3, "The configuration name must still be fresh."
+    assert calls[2].startswith("session\tshow"), "Read the session again."
 
 
 @pytest.mark.asyncio

@@ -143,8 +143,8 @@ class SessionAgentDetails:
         """Return agent labels without requesting or retaining secret fields.
 
         The observed assignment replaces a session read when the journal has
-        one. At most one command then runs, to name a configuration that no
-        local source can name.
+        one. A command then runs only to name a configuration that no local
+        source can name, or to find an agent type that its label lacks.
 
         For example, a configuration lookup failure preserves the session's
         agent type and configuration ID while leaving the name unavailable.
@@ -157,13 +157,32 @@ class SessionAgentDetails:
         if self._evidence is not None:
             assigned = await self._evidence.assignment(session_id)
             if _is_usable(assigned):
-                return await self._described(assigned)
+                return await self._typed(
+                    await self._described(assigned), (session_id, basis)
+                )
         session = await self._session(session_id, basis)
         if session is None:
             return None
         if not _is_usable(session.agent_config_id):
             return AgentDetails(agent_type=session.agent_type)
         return await self._described(session.agent_config_id, session.agent_type)
+
+    async def _typed(self, details: AgentDetails, key: tuple[str, int]) -> AgentDetails:
+        """Ask the session for its agent type when its named label lacks one.
+
+        An unavailable name is asked for again later, so it starts nothing here.
+
+        Returns
+        -------
+        AgentDetails
+            Unchanged if the session now uses a different configuration.
+        """
+        if details.agent_type or details.configuration_name is None:
+            return details
+        session = await self._session(*key)
+        if session is None or session.agent_config_id != details.configuration_id:
+            return details
+        return msgspec.structs.replace(details, agent_type=session.agent_type)
 
     async def _described(
         self, config_id: str, agent_type: str | None = None

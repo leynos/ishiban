@@ -1,6 +1,7 @@
 """Prove that agent labels come from local evidence before Lody (#211)."""
 
 import asyncio
+import dataclasses as dc
 import functools
 import typing as typ
 from unittest import mock
@@ -8,12 +9,13 @@ from unittest import mock
 import httpx2
 import pytest
 import pytest_asyncio
+import sqlalchemy as sa
 
 from ishiban import agent_evidence, session_agent
 from ishiban.agent_evidence import LocalAgentEvidence
 from ishiban.api import create_app
 from ishiban.api_routes import AppConfig
-from ishiban.domain import CatalogueEntry
+from ishiban.domain import CatalogueEntry, StorageUnavailableError
 from ishiban.lody_budget import Lane
 from ishiban.session_agent import AgentDetails, AgentSources, SessionAgentDetails
 from ishiban.storage.remote_cache_lody import replace_lody_catalogues
@@ -217,6 +219,39 @@ async def test_a_session_without_an_assignment_asks_lody(rig: _Rig) -> None:
     await rig.assign("s3", None)
     assert await rig.reader().read("s3") == _named("Online c1"), "Confirm it online."
     assert rig.started == ["session s3", "agent-config c1"], "Use both commands."
+
+
+@pytest.mark.asyncio
+async def test_a_dropped_assignment_is_not_kept(rig: _Rig) -> None:
+    """A catalogue row without a configuration replaces the one before it."""
+    await rig.cache("Reviewer")
+    await rig.assign("s1", None)
+    assert await rig.reader().read("s1") == _named("Reviewer"), "Name the new one."
+    assert rig.started == ["session s1"], "Ask Lody which configuration it uses."
+
+
+@pytest.mark.asyncio
+async def test_a_label_without_a_type_asks_the_session(rig: _Rig) -> None:
+    """A cached name does not hide that the agent type is still missing."""
+    await rig.cache("Reviewer")
+    async with rig.studio.cache.engine.begin() as conn:
+        await conn.execute(sa.text("UPDATE lody_agent_configs SET agent_type = ''"))
+    assert await rig.reader().read("s1") == _named("Reviewer"), "Complete the labels."
+    assert rig.started == ["session s1"], "Only the session can supply the type."
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_journal_asks_lody(rig: _Rig) -> None:
+    """A storage failure is missing evidence, not a failed request."""
+    queries = dc.replace(
+        session_queries(rig.store),
+        projection=mock.AsyncMock(side_effect=StorageUnavailableError("down")),
+    )
+    sources = AgentSources(evidence=LocalAgentEvidence(queries, rig.studio))
+    reader = SessionAgentDetails("w1", "leynos", rig.executable, sources)
+    details = await reader.read("s1")
+    assert details == _named("Online c1"), "Confirm it online."
+    assert rig.started == ["session s1", "agent-config c1"], "Use both commands."
 
 
 @pytest.mark.asyncio

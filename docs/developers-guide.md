@@ -5634,6 +5634,8 @@ small question. Use the evidence that already exists when it is sufficient:
 | Family recency            | A confirmed time that covers the current execution watermark         | When the watermark or message is newer |
 | Conversation history      | The bounded history cache                                            | On explicit selection or refresh       |
 
+_Table 2: Evidence that can answer without a Lody read._
+
 `lody session show`, `status` and `history` accept `--offline`, but version
 0.126.0 does not say when its cache last synchronized. An offline reply
 therefore cannot confirm idle, prove that history is absent or replace newer

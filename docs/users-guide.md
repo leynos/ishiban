@@ -1180,7 +1180,7 @@ catalogue names no configuration. It takes the configuration's name from
 Studio's dispatch choices if they are less than a day old. Lody is asked only
 for what these sources lack. A name read from Lody is kept for an hour and
 serves every session that uses the configuration, so a renamed configuration
-can show its old name for up to a day. If the shared Lody limits delay the
+can show its old name for just over a day. If the shared Lody limits delay the
 name, the inspector shows **Name unavailable**. Open the inspector again later
 to complete it. Configuration secrets are never requested.
 
