@@ -167,18 +167,25 @@ The default is 10,000 kB in any hour, or about 118 typical status checks.
 Ten-second spacing alone permits 360. One start may pass the limit, because its
 size is unknown until it ends. Later checks then wait.
 
-Three live runs of 65 minutes used an earlier version of this limit, 25,000 kB
-of fixed charges. A silent stand-in replaced the observer:
+Four live runs took 65 minutes each, with a silent stand-in for the observer.
+Run 2 used an earlier version, 25,000 kB of fixed charges. Run 4 used this
+limit:
 
-| Received          | Without, run 1 | With, run 2 | Without, run 3 |
-| ----------------- | -------------- | ----------- | -------------- |
-| `session observe` | 106.7 MB       | 12.8 MB     | 8.4 MB         |
-| `session status`  | 7.1 MB         | 3.7 MB      | 5.3 MB         |
-| Lists             | 0.15 MB        | 0.10 MB     | 0.15 MB        |
+| Received          | Without, run 1 | Earlier, run 2 | Without, run 3 | With, run 4 |
+| ----------------- | -------------- | -------------- | -------------- | ----------- |
+| `session observe` | 106.7 MB       | 12.8 MB        | 8.4 MB         | 8.7 MB      |
+| `session status`  | 7.1 MB         | 3.7 MB         | 5.3 MB         | 1.9 MB      |
+| Lists             | 0.15 MB        | 0.10 MB        | 0.15 MB        | 0.10 MB     |
 
-Those runs show no reduction in bytes. Run 1 probably filled Lody's local
-store, so only runs 2 and 3 are comparable. The limit caps an hour. It does not
-make any check smaller.
+Run 1 probably filled Lody's local store, so it is not comparable. In run 4 the
+limit was reached after 37 minutes, and no check started in the next 26. Run 3
+started 40 checks in the same period. Run 4 received 10.7 MB in total and run 3
+13.9 MB. Checks vary so much in size that one run of each does not establish
+how much the limit saves. It caps an hour, and does not make any check smaller.
+
+The limit also delays the automation and schedule lists. In run 3 each started
+once, after 51 and 57 minutes. In run 4 both were next in turn when the run
+ended, and neither had started.
 
 Raise the limit if quiet sessions stay out of date for too long and the
 provider's quota allows it. Lower it after refusals that continue when the
