@@ -13,10 +13,15 @@ from ishiban.diagnostics import identity_tag, record_read_outcome
 from ishiban.session_read_results import ReadEvents, ReadStatus
 
 if typ.TYPE_CHECKING:
+    from ishiban.history_facts import EvidenceLimit
     from ishiban.session_read_results import ReadSummary, SweepSkip
     from ishiban.session_registry import ExternalSessionRef
 
 LOGGER = logging.getLogger("ishiban.session_reads")
+_MISSED_HISTORY_DEADLINE: typ.Final = (
+    "session_history.unavailable",
+    "session_history.deadline",
+)
 
 
 def _storage_fault_name(error: Exception) -> str:
@@ -51,6 +56,8 @@ def _member_storage_failure(
         "batch_activity.projection",
         "session_activity",
         "agent.projection",
+        "session_history",
+        "turn_evidence",
     ],
     workspace: str,
     session_id: str,
@@ -66,6 +73,10 @@ def _member_storage_failure(
             record_read_outcome("session_activity.http_503")
         case "batch_activity.projection":
             record_read_outcome("batch_activity.failed_member")
+        case "session_history":
+            record_read_outcome("session_history.unavailable")
+        case "turn_evidence":
+            record_read_outcome("turn_evidence.unavailable")
     LOGGER.warning(
         "operation=%s category=storage error=%.64s workspace_tag=%s session_tag=%s",
         operation,
@@ -83,6 +94,40 @@ agent_projection_failure = functools.partial(
 batch_projection_failure = functools.partial(
     _member_storage_failure, "batch_activity.projection"
 )
+
+
+turn_evidence_failure = functools.partial(_member_storage_failure, "turn_evidence")
+
+
+def _turn_evidence_limited(limit: EvidenceLimit) -> None:
+    """Count a lookup that cannot decorate every requested message."""
+    match limit:
+        case "empty_scope":
+            record_read_outcome("turn_evidence.empty_scope")
+        case "oversize":
+            record_read_outcome("turn_evidence.oversize")
+        case "incomplete":
+            record_read_outcome("turn_evidence.incomplete")
+        case "ambiguous":
+            record_read_outcome("turn_evidence.ambiguous")
+    LOGGER.debug("operation=turn_evidence category=%s", limit)
+
+
+def history_failure(workspace: str, session_id: str, error: Exception) -> None:
+    """Report a missed history deadline or a failed selection check.
+
+    For example, a read that never gets a slot reports ``category=deadline``.
+    """
+    if not isinstance(error, TimeoutError):
+        _member_storage_failure("session_history", workspace, session_id, error)
+        return
+    for label in _MISSED_HISTORY_DEADLINE:
+        record_read_outcome(label)
+    LOGGER.warning(
+        "operation=session_history category=deadline workspace_tag=%s session_tag=%s",
+        identity_tag(workspace),
+        identity_tag(session_id),
+    )
 
 
 def storage_failure(owner: ExternalSessionRef, error: Exception) -> None:
@@ -158,4 +203,8 @@ READ_EVENTS = ReadEvents(
     finished=_finished,
     sweep_skipped=_sweep_skipped,
     activity_skipped=_activity_skipped,
+    history_failure=history_failure,
+    history_outcome=record_read_outcome,
+    evidence_failure=turn_evidence_failure,
+    evidence_limited=_turn_evidence_limited,
 )

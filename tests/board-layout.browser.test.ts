@@ -235,6 +235,9 @@ async function verifyHorizontalScrollWithInspector(): Promise<void> {
   expect(docked.page).toBe(docked.viewport);
   expect(docked.width).toBeLessThan(closed.width);
   expect(docked.left).toBeGreaterThan(0);
+  expect(docked.bottom).toBeLessThanOrEqual(docked.viewportHeight);
+  expect(docked.pageHeight).toBe(docked.viewportHeight);
+  expect(docked.verticalOverflow).toBeGreaterThan(0);
   await assertDockedGeometry();
 }
 

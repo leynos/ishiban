@@ -10,6 +10,10 @@ export const GeometrySchema = Schema.Struct({
   rootFontSize: Schema.Number
 });
 export const ScrollPaneSchema = Schema.Struct({
+  bottom: Schema.Number,
+  viewportHeight: Schema.Number,
+  pageHeight: Schema.Number,
+  verticalOverflow: Schema.Number,
   left: Schema.Number,
   width: Schema.Number,
   content: Schema.Number,
@@ -56,6 +60,8 @@ export const DOCKED_GEOMETRY_PROBE = `(()=>{
 export const SCROLL_PANE_PROBE = `(()=>{const s=document.querySelector('.board-scroll');
   s.scrollLeft=s.scrollWidth;
   return {left:s.scrollLeft,width:s.clientWidth,content:s.scrollWidth,
+    bottom:s.getBoundingClientRect().bottom,viewportHeight:innerHeight,verticalOverflow:s.scrollHeight-s.clientHeight,
+    pageHeight:document.documentElement.scrollHeight,
     page:document.documentElement.scrollWidth,viewport:innerWidth};})()`;
 
 export const REPOSITORY_LINK_GEOMETRY_PROBE = `(()=>({

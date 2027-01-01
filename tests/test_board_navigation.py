@@ -69,4 +69,6 @@ def test_linkability_decides_native_open(*, accepted: bool) -> None:
     assert isinstance(decision, BoundSession), "Keep the binding."
     assert (decision.destination is not None) == accepted, "Use the supplied predicate."
     assert ("open" in decision.operations) == accepted, "Grant open with a destination."
-    assert decision.operations[:3] == ("activity", "agent", "recency"), "Keep reads."
+    assert decision.operations[:4] == ("activity", "agent", "recency", "history"), (
+        "Keep reads."
+    )

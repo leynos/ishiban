@@ -22,6 +22,7 @@ from coexistence_support import (
     hosted_progress,
 )
 from falcon import testing
+from session_history_support import request_history, visible_history
 from storage_support import as_snapshot, downgrade_database, opened_store
 from test_board_queries import _replay
 from test_collector_diagnostic_phase import _wait_for_health_state
@@ -135,16 +136,16 @@ async def _identities(store: Store) -> dict[str, str]:
 
 async def _inspect_reads(
     api: testing.ASGIConductor,
+    store: Store,
     public: str,
-    hosted: mock.AsyncMock,
-    recency: mock.AsyncMock,
+    ports: dict[str, mock.AsyncMock],
 ) -> dict[str, object]:
     """Exercise the routed and unsupported reads on the mixed board.
 
     Returns
     -------
     dict[str, object]
-        Hosted answer for stale revision validation after restart.
+        The hosted agent and the peer's translated history for the browser.
     """
     unsupported = await api.simulate_get(
         "/api/v1/session-agent", params={"sessionId": public}
@@ -156,11 +157,14 @@ async def _inspect_reads(
         "/api/v1/sessions/recency", json={"sessionIds": [public]}
     )
     assert json.loads(response.content)["sessionId"] == public, "Return the public ID."
-    recency.assert_awaited_once_with(FIRST, mock.ANY)
+    ports["recency"].assert_awaited_once_with(FIRST, mock.ANY)
     agent = await api.simulate_get("/api/v1/session-agent", params={"sessionId": FIRST})
-    hosted.assert_awaited_once_with(FIRST, mock.ANY)
+    ports["hosted"].assert_awaited_once_with(FIRST, mock.ANY)
     assert agent.json["outcome"] == "available", "Capture a valid hosted label."
-    return agent.json
+    messages = await request_history(api, store, public)
+    assert messages.status_code == 200, "Read the peer's own conversation."
+    ports["history"].assert_awaited_once_with(FIRST, mock.ANY)
+    return {"agent": agent.json, "history": messages.json}
 
 
 async def _mixed_api(
@@ -174,10 +178,16 @@ async def _mixed_api(
         Replay evidence and the four public IDs across both sources.
     """
     peer = Peer()
-    hosted = mock.AsyncMock(return_value=AgentDetails("hosted-agent"))
-    patch.setattr(SessionAgentDetails, "read", hosted)
-    recency = mock.AsyncMock(return_value=SessionShowMetadata(FIRST, None, None, None))
-    sources = ApiReaders(providers={(PEER, REMOTE): ReadCapabilities(recency=recency)})
+    ports = {
+        "hosted": mock.AsyncMock(return_value=AgentDetails("hosted-agent")),
+        "recency": mock.AsyncMock(
+            return_value=SessionShowMetadata(FIRST, None, None, None)
+        ),
+        "history": mock.AsyncMock(return_value=visible_history(FIRST, "Peer reply")),
+    }
+    patch.setattr(SessionAgentDetails, "read", ports["hosted"])
+    capabilities = ReadCapabilities(recency=ports["recency"], history=ports["history"])
+    sources = ApiReaders(providers={(PEER, REMOTE): capabilities})
     async with (
         testing.ASGIConductor(create_app(store, sources=sources)) as api,
         supervised(store, patch, peer),
@@ -196,7 +206,7 @@ async def _mixed_api(
         ids = await _identities(store)
         assert set(ids) == set("ABCD"), "Adopt both new sessions."
         snapshot = (await api.simulate_get("/api/v1/snapshot")).json
-        agent = await _inspect_reads(api, ids["C"], hosted, recency)
+        reads = await _inspect_reads(api, store, ids["C"], ports)
         health = await peer.recover(store)
         assert health["generation"] == 2, "Restart only the peer."
         assert "incomplete" in str(health["lastError"]), "Process the partial page."
@@ -212,7 +222,7 @@ async def _mixed_api(
         return {
             "initial": snapshot,
             "events": events,
-            "agent": agent,
+            **reads,
             "recovered": (await api.simulate_get("/api/v1/snapshot")).json,
         }, ids
 

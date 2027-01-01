@@ -17,14 +17,22 @@ from ishiban.domain import (
     SessionShowMetadata,
     is_persisted_activity,
 )
+from ishiban.history_facts import SessionHistory, is_valid_history
 from ishiban.history_time import valid_history_time
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import ProbeFailureCategory
+    from ishiban.history_facts import EvidenceLimit
     from ishiban.session_registry import ExternalSessionRef
 
+type HistoryOutcome = typ.Literal[
+    "session_history.cache_hit",
+    "session_history.cache_miss",
+    "session_history.cache_evicted",
+    "session_history.stale",
+]
 type SweepSkip = typ.Literal["provider_unavailable", "missing_generation"]
 type ReadReason = (
     SweepSkip
@@ -83,6 +91,10 @@ class ReadEvents:
     ] = _discard
     sweep_skipped: cabc.Callable[[str, SweepSkip], None] = _discard
     activity_skipped: cabc.Callable[[str, str, ReadStatus], None] = _discard
+    history_failure: cabc.Callable[[str, str, Exception], None] = _discard
+    history_outcome: cabc.Callable[[HistoryOutcome], None] = _discard
+    evidence_failure: cabc.Callable[[str, str, Exception], None] = _discard
+    evidence_limited: cabc.Callable[[EvidenceLimit], None] = _discard
 
 
 def verified[T](value: T | None, external_id: str) -> T | None:
@@ -93,17 +105,18 @@ def verified[T](value: T | None, external_id: str) -> T | None:
     T or None
         For example, discard a response for a different upstream session.
     """
-    if isinstance(value, ObservedSession) and not is_persisted_activity(
-        value, external_id
-    ):
-        return None
-    if isinstance(value, SessionShowMetadata):
-        if value.session_id != external_id:
-            return None
-        timestamp = value.latest_history_at
-        if timestamp is not None and valid_history_time(timestamp) is None:
-            return None
-    return value
+    match value:
+        case ObservedSession():
+            is_accepted = is_persisted_activity(value, external_id)
+        case SessionHistory():
+            is_accepted = is_valid_history(value, external_id)
+        case SessionShowMetadata(session_id=session_id, latest_history_at=timestamp):
+            is_accepted = session_id == external_id and (
+                timestamp is None or valid_history_time(timestamp) is not None
+            )
+        case _:
+            is_accepted = True
+    return value if is_accepted else None
 
 
 def classify(value: object) -> ReadStatus:
@@ -114,14 +127,14 @@ def classify(value: object) -> ReadStatus:
     ReadStatus
         For example, an empty history remains a successful recency read.
     """
-    if isinstance(value, SessionShowMetadata) and value.latest_history_at is None:
-        return ReadStatus.EMPTY
-    if isinstance(value, AgentDetails):
-        if value.configuration_id and not value.configuration_name:
-            return ReadStatus.PARTIAL
-        details = (value.agent_type, value.configuration_id, value.configuration_name)
-        if not any(details):
+    match value:
+        case SessionShowMetadata(latest_history_at=None) | SessionHistory(entries=()):
             return ReadStatus.EMPTY
+        case AgentDetails(configuration_id=identity, configuration_name=name):
+            if identity and not name:
+                return ReadStatus.PARTIAL
+            if not any((value.agent_type, identity, name)):
+                return ReadStatus.EMPTY
     return ReadStatus.AVAILABLE
 
 

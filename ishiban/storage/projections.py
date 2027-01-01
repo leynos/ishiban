@@ -8,6 +8,7 @@ from ishiban import domain
 from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 from ishiban.storage import projection_evidence as evidence
+from ishiban.turn_fields import encode_turn_fields
 
 type SessionProjection = dict[str, object]
 
@@ -123,14 +124,14 @@ def apply_turn_event(
         if _projection_string(item, "userTurnId") != plan.retire_user_turn_id
     ]
     if plan.active_turn is not None:
-        active_turns.append(_turn_fields(plan.active_turn))
+        active_turns.append(encode_turn_fields(plan.active_turn))
 
     projection.pop("activitySource", None)
     projection.update({
         "removed": False,
         "source": "persisted",
         "freshness": "synced",
-        "latestTurn": _turn_fields(plan.latest_turn),
+        "latestTurn": encode_turn_fields(plan.latest_turn),
         "activeTurns": active_turns,
         "lastEvidenceGeneration": plan.generation,
         "lastObservedAt": plan.observed_at,
@@ -348,30 +349,7 @@ def _turn_projection(turn: domain.Turn | None) -> dict[str, object] | None:
     dict[str, object] or None
         A JSON-ready turn projection, or ``None`` when no turn is known.
     """
-    return None if turn is None else _turn_fields(turn)
-
-
-def _turn_fields(turn: domain.Turn) -> dict[str, object]:
-    """Encode the shared turn shape for snapshots and incremental events.
-
-    For example, absent duration and assistant identity omit those JSON keys.
-
-    Returns
-    -------
-    dict[str, object]
-        Required identity and state with only available optional fields.
-    """
-    projection: dict[str, object] = {
-        "userTurnId": turn.user_turn_id,
-        "state": turn.state,
-    }
-    if turn.assistant_turn_id is not None:
-        projection["assistantTurnId"] = turn.assistant_turn_id
-    if turn.duration_ms is not None:
-        projection["durationMs"] = turn.duration_ms
-    if turn.state == "failed" and turn.error:
-        projection["error"] = turn.error[:4096]
-    return projection
+    return None if turn is None else encode_turn_fields(turn)
 
 
 def _projection_list(projection: SessionProjection, key: str) -> list[object]:

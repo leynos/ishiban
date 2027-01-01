@@ -42,11 +42,15 @@ from ishiban.inspector_api import (
 )
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.lazy_activity import LazyActivity
+from ishiban.lody_history import LodyHistoryReader
 from ishiban.lody_links import is_native_linkable
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
+from ishiban.session_conversations import SessionConversations
+from ishiban.session_history import SessionHistoryReader
+from ishiban.session_history_api import SessionHistoryResource
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
@@ -276,6 +280,13 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     agent_resource = AgentDetailsResource(readers)
     app.add_route("/api/v1/sessions/{session_id}/agent", agent_resource)
     app.add_route("/api/v1/session-agent", agent_resource)
+    history = SessionHistoryReader(readers)
+    conversations = SessionConversations(
+        history, store.turn_evidence, events=readers.events
+    )
+    app.add_route(
+        "/api/v1/studio/history", SessionHistoryResource(history, conversations)
+    )
 
 
 def _mount_pull_requests(
@@ -358,6 +369,7 @@ def create_app(
                     store.workspace_id, slug, show_reader=show_reader
                 ).read,
                 recency=show_reader.read,
+                history=LodyHistoryReader(store.workspace_id, slug).read,
             ),
         ),
     )

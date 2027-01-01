@@ -4,7 +4,8 @@ import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library
 import userEvent from '@testing-library/user-event';
 import type {Session, Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {PROVISIONAL_BUDGET_NOTICE, taskTooltipFacts} from '../src/ui/board-model';
+import {PROVISIONAL_BUDGET_NOTICE} from '../src/ui/board-model';
+import {taskTooltipFacts} from '../src/ui/task-tooltip-facts';
 import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_INSPECTOR_HINT, TaskTooltipProvider} from '../src/ui/task-tooltip';
 import {installManualTimers} from './manual-timers';
 import {
@@ -38,9 +39,10 @@ async function hoverOpen(user: ReturnType<typeof userEvent.setup>, mark: HTMLEle
   await waitFor(() => expect(tooltipElement()).not.toBeNull(), {timeout: TASK_TOOLTIP_DELAY_MS + 2000});
 }
 
-/** Return the tooltip's visible values in labelled-detail order. */
-function detailValues(): readonly string[] {
-  return [...(tooltipElement()?.querySelectorAll('dd') ?? [])].map((value) => value.textContent);
+/** Return the open tooltip's value for one labelled row, independent of row order. */
+function detailValue(label: string): string | undefined {
+  const rows = [...(tooltipElement()?.querySelectorAll('dt') ?? [])];
+  return rows.find((term) => term.textContent === label)?.nextElementSibling?.textContent;
 }
 
 /** Render one session alone so its mark and inspector text are unambiguous. */
@@ -106,15 +108,16 @@ describe('task tooltip keyboard focus', () => {
     expect(mark.getAttribute('aria-describedby')).toBe(content.querySelector('[role="tooltip"]')?.id ?? null);
   });
 
-  it('describes only the inspector hint and hides the visual body from assistive technology', async () => {
+  it('describes the PR, branch and inspector hint and hides the visual body from assistive technology', async () => {
     const {user} = renderTooltipBoard();
     const mark = markByTitle('Synthetic planning task 01');
+    const {branchName} = firstSession(createBoardSnapshot());
     await focusMark(mark);
 
     const content = tooltipElement();
     if (content === null) throw new Error('The focused mark must render a tooltip.');
     const described = document.querySelector(`#${CSS.escape(mark.getAttribute('aria-describedby') ?? '')}`);
-    expect(described?.textContent).toBe(TASK_TOOLTIP_INSPECTOR_HINT);
+    expect(described?.textContent).toBe(`No pull request; branch ${branchName ?? ''}. ${TASK_TOOLTIP_INSPECTOR_HINT}`);
     expect(content.querySelector('[aria-hidden="true"] .task-tooltip__title')).not.toBeNull();
     await user.keyboard('{Escape}');
   });
@@ -235,15 +238,19 @@ describe('task tooltip content', () => {
     expect(content.querySelector('.task-tooltip__title')?.textContent).toBe(session.title);
     expect([...content.querySelectorAll('dt')].map((term) => term.textContent)).toEqual([
       'Repository',
+      'Branch',
+      'Pull request',
       'Workflow stage',
       'Current tab activity',
       'Condition',
       'Evidence'
     ]);
-    expect(detailValues()[0]).toBe('demo/repository-001');
-    expect(detailValues()[1]).toBe('Planning');
-    expect(detailValues()[3]).toBe('None reported');
-    expect(detailValues()[4]).toBe('Synthetic demo record');
+    expect(detailValue('Repository')).toBe('demo/repository-001');
+    expect(detailValue('Branch')).toBe(session.branchName ?? '');
+    expect(detailValue('Pull request')).toBe('No pull request');
+    expect(detailValue('Workflow stage')).toBe('Planning');
+    expect(detailValue('Condition')).toBe('None reported');
+    expect(detailValue('Evidence')).toBe('Synthetic demo record');
     expect(content.textContent).toContain(TASK_TOOLTIP_INSPECTOR_HINT);
     expect(content.textContent).not.toContain(session.stageReason);
   });
@@ -258,10 +265,10 @@ describe('task tooltip content', () => {
     renderSingleSession(blocked);
     await focusMark(markByTitle('Waiting on review'));
 
-    expect(detailValues()[1]).toBe('Planning');
-    expect(detailValues()[2]).toBe('waiting');
-    expect(detailValues()[3]).toBe('blocked; last known turn failed');
-    expect(detailValues()[4]).toBe('Synthetic demo record');
+    expect(detailValue('Workflow stage')).toBe('Planning');
+    expect(detailValue('Current tab activity')).toBe('waiting');
+    expect(detailValue('Condition')).toBe('blocked; last known turn failed');
+    expect(detailValue('Evidence')).toBe('Synthetic demo record');
     expect(tooltipElement()?.textContent).not.toContain('Provider rejected the turn');
   });
 
@@ -274,9 +281,9 @@ describe('task tooltip content', () => {
     renderSingleSession(unknown);
     await focusMark(markByTitle('Synthetic planning task 01'));
 
-    expect(detailValues()[0]).toBe('Repository not supplied');
-    expect(detailValues()[2]).toBe('unknown');
-    expect(detailValues()[3]).toBe('None reported');
+    expect(detailValue('Repository')).toBe('Repository not supplied');
+    expect(detailValue('Current tab activity')).toBe('unknown');
+    expect(detailValue('Condition')).toBe('None reported');
   });
 
   it('renders an upstream title as literal text rather than markup', async () => {
@@ -336,8 +343,8 @@ describe('task tooltip and family selection', () => {
     await focusMark(markByTitle('Root planning work'));
 
     expect(tooltipElement()?.querySelector('.task-tooltip__title')?.textContent).toBe('Root planning work');
-    expect(detailValues()[1]).toBe('Refine');
-    expect(detailValues()[2]).toBe('running');
+    expect(detailValue('Workflow stage')).toBe('Refine');
+    expect(detailValue('Current tab activity')).toBe('running');
   });
 });
 

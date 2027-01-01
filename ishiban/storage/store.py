@@ -26,6 +26,7 @@ from ishiban.storage.reader import read_cursor, read_detail, read_events, read_s
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
 from ishiban.storage.source_fence import SourceRejections, read_generation
 from ishiban.storage.source_journal import SourceJournal, TransitionReporter
+from ishiban.storage.turn_evidence import StoreTurnEvidence
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -79,6 +80,9 @@ class Store:
         )
         self.reconcile_stale_observation = functools.partial(
             enrichment_writer.reconcile_stale_observation, self.enrichment
+        )
+        self.turn_evidence = StoreTurnEvidence(
+            self._engine, workspace_id, self._require_initialized
         )
 
     async def initialize(self, *, migrate: bool = True) -> None:
@@ -366,10 +370,8 @@ class Store:
     async def events(self, after: int, limit: int = 100) -> list[dict[str, object]]:
         """Read a bounded batch of committed journal rows after ``after``.
 
-        Example
-        -------
-        batch = await store.events(after=0, limit=100)
-        assert all(event["cursor"] > 0 for event in batch)
+        For example, ``await store.events(after=0, limit=100)`` returns only
+        committed records after cursor zero.
 
         Returns
         -------

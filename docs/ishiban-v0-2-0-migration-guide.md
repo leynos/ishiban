@@ -124,6 +124,23 @@ up with the rest of that directory. They can contain private instructions. The
 cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
 [Turn a roadmap task into a prompt](users-guide.md#turn-a-roadmap-task-into-a-prompt).
 
+## Shared header and Sessions page
+
+Every page now has the same shared header. It carries the **Ishiban** brand,
+the **Demo data** and **Live** controls, and the page links.
+
+- The brand link is no longer in a bar above the board. The brand is now in the
+  shared header.
+- The `Workspace / …` line moved from that bar to the right of the board
+  heading.
+- **Sessions** is a new page at `/studio/sessions`. A bookmark to the board
+  still opens the board. Choose **Sessions** in the shared header to reach the
+  new page.
+
+The **Sessions** page reads messages only for a selected session. Opening the
+page reads none, and Ishiban does not store messages on disk. See
+[Inspect a Lody session](users-guide.md#inspect-a-lody-session).
+
 ## Keep the upgraded state
 
 Treat migration as one-way. Reverse 0006 first in development. This drops live
