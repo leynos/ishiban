@@ -300,7 +300,7 @@
         <span id="bundle-label">2 issues bundled</span>
         <button id="clear-bundle" class="btn btn--sm" type="button">Single</button>
       </div>
-      <div class="pane-scroll" id="issue-list" role="listbox" aria-label="Matching GitHub issues"></div>
+      <div class="pane-scroll" id="issue-list" role="group" aria-label="Matching GitHub issues"></div>
     </aside>
 
     <!-- Centre Pane: Issue Brief + Live Prompt Composer -->
@@ -418,6 +418,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="ishiban-studio.js"></script>
   <script>
     const ISSUES = [
       {
@@ -582,14 +583,14 @@
         const isPrimary = key === state.primaryKey;
         const isChecked = state.selectedKeys.has(key);
         return `
-          <div class="issue-item ${isPrimary ? 'is-selected' : ''}" data-key="${esc(key)}" role="option" aria-selected="${isPrimary}" tabindex="0">
+          <div class="issue-item ${isPrimary ? 'is-selected' : ''}" data-key="${esc(key)}">
             <input class="issue-item__check" type="checkbox" data-check="${esc(key)}" ${isChecked ? 'checked' : ''} aria-label="Include ${esc(key)} in prompt">
             <div>
               <div class="issue-item__meta">
                 <span>${esc(issue.repo)} <strong>#${issue.number}</strong></span>
                 <span>${esc(issue.updated)}</span>
               </div>
-              <div class="issue-item__title">${esc(issue.title)}</div>
+              <button class="issue-item__title text-btn" type="button" data-primary="${esc(key)}" aria-pressed="${isPrimary}">${esc(issue.title)}</button>
               <div class="issue-item__tags">
                 ${issue.labels.map((lbl) => `<span class="tag ${lbl === 'bug' ? 'tag--oxide' : lbl === 'roadmap' ? 'tag--blue' : ''}">${esc(lbl)}</span>`).join('')}
                 <span class="tag tag--muted">GIST ${esc(issue.roadmapAnchor)}</span>
@@ -678,7 +679,7 @@
       const text = $('prompt-editor').value;
       const tokens = Math.max(1, Math.round(text.length / 4));
       $('prompt-metrics').textContent = `${text.length.toLocaleString()} chars · ~${tokens.toLocaleString()} tokens`;
-      $('prompt-status').textContent = state.manualEdits ? 'CUSTOM EDITS ACTIVE · TEMPLATE DETACHED' : 'COMPILED FROM TEMPLATE · LIVE SYNC';
+      $('prompt-status').textContent = state.manualEdits ? 'CUSTOM EDITS KEPT · RESET TO REGENERATE' : 'COMPILED FROM TEMPLATE · LIVE SYNC';
     }
 
     function renderCli() {
@@ -694,21 +695,24 @@
         `<span class="cli-cmd">lody session create</span> \\`,
         `  <span class="cli-flag">--workspace</span> <span class="cli-val">leynos</span> \\`,
         `  <span class="cli-flag">--repo</span> <span class="cli-val">${esc(primary.repo)}</span> \\`,
-        `  <span class="cli-flag">--machine</span> <span class="cli-val">${esc(machine)}</span> \\`,
-        `  <span class="cli-flag">--agent-role</span> <span class="cli-val">${esc(role)}</span> \\`,
-        `  <span class="cli-flag">--branch</span> <span class="cli-val">${esc(branch)}</span> \\`,
+        `  <span class="cli-flag">--machine</span> <span class="cli-val">${esc(shellWord(machine))}</span> \\`,
+        `  <span class="cli-flag">--agent-role</span> <span class="cli-val">${esc(shellWord(role))}</span> \\`,
+        `  <span class="cli-flag">--branch</span> <span class="cli-val">${esc(shellWord(branch))}</span> \\`,
         worktree ? `  <span class="cli-flag">--worktree</span> \\` : null,
         parent ? `  <span class="cli-flag">--parent</span> <span class="cli-val">${esc(parent)}</span> \\` : null,
-        `  <span class="cli-flag">--title</span> <span class="cli-val">"${esc(title)}"</span> \\`,
+        `  <span class="cli-flag">--title</span> <span class="cli-val">${esc(shellQuote(title))}</span> \\`,
         `  <span class="cli-flag">--prompt-file</span> <span class="cli-val">-</span> <span class="cli-flag">--json</span>`
       ].filter(Boolean);
 
       $('cli-preview').innerHTML = parts.join('\n');
     }
 
+    // Only Reset discards an edited prompt, whatever else the operator changes.
     function syncAll() {
-      renderIssueList();
-      renderBrief();
+      keepFocus(() => {
+        renderIssueList();
+        renderBrief();
+      });
       if (!state.manualEdits) {
         $('prompt-editor').value = buildPrompt();
       }
@@ -729,7 +733,6 @@
         } else {
           check.checked = true;
         }
-        state.manualEdits = false;
         $('branch-input').dataset.touched = '';
         syncAll();
         return;
@@ -743,14 +746,12 @@
       } else {
         state.selectedKeys.add(key);
       }
-      state.manualEdits = false;
       $('branch-input').dataset.touched = '';
       syncAll();
     });
 
     $('clear-bundle').addEventListener('click', () => {
       state.selectedKeys = new Set([state.primaryKey]);
-      state.manualEdits = false;
       syncAll();
     });
 
@@ -762,7 +763,6 @@
       btn.addEventListener('click', () => {
         state.recipe = btn.dataset.recipe;
         document.querySelectorAll('[data-recipe]').forEach((b) => b.classList.toggle('btn--active', b === btn));
-        state.manualEdits = false;
         syncAll();
       });
     });
@@ -773,7 +773,6 @@
         state.ctx[k] = !state.ctx[k];
         btn.setAttribute('aria-pressed', String(state.ctx[k]));
         btn.textContent = (state.ctx[k] ? '✓ ' : '+ ') + btn.textContent.slice(2);
-        state.manualEdits = false;
         syncAll();
       });
     });
@@ -799,15 +798,13 @@
       $(id).addEventListener('change', renderCli);
     });
 
-    $('copy-prompt').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText($('prompt-editor').value); } catch {}
-      showToast('Compiled Markdown prompt copied.');
-    });
+    $('copy-prompt').addEventListener('click', () =>
+      copyText($('prompt-editor').value, 'Compiled Markdown prompt copied.', showToast)
+    );
 
-    $('copy-cli').addEventListener('click', async () => {
-      try { await navigator.clipboard.writeText($('cli-preview').textContent); } catch {}
-      showToast('lody session create command copied.');
-    });
+    $('copy-cli').addEventListener('click', () =>
+      copyText($('cli-preview').textContent, 'lody session create command copied.', showToast)
+    );
 
     $('dispatch-btn').addEventListener('click', () => {
       const primary = primaryIssue();

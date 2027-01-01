@@ -396,6 +396,11 @@
       transition: stroke-width 120ms ease, filter 120ms ease;
     }
 
+    .dag-node:focus-visible {
+      outline: 3px solid var(--oxide);
+      outline-offset: 2px;
+    }
+
     .dag-node:hover rect {
       filter: brightness(0.96);
     }
@@ -576,6 +581,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="ishiban-studio.js"></script>
   <script>
     const ROADMAPS = {
       "leynos/netsuke": {
@@ -1221,10 +1227,10 @@
               <div class="task-row ${task.state === "done" ? "is-done" : ""} ${isSel} ${isHi}" data-select-anchor="${escapeHtml(task.number)}" data-anchor-el="${escapeHtml(task.number)}">
                 <input class="task-check" type="checkbox" ${task.state === "done" ? "checked" : ""} data-toggle-task="${escapeHtml(task.number)}" aria-label="Simulate toggling task ${escapeHtml(task.number)}">
                 <div class="task-main">
-                  <div class="task-title-line">
+                  <button class="task-title-line text-btn" type="button" data-select-anchor="${escapeHtml(task.number)}" aria-pressed="${Boolean(isSel)}">
                     <span class="anchor-code">${escapeHtml(task.number)}</span>
                     <span class="task-title">${escapeHtml(task.title)}</span>
-                  </div>
+                  </button>
                   <div class="task-meta">
                     ${renderStatusTag(st)}
                     ${reqChips}
@@ -1240,7 +1246,7 @@
             <div class="step-block">
               <div class="step-head ${stepSel}" data-select-anchor="${escapeHtml(step.number)}" data-anchor-el="${escapeHtml(step.number)}">
                 <div class="step-head__row">
-                  <div><span class="anchor-code">${escapeHtml(step.number)}</span> <span class="step-head__title">${escapeHtml(step.title)}</span></div>
+                  <button class="text-btn" type="button" data-select-anchor="${escapeHtml(step.number)}" aria-pressed="${Boolean(stepSel)}"><span class="anchor-code">${escapeHtml(step.number)}</span> <span class="step-head__title">${escapeHtml(step.title)}</span></button>
                   <span class="mono" style="font-size:10px;color:var(--muted)">${step.tasks.filter((t) => t.state === "done").length}/${step.tasks.length} tasks</span>
                 </div>
                 ${step.question ? `<div class="step-question">Question: ${escapeHtml(step.question)}</div>` : ""}
@@ -1263,7 +1269,7 @@
             <div class="phase-card__head ${phaseSel}" data-select-anchor="${escapeHtml(phase.number)}" data-anchor-el="${escapeHtml(phase.number)}">
               <div>
                 <span class="eyebrow eyebrow--pine">Phase ${escapeHtml(phase.number)}</span>
-                <h2 class="phase-card__title">${escapeHtml(phase.title)}</h2>
+                <h2 class="phase-card__title"><button class="text-btn" type="button" data-select-anchor="${escapeHtml(phase.number)}" aria-pressed="${Boolean(phaseSel)}">${escapeHtml(phase.title)}</button></h2>
                 ${entriesHtml}
               </div>
               <div class="mono" style="text-align:right;font-size:11px;color:var(--muted);flex:none">
@@ -1364,7 +1370,7 @@
         const isSel = state.selectedAnchor === n.number;
         const shortTitle = n.title.length > 26 ? `${n.title.slice(0, 25)}…` : n.title;
         return `
-          <g class="dag-node" data-select-anchor="${escapeHtml(n.number)}" transform="translate(${p.x}, ${p.y})">
+          <g class="dag-node" data-select-anchor="${escapeHtml(n.number)}" role="button" tabindex="0" aria-pressed="${isSel}" aria-label="${escapeHtml(`${n.number} ${n.title}, ${n.status}`)}" transform="translate(${p.x}, ${p.y})">
             <rect width="${boxW}" height="${boxH}" fill="${pal.fill}" stroke="${isSel ? "#8a302f" : pal.stroke}" stroke-width="${isSel ? 2.5 : 1.25}" ${n.status === "blocked" ? 'stroke-dasharray="4 2"' : ""} />
             <text x="10" y="20" font-family="Courier New, monospace" font-size="11" font-weight="700" fill="${pal.text}">${escapeHtml(n.number)} · ${escapeHtml(n.status.toUpperCase())}</text>
             <text x="10" y="40" font-family="Inter, sans-serif" font-size="11.5" fill="${pal.text}">${escapeHtml(shortTitle)}</text>
@@ -1382,7 +1388,7 @@
             <span>Solid line = satisfied prerequisite · Dashed line = unmet prerequisite</span>
           </div>
           <div class="dag-canvas">
-            <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Task dependency graph">
+            <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Task dependency graph">
               <defs>
                 <marker id="arrow-done" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M 0 1 L 10 5 L 0 9 z" fill="#173f35" />
@@ -1419,8 +1425,7 @@
         </div>
       `;
       document.getElementById("copy-json-btn").addEventListener("click", () => {
-        if (navigator.clipboard) navigator.clipboard.writeText(formatted).catch(() => {});
-        showToast("Copied canonical format_version 2 JSON");
+        copyText(formatted, "Copied canonical format_version 2 JSON", showToast);
       });
     }
 
@@ -1544,8 +1549,7 @@
       const copyBtn = document.getElementById("copy-cli-btn");
       if (copyBtn) {
         copyBtn.addEventListener("click", () => {
-          if (navigator.clipboard) navigator.clipboard.writeText(cliCmd).catch(() => {});
-          showToast(`Copied: ${cliCmd}`);
+          copyText(cliCmd, `Copied: ${cliCmd}`, showToast);
         });
       }
       const toggleBtn = document.getElementById("toggle-insp-btn");
@@ -1576,13 +1580,15 @@
     function renderAll() {
       const repo = currentRepo();
       const idx = buildIndex(repo);
-      renderSyncCard(repo);
-      renderPhaseNav(repo, idx);
-      renderKpis(repo, idx);
-      if (state.view === "ledger") renderLedger(repo, idx);
-      else if (state.view === "dag") renderDag(repo, idx);
-      else renderJsonView(repo);
-      renderInspector(repo, idx);
+      keepFocus(() => {
+        renderSyncCard(repo);
+        renderPhaseNav(repo, idx);
+        renderKpis(repo, idx);
+        if (state.view === "ledger") renderLedger(repo, idx);
+        else if (state.view === "dag") renderDag(repo, idx);
+        else renderJsonView(repo);
+        renderInspector(repo, idx);
+      });
     }
 
     els.repoSelect.addEventListener("change", () => {
@@ -1646,6 +1652,15 @@
         state.selectedAnchor = sel.dataset.selectAnchor;
         renderAll();
       }
+    });
+
+    // SVG has no native button, so a graph node needs its own keys.
+    els.mainViewport.addEventListener("keydown", (e) => {
+      const node = e.target.closest(".dag-node");
+      if (!node || (e.key !== "Enter" && e.key !== " ")) return;
+      e.preventDefault();
+      state.selectedAnchor = node.dataset.selectAnchor;
+      renderAll();
     });
 
     renderAll();

@@ -298,6 +298,39 @@ textarea {
   color: var(--sheet);
 }
 
+.btn--active:hover:not(:disabled) {
+  background: var(--pine-hover);
+  color: var(--sheet);
+}
+
+/* A native button that keeps the look of the text it replaces. */
+.text-btn {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.copy-dialog {
+  width: min(560px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: inherit;
+  padding: 18px;
+}
+
+.copy-dialog form {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
 .field-input,
 .field-select,
 .field-textarea {
