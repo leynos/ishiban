@@ -211,6 +211,9 @@ name = "lody"
 prefixes = [
   "ishiban.catalogue_framing",
   "ishiban.lody",
+  "ishiban.lody_admission",
+  "ishiban.lody_budget",
+  "ishiban.lody_feedback",
   "ishiban.lody_history",
   "ishiban.lody_observer",
   "ishiban.lody_source",

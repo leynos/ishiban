@@ -28,6 +28,7 @@ class ReconciliationOutcome(enum.Enum):
     """Distinguish an incomplete catalogue from partial GitHub enrichment."""
 
     COMPLETE = enum.auto()
+    CACHED = enum.auto()
     INCOMPLETE = enum.auto()
     ENRICHMENT_FAILED = enum.auto()
 
@@ -52,6 +53,8 @@ def catalogue_warning(outcome: RefreshResult) -> str | None:
             return "Catalogue incomplete; associations may be stale."
         case ReconciliationOutcome.ENRICHMENT_FAILED:
             return ENRICHMENT_WARNING
+        case ReconciliationOutcome.CACHED:
+            return "Offline catalogue verified against an earlier online check."
         case ReconciliationOutcome.COMPLETE:
             return None
 

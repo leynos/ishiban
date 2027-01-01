@@ -79,6 +79,7 @@ app()
     environment = {
         "PATH": f"{bin_directory}{os.pathsep}{os.defpath}",
         "PYTHONUNBUFFERED": "1",
+        "XDG_STATE_HOME": str(directory / "xdg-state"),
     }
     database = state / "observatory.sqlite3"
     with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - isolated interpreter and fixture PATH, no shell.
@@ -109,6 +110,8 @@ app()
                 "SELECT count(*) FROM source_events "
                 "WHERE source = 'lody.observe' "
                 "AND event_type = 'session.changed'",
+                # Startup now includes ten seconds between discovery and follow.
+                timeout=20,
             )
             process.send_signal(signal.SIGINT)
             stdout, stderr = process.communicate(timeout=8)

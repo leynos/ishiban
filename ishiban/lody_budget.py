@@ -1,0 +1,180 @@
+"""Decide durable admission from wall time, independent of process lifetimes."""
+
+import hashlib
+import typing as typ
+
+import msgspec
+
+if typ.TYPE_CHECKING:
+    from ishiban.lody_feedback import Feedback
+
+_MAX_KEYS = 8192
+_SUCCESS_WINDOW = 5
+
+# Separate minimum lifetimes for successfully read sources. Negative evidence
+# has its own deadline, so a failed catalogue cannot starve other probes.
+TTL = {"session.list": 3600, "automation.list": 900, "schedule.list": 600}
+
+
+def opaque(value: str) -> str:
+    """Keep provider identifiers out of the local admission file.
+
+    Returns
+    -------
+    str
+        A stable lookup key, for example across a collector restart.
+    """
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+class Lane(msgspec.Struct, frozen=True):
+    """One command family and optional opaque member key."""
+
+    name: str
+    member: str = ""
+
+    @classmethod
+    def parse(cls, args: tuple[str, ...]) -> Lane:
+        """Classify fixed argument vectors without inspecting user content.
+
+        Returns
+        -------
+        Lane
+            History names its member before flags, show after the separator.
+        """
+        name = ".".join(args[:2])
+        if name in {"session.history", "agent-config.show"}:
+            return cls(name, opaque(args[2]))
+        if "--" in args:
+            return cls(name, opaque(args[-1]))
+        return cls(name)
+
+    @property
+    def key(self) -> str:
+        """Group repeated failures by operation and member.
+
+        Returns
+        -------
+        str
+            A page offset never gives a failed scan a new identity.
+        """
+        return self.name + self.member
+
+
+class Negative(msgspec.Struct):
+    """A deferred member or source, with a bounded failure exponent."""
+
+    until: float
+    count: int
+
+
+class Budget(msgspec.Struct):
+    """One shared allowance. A lease covers the longest bounded CLI read."""
+
+    next_start: float = 0
+    lease: float = 0
+    sequence: int = 0
+    cooldown: float = 0
+    strikes: int = 0
+    successes: int = 0
+    optional_after: float = 0
+    disabled: bool = False
+    refused: int = 0
+    rooms: int = 0
+    starts: dict[str, int] = msgspec.field(default_factory=dict)
+    fresh: dict[str, float] = msgspec.field(default_factory=dict)
+    negatives: dict[str, Negative] = msgspec.field(default_factory=dict)
+    catalogue: str = ""
+    offline_after: float = 0
+
+    def reserve(self, lane: Lane, now: float, *, interactive: bool) -> int:
+        """Reserve before spawning, with one non-accumulating half-open slot.
+
+        Returns
+        -------
+        int
+            Zero on deferral or a unique completion token.
+        """
+        if self.disabled or now < max(self.cooldown, self.lease, self.next_start):
+            return 0
+        if not interactive and now < self.optional_after:
+            return 0
+        if now < self.fresh.get(lane.name, 0):
+            return 0
+        if self._deferred(lane, now):
+            return 0
+        self.sequence += 1
+        self.lease = now + 90
+        self.next_start = now + (60 if self.strikes else 10)
+        self.starts[lane.name] = self.starts.get(lane.name, 0) + 1
+        return self.sequence
+
+    def _deferred(self, lane: Lane, now: float) -> bool:
+        """Check both a failed operation and the enclosing room.
+
+        Returns
+        -------
+        bool
+            A room refusal also blocks other commands for that member.
+        """
+        return any(
+            self.negatives[key].until > now
+            for key in (lane.key, lane.member)
+            if key in self.negatives
+        )
+
+    def defer(self, key: str, now: float, minimum: float, jitter: float) -> None:
+        """Retain repeated failures for a day beyond their retry floor."""
+        old = self.negatives.get(key)
+        count = min(7, old.count + 1) if old else 1
+        delay = min(3600, 60 * 2 ** (count - 1) * (1 + jitter))
+        until = max(now + max(delay, minimum), old.until if old else 0)
+        self.negatives[key] = Negative(until, count)
+        if len(self.negatives) > _MAX_KEYS:
+            self.negatives = {
+                k: v for k, v in self.negatives.items() if v.until + 86400 > now
+            }
+            if len(self.negatives) > _MAX_KEYS:
+                # Fail closed instead of evicting live refusal evidence.
+                self.disabled = True
+                self.negatives.pop(key)
+
+    def refusal(self, now: float, minimum: float, jitter: float) -> None:
+        """Interrupt recovery even when the alert came from another process."""
+        self.refused += 1
+        self.successes = 0
+        self.strikes = min(self.strikes + 1, 6)
+        delay = min(7200, 300 * 2 ** (self.strikes - 1) * (1 + jitter))
+        self.cooldown = max(self.cooldown, now + max(delay, minimum))
+
+    def finish(
+        self, lane: Lane, token: int, result: Feedback, timing: tuple[float, float]
+    ) -> None:
+        """Release only the caller's lease. Late refusals still apply."""
+        now, jitter = timing
+        if result.kind == "limited":
+            self.refusal(now, result.minimum, jitter)
+        if result.kind == "auth":
+            self.disabled = True
+        if self.sequence != token:
+            return
+        self.lease = 0
+        self.next_start = max(self.next_start, now + (60 if self.strikes else 10))
+        if result.kind != "success":
+            self.successes = 0
+            self.defer(lane.key, now, result.minimum, jitter)
+            return
+        self._success(lane, now)
+
+    def _success(self, lane: Lane, now: float) -> None:
+        """Count completed successful reads, never observer uptime."""
+        self.negatives.pop(lane.key, None)
+        if lane.name in TTL:
+            self.fresh[lane.name] = now + TTL[lane.name]
+        if lane.name == "session.follow":
+            return
+        if self.strikes and now >= self.cooldown:
+            self.successes += 1
+            if self.successes == _SUCCESS_WINDOW:
+                self.strikes -= 1
+                self.successes = 0

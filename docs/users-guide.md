@@ -591,9 +591,9 @@ timestamp can coexist with a healthy connection.
 
 ## Inspect the read API
 
-The board uses snapshots and SSE for proactive activity and family-recency
-enrichment. The activity and recency request routes below remain bounded
-on-demand interfaces; the board does not poll them as marks become visible.
+The board uses snapshots and SSE for activity and stored family recency. The
+activity and recency request routes below remain bounded on-demand interfaces;
+the board does not poll them as marks become visible.
 
 Session objects in snapshots, session detail and replayed events include
 `providerInstance` and `isPrimarySource`. The original Lody collector appears as
@@ -844,8 +844,8 @@ individual session probes and runs Lody catalogue polls with `--offline`
 five minutes, even across repeated refusals. Sources without an offline cache
 skip the poll instead of falling back online. Cached or skipped polls keep
 health **Disconnected**, preserve previously known sessions, and never count as
-recovery; other configured sources keep progressing. Normal online reads resume
-once a new observer generation is ready.
+recovery; other configured sources keep progressing. Online work also waits for
+the shared workspace budget after a new observer becomes ready.
 
 When an installation adds other providers, the board shows their aliases,
 health, generations and latest errors alongside the primary source. Each source
@@ -1045,11 +1045,11 @@ the retry, the board can restore newer choices saved in another tab.
 Unknown activity is enriched by `ishiban collect` after catalogue data is
 available. Verified persisted observations are written to the journal and
 labelled “Collector enrichment; journalled”. `ishiban serve` does not perform
-proactive activity or family-recency sweeps. Run `ishiban collect` to resolve
-them; marks becoming visible in the browser do not start reads. Bounded
-on-demand activity and recency API routes remain available to callers. Quiet
-enrichment updates the board without a pulse. Inspector metadata lookups remain
-bounded on-demand reads.
+proactive activity or family-recency sweeps. Only activity is checked
+automatically. Marks becoming visible in the browser do not start reads.
+Bounded on-demand activity and recency API routes remain available to callers.
+Quiet enrichment updates the board without a pulse. Inspector metadata lookups
+remain bounded on-demand reads.
 
 Collector enrichment writes verified observations to the append-only journal,
 so they survive page refreshes and API or collector restarts as journalled
@@ -1166,30 +1166,30 @@ been quiet. All attached providers share the same order and pace.
   session list and need no check. If an older session is used again, it still
   gets the one check after its turn finishes.
 - Archived sessions are never checked.
-- If Lody reports a rate limit, all providers pause checks for five minutes.
-  The log records `operation=quiet_poll_pause category=rate_limited`.
-  Restarting the collector ends the pause, but the next report starts another
-  one.
+- A room refusal leaves the last known activity in place. Affected reads
+  are unavailable. Healthy rooms keep updating. The warning omits room
+  identifiers and error detail.
 
-Live updates are not affected. They appear as soon as Lody sends them. If an
-update is missed, a label such as **Awaiting background** can stay on the board
-for ten minutes or more. The ordinary wait stops growing at one hour. Time
-behind other sessions in the queue can extend the delay beyond an hour.
+### Shared Lody read limits
 
-For family recency, each observer checks at most 64 members per sweep with two
-workers, and rotates through the rest in later sweeps. All observers share four
-slots for these reads and the checks above. One provider can use all four slots
-when it is the only reader. With two providers, each has two slots so a stalled
-read cannot block the other provider. The long-lived streams and catalogue
-reads run outside that budget. A rotation advances only after the selected
-sweep succeeds, so a failed sweep retries the same page. Each candidate can
-complete independently, so one unavailable result does not discard successful
-siblings. The installed Lody CLI still requires an individual observation for
-each uncached session, so a cold workspace can take time to resolve.
+The collector, web interface and MCP tools share one local allowance. Allow at
+least ten seconds between online commands. A workspace rate limit pauses new
+reads for at least five minutes, even after restart. Repeated refusals increase
+the wait. One successful read begins a gradual recovery. Time spent connected
+does not count as recovery. During a pause, a lookup can return unavailable
+while previous results remain visible.
 
-A tab that changes execution while the collector's history lookup is in flight
-does not delay other family lookups. Its stale result is discarded and that tab
-remains provisional until a later sweep succeeds.
+The collector uses live observations and checks local metadata at most every
+five minutes. A matching cache is labelled as an earlier check. If the cache
+has changed, previously verified associations can remain visible until the next
+online reconciliation. After success, catalogue checks wait an hour, automation
+checks wait 15 minutes and schedule pages wait ten minutes. The collector no
+longer opens history to scan every family. Family selection can remain
+provisional until fresh evidence becomes available. Explicit recency requests
+remain available through the API and MCP.
+
+See the [shared budget](adrs/adr-0023-lody-admission.md) for recovery,
+measurement limits and the effect of authentication failures.
 
 Restarting the collector establishes a fresh pulse baseline. Replayed metadata,
 unchanged runtime facts and on-demand enrichment do not pulse. Meaningful task

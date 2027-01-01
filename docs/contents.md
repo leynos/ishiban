@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Shared Lody read budget](adrs/adr-0023-lody-admission.md) defines admission,
+  freshness, refusal handling and measurement limits.
+
 - [Local MCP adapter](adrs/adr-0022-local-mcp.md) records the shared worker
   and [capability matrix](mcp-capabilities.md).
 

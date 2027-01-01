@@ -25,17 +25,35 @@ if typ.TYPE_CHECKING:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("complete", "failure", "expected", "warning"),
+    ("page_flags", "failure", "expected", "warning"),
     [
-        (True, None, ReconciliationOutcome.COMPLETE, None),
+        ((True, False), None, ReconciliationOutcome.COMPLETE, None),
         (
-            True,
+            (True, True),
+            None,
+            ReconciliationOutcome.CACHED,
+            "Offline catalogue verified against an earlier online check.",
+        ),
+        (
+            (True, True),
             ENRICHMENT_WARNING,
             ReconciliationOutcome.ENRICHMENT_FAILED,
             ENRICHMENT_WARNING,
         ),
         (
-            False,
+            (False, True),
+            None,
+            ReconciliationOutcome.INCOMPLETE,
+            "Catalogue incomplete; associations may be stale.",
+        ),
+        (
+            (True, False),
+            ENRICHMENT_WARNING,
+            ReconciliationOutcome.ENRICHMENT_FAILED,
+            ENRICHMENT_WARNING,
+        ),
+        (
+            (False, False),
             ENRICHMENT_WARNING,
             ReconciliationOutcome.INCOMPLETE,
             "Catalogue incomplete; associations may be stale.",
@@ -44,13 +62,16 @@ if typ.TYPE_CHECKING:
 )
 async def test_reconciliation_reports_only_current_page(
     *,
-    complete: bool,
+    page_flags: tuple[bool, bool],
     failure: str | None,
     expected: ReconciliationOutcome,
     warning: str | None,
 ) -> None:
-    """An incomplete page takes priority over retained enrichment failures."""
-    page = dc.replace(await _Source("local").discover(), complete=complete)
+    """Report incompleteness before enrichment failures and cached evidence."""
+    complete, is_cached = page_flags
+    page = dc.replace(
+        await _Source("local").discover(), complete=complete, is_cached=is_cached
+    )
     worker = mock.Mock(reconcile=mock.AsyncMock(), read_background=None)
     worker.enrichment.enrichment_error = failure
     outcome = await reconcile_catalogue(worker, page)

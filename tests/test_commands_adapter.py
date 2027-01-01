@@ -244,7 +244,12 @@ class _LateStreamFailure:
             raise cuprum.LiveStreamError(cuprum.EchoStream.STDOUT)
 
 
-def _failing_at_exit(_command: Command, *, stdin: bytes = b"") -> _LateStreamFailure:
+def _failing_at_exit(
+    _command: Command,
+    *,
+    stdin: bytes = b"",
+    stderr_sink: commands.StderrSink | None = None,
+) -> _LateStreamFailure:
     """Return the late-failure stand-in for one ``live_bytes`` call.
 
     Returns
@@ -252,7 +257,7 @@ def _failing_at_exit(_command: Command, *, stdin: bytes = b"") -> _LateStreamFai
     _LateStreamFailure
         The context manager that fails only as it exits.
     """
-    del stdin
+    del stdin, stderr_sink
     return _LateStreamFailure()
 
 

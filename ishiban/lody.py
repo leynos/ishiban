@@ -15,6 +15,8 @@ import typing as typ
 
 from ishiban.catalogue_framing import CatalogueFramer
 from ishiban.commands import LODY, Command, live_bytes, stream_failure_guard
+from ishiban.lody_admission import ACTIVE
+from ishiban.lody_budget import Lane
 from ishiban.lody_observer import observer_lines
 from ishiban.protocol import Catalogue, ProtocolError, decode_catalogue
 
@@ -159,6 +161,7 @@ class JsonReadOptions:
     deadline_seconds: float = 20
     allow_transport_logs: bool = False
     allow_array: bool = False
+    validate_success: cabc.Callable[[bytes], object] | None = None
 
 
 async def read_json_value(
@@ -180,13 +183,35 @@ async def read_json_value(
     -------
     bytes
         Complete root JSON object or array, excluding trailing transport chatter.
+    """
+    bounds = options if options is not None else JsonReadOptions()
+    admission = ACTIVE.get()
+    offline = command[1:3] == ("session", "list") and command[-2:] == (
+        "--offline",
+        "--json",
+    )
+    if admission is None or offline:
+        return await _framed(command, bounds)
+    return await admission.read(
+        Lane.parse(command[1:]),
+        lambda: _framed(command, bounds),
+        validate_success=bounds.validate_success,
+    )
+
+
+async def _framed(command: tuple[str, ...], bounds: JsonReadOptions) -> bytes:
+    """Read one bounded value after any required admission.
+
+    Returns
+    -------
+    bytes
+        The framed response without transport chatter.
 
     Raises
     ------
     ProtocolError
-        If stdout is unavailable, too large, or incomplete.
+        When the stream ends early or exceeds the output bound.
     """
-    bounds = options if options is not None else JsonReadOptions()
     executable, *args = command
     prelude = _TransportPrelude(
         is_enabled=bounds.allow_transport_logs,

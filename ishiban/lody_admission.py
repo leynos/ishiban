@@ -1,0 +1,288 @@
+"""Coordinate Lody command starts across the local API and collector processes."""
+
+import asyncio
+import contextlib
+import contextvars
+import dataclasses as dc
+import fcntl
+import secrets
+import time
+import typing as typ
+
+import msgspec
+
+from ishiban.lody_budget import Budget, Lane, opaque
+from ishiban.lody_feedback import Feedback, classify
+from ishiban.protocol import ProtocolError, decode_catalogue
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import pathlib
+
+
+_FILE_LIMIT = 2_097_152
+
+
+class DeferredError(ProtocolError):
+    """An unavailable read, never evidence of absence or inactivity."""
+
+
+def _jitter() -> float:
+    """Draw positive-only jitter so no provider floor is shortened.
+
+    Returns
+    -------
+    float
+        Up to one quarter of the current backoff.
+    """
+    return secrets.randbelow(251) / 1000
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Admission:
+    """Own the local file adapter. No lock spans network I/O."""
+
+    directory: pathlib.Path
+    interactive: bool = False
+    clock: cabc.Callable[[], float] = time.time
+    jitter: cabc.Callable[[], float] = _jitter
+
+    def _locked[T](self, change: cabc.Callable[[Budget], T]) -> T:
+        """Serialize a bounded state change and atomically publish it.
+
+        Returns
+        -------
+        T
+            For example, a reservation token only after the write succeeds.
+
+        Raises
+        ------
+        DeferredError
+            When the local file exceeds the read bound.
+        """
+        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path = self.directory / "budget.json"
+        with (self.directory / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                with path.open("rb") as source:
+                    data = source.read(_FILE_LIMIT + 1)
+                if len(data) > _FILE_LIMIT:
+                    message = "Admission state exceeds its bound."
+                    raise DeferredError(message)
+                state = msgspec.json.decode(data, type=Budget)
+            except FileNotFoundError:
+                state = Budget()
+            before = msgspec.json.encode(state)
+            value = change(state)
+            encoded = msgspec.json.encode(state)
+            if before != encoded:
+                temporary = path.with_suffix(".pending")
+                temporary.write_bytes(encoded)
+                temporary.replace(path)
+            return value
+
+    async def apply[T](self, change: cabc.Callable[[Budget], T]) -> T:
+        """Run a file transaction outside the event loop.
+
+        Returns
+        -------
+        T
+            The result of the transition.
+
+        Raises
+        ------
+        DeferredError
+            When a safe shared decision cannot be made.
+        """
+        try:
+            return await asyncio.to_thread(lambda: self._locked(change))
+        except OSError, msgspec.DecodeError:
+            message = "Lody admission state unavailable."
+            raise DeferredError(message) from None
+
+    async def offline_slot(self) -> None:
+        """Prevent a reconnect loop from repeatedly launching local scans.
+
+        Raises
+        ------
+        DeferredError
+            When another worker recently claimed the cache read.
+        """
+
+        def claim(state: Budget) -> bool:
+            """Claim one five-minute interval across healthy generations.
+
+            Returns
+            -------
+            bool
+                True for the first process to claim the interval.
+            """
+            now = self.clock()
+            if state.offline_after > now:
+                return False
+            state.offline_after = now + 300
+            return True
+
+        if not await self.apply(claim):
+            message = "Offline catalogue recently checked."
+            raise DeferredError(message)
+
+    async def wait_for_attachment(self) -> None:
+        """Keep startup discovery from forcing a spurious observer failure."""
+        deadline = await self.apply(
+            lambda state: max(
+                state.next_start, state.lease, state.cooldown, state.optional_after
+            )
+        )
+        delay = deadline - self.clock()
+        if delay > 0:
+            await asyncio.sleep(min(300, delay))
+
+    async def start(self, lane: Lane) -> int:
+        """Prefer interactive work by reserving a quiet window after demand.
+
+        Returns
+        -------
+        int
+            A durable single-flight token.
+
+        Raises
+        ------
+        DeferredError
+            If the provider or lane has no available slot.
+        """
+
+        def claim(state: Budget) -> int:
+            """Record demand before checking shared capacity.
+
+            Returns
+            -------
+            int
+                The reservation token, or zero for deferral.
+            """
+            now = self.clock()
+            if self.interactive:
+                state.optional_after = max(state.optional_after, now + 30)
+            return state.reserve(lane, now, interactive=self.interactive)
+
+        token = await self.apply(claim)
+        if not token:
+            message = "Lody read deferred by the shared workspace budget."
+            raise DeferredError(message)
+        return token
+
+    async def room(self, session: str, delay: int) -> None:
+        """Avoid all optional work briefly and fence the affected room longer."""
+
+        def record(state: Budget) -> None:
+            """Keep room-specific refusals separate from workspace strikes."""
+            now = self.clock()
+            state.rooms += 1
+            state.optional_after = max(state.optional_after, now + 300)
+            state.defer(opaque(session), now, max(300, delay), self.jitter())
+            state.successes = 0
+
+        await self.apply(record)
+
+    async def read(
+        self,
+        lane: Lane,
+        operation: cabc.Callable[[], cabc.Awaitable[bytes]],
+        *,
+        validate_success: cabc.Callable[[bytes], object] | None = None,
+    ) -> bytes:
+        """Account for errors, timeouts and cancellation at the shared boundary.
+
+        Returns
+        -------
+        bytes
+            The original bounded value for the owning decoder.
+        """
+        token = await self.start(lane)
+        result = Feedback()
+        fingerprint = ""
+        try:
+            raw = await operation()
+            outcome = classify(raw, self.clock())
+            # Refusals lack a success payload and must keep their retry hint.
+            if outcome.kind == "success":
+                if validate_success is not None:
+                    validate_success(raw)
+                if lane.name == "session.list":
+                    outcome, fingerprint = _catalogue_outcome(raw, outcome)
+            result = outcome
+            return raw
+        finally:
+
+            def finish(state: Budget) -> None:
+                """Record the outcome before returning the response."""
+                if fingerprint and token == state.sequence:
+                    state.catalogue = fingerprint
+                    state.offline_after = self.clock() + 300
+                state.finish(lane, token, result, (self.clock(), self.jitter()))
+
+            await self.apply(finish)
+
+
+def _catalogue_outcome(raw: bytes, outcome: Feedback) -> tuple[Feedback, str]:
+    """Restrict freshness evidence to complete, validated catalogues.
+
+    Returns
+    -------
+    tuple[Feedback, str]
+        A partial list, for example, earns neither success nor a fingerprint.
+    """
+    page = decode_catalogue(raw)
+    if not page.complete:
+        return Feedback(), ""
+    return outcome, catalogue_key(page)
+
+
+def catalogue_key(page: object) -> str:
+    """Fingerprint validated facts, ignoring transport formatting.
+
+    Returns
+    -------
+    str
+        Identical evidence yields the same local key.
+    """
+    return opaque(msgspec.json.encode(page).decode())
+
+
+ACTIVE = contextvars.ContextVar[Admission | None]("lody_admission", default=None)
+
+
+@contextlib.contextmanager
+def shared_budget(
+    directory: pathlib.Path, workspace: str, *, interactive: bool = False
+) -> cabc.Iterator[None]:
+    """Bind one user and selector across CLI processes and child tasks.
+
+    Yields
+    ------
+    None
+        For example, the API and collector share the same durable deadlines.
+    """
+    admission = Admission(
+        directory.parent / "ishiban-lody-admission" / opaque(workspace), interactive
+    )
+    with ACTIVE.set(admission):
+        yield
+
+
+async def observe_feedback(line: bytes) -> None:
+    """Charge a workspace diagnostic without disconnecting an active observer."""
+    admission = ACTIVE.get()
+    if admission is None:
+        return
+    result = classify(line, admission.clock())
+    match result.kind:
+        case "limited":
+            await admission.apply(
+                lambda state: state.refusal(
+                    admission.clock(), result.minimum, admission.jitter()
+                )
+            )
+        case "auth":
+            await admission.apply(lambda state: setattr(state, "disabled", True))
