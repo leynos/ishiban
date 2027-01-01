@@ -5,11 +5,29 @@ import json
 import typing as typ
 
 import sqlalchemy as sa
+from sqlalchemy import exc as sa_exc
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
     from ishiban.storage.remote_cache import RemoteCacheStore
+
+
+class ConfigurationLabel(typ.NamedTuple):
+    """What one agent configuration is called and which agent it runs."""
+
+    name: str
+    agent_type: str | None = None
+
+
+class LabelCache(typ.Protocol):
+    """Name the parts of Studio's service that own its disposable cache."""
+
+    cache: RemoteCacheStore
+
+    async def initialize(self) -> None:
+        """Open the cache if no Studio request has done so yet."""
+        ...
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -34,6 +52,45 @@ async def _fetch_rows(
         Ordered rows for ``workspace_id``.
     """
     return list((await conn.execute(sa.text(sql), {"ws": workspace_id})).mappings())
+
+
+async def read_cached_config_label(
+    studio: LabelCache, key: tuple[str, str], *, max_age_seconds: int
+) -> ConfigurationLabel | None:
+    """Read one configuration's label if its snapshot is recent enough.
+
+    ``key`` names the workspace and then the configuration.
+
+    Returns
+    -------
+    ConfigurationLabel or None
+        None for a miss, an old snapshot, or a cache that cannot be opened.
+    """
+    workspace_id, config_id = key
+    try:
+        await studio.initialize()
+        store = studio.cache
+        async with store.engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    sa.text(
+                        "SELECT name, agent_type FROM lody_agent_configs "
+                        "WHERE workspace_id = :ws AND agent_config_id = :id "
+                        "AND fetched_at > :oldest"
+                    ),
+                    {
+                        "ws": workspace_id,
+                        "id": config_id,
+                        "oldest": store.clock.after_iso(-max_age_seconds),
+                    },
+                )
+            ).first()
+    except RuntimeError, sa_exc.SQLAlchemyError, OSError:
+        # The cache is disposable, and a closed one raises RuntimeError.
+        return None
+    if row is None or not row.name:
+        return None
+    return ConfigurationLabel(row.name, row.agent_type or None)
 
 
 async def read_cached_lody_catalogues(

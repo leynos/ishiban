@@ -16,6 +16,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/activity_sidecar.py",
     "ishiban/activity_enrichment.py",
     "ishiban/annotation_sse.py",
+    "ishiban/agent_evidence.py",
     "ishiban/api.py",
     "ishiban/api_readers.py",
     "ishiban/api_routes.py",

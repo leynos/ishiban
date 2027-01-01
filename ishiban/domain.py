@@ -373,6 +373,7 @@ class SessionProjection:
     title: str = dc.field(default="", repr=False)
     archived: bool = False
     last_evidence_generation: int | None = None
+    agent_config_id: str | None = dc.field(default=None, repr=False)
 
 
 def retain_activity(

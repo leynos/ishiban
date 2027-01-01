@@ -195,7 +195,7 @@ async def test_missing_config_id_is_valid_and_does_not_query_config(
     assert first == AgentDetails(agent_type="claude-code"), (
         "A session without configuration metadata is a valid partial result."
     )
-    assert await service.read("lody-session-1") is first, (
+    assert await service.read("lody-session-1") == first, (
         "A valid no-configuration result must use the successful cache."
     )
     assert await wait_for_calls(call_log) == [
@@ -225,7 +225,7 @@ async def test_partial_config_failure_uses_short_cache_then_retries(
         configuration_id="config-1",
         configuration_name=None,
     ), "A config failure must retain verified session metadata."
-    assert await service.read("lody-session-1") is details, (
+    assert await service.read("lody-session-1") == details, (
         "A partial result must be reused during its short failure cache."
     )
     assert len(await wait_for_calls(call_log, 2)) == 2, (
@@ -290,16 +290,16 @@ async def test_cache_is_keyed_by_session_and_expires_successfully(
         service.read("lody-session-1"),
     )
     assert first is not None, "Valid session and config metadata must be returned."
-    assert concurrent is first, (
+    assert concurrent == first, (
         "Concurrent reads must share one serialized session/config pipeline."
     )
     clock[0] += session_agent.SUCCESS_CACHE_SECONDS + 1
     assert await service.read("lody-session-1") is not None, (
         "A successful cache entry must refresh after five minutes."
     )
-    assert len(await wait_for_calls(call_log, 4)) == 4, (
-        "Only the first read and the post-expiry read should run command pairs."
-    )
+    calls = await wait_for_calls(call_log, 3)
+    assert len(calls) == 3, "The configuration name must still be fresh."
+    assert calls[2].startswith("session\tshow"), "Read the session again."
 
 
 @pytest.mark.asyncio

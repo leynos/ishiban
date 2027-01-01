@@ -14,6 +14,7 @@ import falcon
 from falcon import asgi
 
 from ishiban.activity_api import mount_activity
+from ishiban.agent_evidence import agent_reader
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import (
@@ -51,7 +52,6 @@ from ishiban.mcp_studio import studio_tools
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_prompt_api import RoadmapPrompts
-from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_conversations import SessionConversations
 from ishiban.session_history import SessionHistoryReader
 from ishiban.session_history_api import SessionHistoryResource
@@ -378,8 +378,8 @@ def create_app(
                     session_queries(store),
                     ReadCapabilities(
                         activity=activity.read,
-                        agent=SessionAgentDetails(
-                            store.workspace_id, slug, show_reader=show_reader
+                        agent=agent_reader(
+                            session_queries(store), studio, slug, show_reader
                         ).read,
                         recency=show_reader.read,
                         history=LodyHistoryReader(store.workspace_id, slug).read,

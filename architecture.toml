@@ -752,6 +752,7 @@ prefixes = [
   "ishiban.poll_admission",
   "ishiban.quiet_polls",
   "ishiban.read_pacer",
+  "ishiban.agent_evidence",
   "ishiban.session_agent",
   "ishiban.session_show",
   "ishiban.session_status",

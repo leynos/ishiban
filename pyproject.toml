@@ -549,6 +549,11 @@ full_name = ["ishiban.annotation_sse.AnnotationBroadcaster.publish_committed", "
 reason = "TaskAnnotationsResource.on_put broadcasts committed annotation updates to SSE subscribers and resets saturated queues; Skylos does not propagate dynamic Falcon on_put dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.agent_evidence.LocalAgentEvidence.assignment"]
+reason = "SessionAgentDetails.read calls assignment through its _Evidence port, which AgentSources supplies; Skylos does not resolve calls on a Protocol attribute."
+
+[[tool.skylos.dead_code.entrypoints]]
 type = "function"
 full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update", "ishiban.task_annotations_api._annotation_edit"]
 reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads and translates them into domain edits; Skylos does not propagate dynamic Falcon on_put dispatch."
@@ -1251,6 +1256,10 @@ members = [
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_agent_evidence.py", "tests/test_studio_catalogue_refresh.py"]
+reason = "Only the imports of shared test support match. Each suite uses the same journal, Studio and MCP helpers to check a different reader. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["tests/studio_support.py", "tests/test_studio_api.py"]
 reason = "Only runtime and typing imports match. The fixture module already owns the shared Studio service, client and Lody stubs. See docs/developers-guide.md#duplication-review."
 
@@ -1530,11 +1539,13 @@ members = [
   "ishiban/enrichment_sweep.py",
   "ishiban/mcp_board.py",
   "ishiban/mcp_sessions.py",
+  "ishiban/session_inspection.py",
   "ishiban/storage/source_fence.py",
   "tests/enrichment_boundary_support.py",
   "tests/studio_roadmap_support.py",
   "tests/test_collector_storage_recovery.py",
   "tests/test_enrichment_boundary.py",
+  "ishiban/agent_evidence.py",
   "ishiban/github_app_lookup.py",
   "ishiban/mcp_transport.py",
   "ishiban/pull_request_details.py",
@@ -1553,7 +1564,6 @@ members = [
   "ishiban/studio_roadmap.py",
   "tests/test_background_tasks.py",
   "ishiban/mcp_sessions_details.py",
-  "ishiban/session_inspection.py",
   "ishiban/session_reads.py",
   "tests/test_storage_snapshot_dedup.py",
 ]

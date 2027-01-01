@@ -258,6 +258,8 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
+    # Drop the old assignment first, so that a missing one is not hidden by it.
+    projection.pop("_agentConfigId", None)
     if entry.agent_config_id:
         projection["_agentConfigId"] = entry.agent_config_id
     if entry.latest_user_msg_id:
