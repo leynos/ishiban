@@ -36,7 +36,7 @@ def _entry_read(role: str, directory: pathlib.Path, executable: pathlib.Path) ->
         asyncio.run(read())
 
     if role == "serve":
-        with mock.patch.object(cli.uvicorn, "run", listener):
+        with mock.patch.object(cli.board_server, "run", listener):
             cli.serve(directories=dirs, web_root=directory / "web")
     else:
         with mock.patch.object(cli, "collect_workspace", read):

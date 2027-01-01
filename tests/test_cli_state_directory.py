@@ -50,7 +50,7 @@ def test_default_state_is_shared_across_working_directories(
     run_cli(COLLECT_ARGV)
 
     listener = mock.Mock()
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
     monkeypatch.chdir(server)
     run_cli(["serve", "--web-root", str(server / "dist")])
 
@@ -272,7 +272,7 @@ async def test_serve_keeps_the_sidecar_and_signing_key_in_the_default(
     monkeypatch.chdir(server)
     await cli.collect(github=False)
     listener = mock.Mock()
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
 
     run_cli(["serve", "--web-root", str(server / "dist")])
 

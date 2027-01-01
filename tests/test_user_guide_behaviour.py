@@ -120,7 +120,7 @@ def run_documented_cli(
         yield assets
 
     listener = mock.Mock()
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
     monkeypatch.setattr(cli, "selected_web_root", resource)
     monkeypatch.chdir(server_directory)
     cli.app(

@@ -176,6 +176,13 @@ library, and the recorded gap in the server path.
   A reader that stays stalled loses the remaining records, because it must not
   hang the command. A SIGTERM that arrives during the last drain waits for it.
   A second SIGTERM ends the process at once.
+- Since 1 January 2027 this owner also handles SIGINT
+  ([issue #184][clean-exit]). The first Ctrl+C stops the command and writes the
+  queued records. A second one takes the signal's default action, as for
+  SIGTERM, and may lose them. While Uvicorn still serves, it handles the second
+  one itself and stops sooner. `ishiban/__main__.py` applies that action during
+  the imports, before any record exists. Neither prints a stack trace. Other
+  exceptions still do.
 - `shut_down()` returns whether every record was confirmed. If not, the command
   writes `Diagnostic records abandoned at shutdown` directly to standard error
   and waits at most half a second for room. A pipe that stays full cannot carry
@@ -214,3 +221,5 @@ Third-party loggers stay on the standard library.
 [issue-113]: https://github.com/leynos/ishiban/issues/113
 [issue-119]: https://github.com/leynos/ishiban/issues/119
 [issue-182]: https://github.com/leynos/ishiban/issues/182
+
+[clean-exit]: https://github.com/leynos/ishiban/issues/184

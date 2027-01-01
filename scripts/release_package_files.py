@@ -11,6 +11,7 @@ their pinned Python 3.14 without resolving third-party packages.
 
 PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/__init__.py",
+    "ishiban/__main__.py",
     "ishiban/activity_api.py",
     "ishiban/activity_resolution.py",
     "ishiban/activity_sidecar.py",
@@ -32,6 +33,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/board_navigation.py",
     "ishiban/board_presentation.py",
     "ishiban/board_queries.py",
+    "ishiban/board_server.py",
     "ishiban/board_views.py",
     "ishiban/bounded_batch.py",
     "ishiban/cache_entries.py",
