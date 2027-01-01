@@ -51,7 +51,7 @@ def cached_issue(repository: str) -> CachedIssueWrite:
     )
 
 
-def _studio_issue() -> dict[str, object]:
+def studio_issue() -> dict[str, object]:
     """Return the stable issue and CodeRabbit comment fixture for Studio.
 
     Returns
@@ -186,7 +186,7 @@ def studio_transport(
                 return httpx2.Response(304, headers={"ETag": 'W/"bdd"'})
             return httpx2.Response(200, headers={"ETag": 'W/"bdd"'}, json=[])
         if request.url.path == "/graphql":
-            return _graphql_response(request, _studio_issue())
+            return _graphql_response(request, studio_issue())
         return httpx2.Response(404)
 
     return app_transport(installs, _api)
@@ -214,7 +214,7 @@ def altered_issue_transport(changes: dict[str, object]) -> GitHubAppTransport:
             Scripted API response.
         """
         if request.url.path == "/graphql":
-            return _graphql_response(request, _studio_issue() | changes)
+            return _graphql_response(request, studio_issue() | changes)
         return httpx2.Response(200, headers={"ETag": 'W/"altered"'}, json=[])
 
     return app_transport([make_installation_payload(101, "leynos")], _api)

@@ -10,10 +10,7 @@ from http import HTTPStatus
 
 import sqlalchemy as sa
 
-from ishiban.github_app_config import (
-    GitHubAppError,
-    GitHubNotInstalledError,
-)
+from ishiban.github_app_config import GitHubAppError, GitHubNotInstalledError
 from ishiban.github_app_limits import raise_for_graphql_limit
 from ishiban.protocol import ProtocolError
 from ishiban.storage.remote_cache import (
@@ -127,7 +124,11 @@ class StudioGitHubSync:
         if inventory.failed:
             failure = (PARTIAL_ACCESS, inventory.retry_after_seconds)
             await record_sync_failure(self._store, kind, workspace_id, failure)
-            return SyncOutcome(freshness="stale", error_category=PARTIAL_ACCESS)
+            return SyncOutcome(
+                freshness="stale",
+                error_category=PARTIAL_ACCESS,
+                unverified_owners=inventory.unread_owners(installations),
+            )
         await self._store.write_watermark(
             SyncWatermark(
                 resource_kind=kind,
@@ -350,9 +351,7 @@ class StudioGitHubSync:
             )
             if is_absent_issue(body):
                 await forget_issue(self._store, f"{owner}/{name}", issue_number)
-                return SyncOutcome(
-                    freshness="refreshed", synced_at=now, is_confirmed_absent=True
-                )
+                return SyncOutcome("refreshed", synced_at=now, is_confirmed_absent=True)
             node = repository_field(body, "issue")
             if not is_identified_issue(node) or node["number"] != issue_number:
                 message = "Unexpected issue identity."

@@ -50,6 +50,9 @@ if typ.TYPE_CHECKING:
     from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
 
+    type Companion = cabc.Callable[
+        [Store, str], contextlib.AbstractAsyncContextManager[None]
+    ]
     type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]
 
 
@@ -108,6 +111,10 @@ class CollectorOptions:
     Registered provider readers can run native sweeps and activity
     enrichment without Lody. Stale-active repair remains Lody-only.
 
+    ``cli.collect_workspace`` enters each of ``companions`` once, with the open
+    store and the workspace selector, around the whole supervisor run. A
+    ``Collector`` built directly does not start them.
+
     Examples
     --------
     >>> CollectorOptions(github=False).github
@@ -131,6 +138,7 @@ class CollectorOptions:
     source_ports: SourcePorts | None = None
     supervision: SourceSupervision = dc.field(default_factory=SourceSupervision)
     auxiliary_tasks: bool = True
+    companions: tuple[Companion, ...] = ()
 
     def __post_init__(self) -> None:
         """Reject conflicting modes before constructing any auxiliary readers.

@@ -20,12 +20,15 @@ _PURGE_ALL = (
     sa.text("DELETE FROM github_issues"),
     sa.text("DELETE FROM roadmap_exports"),
 )
+# ``remote_cache_roadmaps`` stores ``a/b@main`` beside ``a/b``. The roadmap
+# statement strips that suffix, so losing access removes every revision.
 _PURGE_REPOSITORY = (
     sa.text(
         "DELETE FROM github_issues WHERE github_host = :host AND repository = :repo"
     ),
     sa.text(
-        "DELETE FROM roadmap_exports WHERE github_host = :host AND repository = :repo"
+        "DELETE FROM roadmap_exports WHERE github_host = :host "
+        "AND substr(repository, 1, instr(repository || '@', '@') - 1) = :repo"
     ),
 )
 
@@ -67,19 +70,17 @@ async def purge_repository_text(
 
 @dc.dataclass(eq=False, slots=True, weakref_slot=True)
 class RoadmapCopy:
-    """Track one pending or cached document for the lifetime of its access."""
+    """Track access until a pending roadmap read finishes."""
 
     repository: str
     is_revoked: bool = False
-    expires_at: float = 0
-    payload: dict[str, object] | None = None
 
 
 class RoadmapAccess:
     """Retire this worker's copies whenever their SQLite rows are purged."""
 
     def __init__(self) -> None:
-        """Let the reader own the bounded cache and the lifetime of each read."""
+        """Let each reader own the lifetime of its registration."""
         self._copies: weakref.WeakSet[RoadmapCopy] = weakref.WeakSet()
         self._purging: set[str | None] = set()
         self._is_resetting = False
@@ -109,11 +110,10 @@ class RoadmapAccess:
         return copy
 
     def retire(self, repository: str | None = None) -> None:
-        """Discard one repository's text, or all text on a change of App."""
+        """Revoke pending reads for one repository or the entire App."""
         for copy in self._copies:
             if repository is None or copy.repository == repository:
                 copy.is_revoked = True
-                copy.payload = None
 
     def purging(
         self, stack: contextlib.AsyncExitStack, repository: str | None = None

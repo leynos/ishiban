@@ -13,12 +13,10 @@ from sqlalchemy import exc as sa_exc
 
 from ishiban.roadmap_resolution import RoadmapRevision
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_roadmap import Roadmaps
-from ishiban.studio_roadmap_github import (
-    decode_head,
-    decode_revision,
-    decode_roadmap,
-)
+from ishiban.studio_roadmap_github import decode_head, decode_roadmap
 from tests.studio_roadmap_support import (
     FIRST_COMMIT,
     SECOND_COMMIT,
@@ -26,6 +24,7 @@ from tests.studio_roadmap_support import (
     head_frame,
     link_repository,
     read_roadmap,
+    release_frame,
     requested_expressions,
     roadmap_frame,
     scripted_github,
@@ -35,8 +34,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-if typ.TYPE_CHECKING:
-    from pathlib import Path
+_API = "https://api.github.com"
 
 
 @pytest_asyncio.fixture
@@ -112,31 +110,6 @@ def test_empty_repository_has_no_commit() -> None:
     """A repository without a default-branch commit has no roadmap to read."""
     assert decode_head(head_frame(None).body, "a/b") is None, (
         "An empty repository must not be treated as malformed."
-    )
-
-
-@pytest.mark.parametrize(
-    "release",
-    [
-        {"tagName": " ", "tagCommit": {"oid": FIRST_COMMIT}},
-        {"tagName": "v1.0", "tagCommit": None},
-        {"tagName": "v1.0", "tagCommit": {"oid": "v1.0"}},
-    ],
-    ids=["empty-tag", "no-commit", "malformed-commit"],
-)
-def test_unusable_release_is_rejected(release: dict[str, object]) -> None:
-    """A release must name both a tag and a full commit."""
-    repo = {"nameWithOwner": "a/b", "object": release}
-    body = json.dumps({"data": {"repository": repo}}).encode()
-    with pytest.raises(ValueError, match="release"):
-        decode_revision(body, "a/b", RoadmapRevision.RELEASE)
-
-
-def test_absent_main_is_no_revision() -> None:
-    """A repository without a main branch has nothing to read there."""
-    body = head_frame(None).body
-    assert decode_revision(body, "a/b", RoadmapRevision.MAIN) is None, (
-        "An absent ref is absence, not malformed evidence."
     )
 
 
@@ -302,37 +275,32 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
     first = await read_roadmap(reader, github)
     second = await read_roadmap(reader, github)
     assert first.status == second.status == "missing", "Both reads are missing."
-    assert github.execute_graphql.call_count == 4, (
-        "The second read checks the commit but requests no text."
+    assert github.execute_graphql.call_count == 3, (
+        "The second read reuses the recently confirmed absence."
     )
 
 
 @pytest.mark.asyncio
 async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> None:
     """A release and main can point at different commits in the same repository."""
-    release = head_frame()
-    body = json.dumps({
-        "data": {
-            "repository": {
-                "nameWithOwner": "a/b",
-                "object": {"tagName": "v1.0", "tagCommit": {"oid": SECOND_COMMIT}},
-            }
-        }
-    }).encode()
     github = scripted_github(
         head_frame(),
         roadmap_frame("main"),
-        type(release)(body, release.rate_limit),
+        release_frame("v1.0", SECOND_COMMIT),
         roadmap_frame("stable"),
     )
-    main, tagged, again = [
-        await roadmap_reader.refresh(github, "a/b", is_forced=False, revision=revision)
-        for revision in (
-            RoadmapRevision.MAIN,
-            RoadmapRevision.RELEASE,
-            RoadmapRevision.MAIN,
-        )
-    ]
+    main = await roadmap_reader.refresh(
+        github, "a/b", is_forced=False, revision=RoadmapRevision.MAIN
+    )
+    tagged = await roadmap_reader.refresh(
+        github, "a/b", is_forced=False, revision=RoadmapRevision.RELEASE
+    )
+    await roadmap_reader.collect(
+        scripted_github(head_frame(SECOND_COMMIT), roadmap_frame("default")), "a/b"
+    )
+    again = await roadmap_reader.refresh(
+        github, "a/b", is_forced=False, revision=RoadmapRevision.MAIN
+    )
     assert main.document["commitOid"] == FIRST_COMMIT, "Main must identify its commit."
     assert tagged.document["refName"] == "v1.0", "Show the resolved release tag."
     assert tagged.document["markdown"] == "stable", "Use the release roadmap."
@@ -363,3 +331,63 @@ async def test_absent_release_after_a_head_read_is_missing(
     assert missing.status == "missing", (
         "A release cannot fall back to the default branch."
     )
+
+
+@pytest.mark.asyncio
+async def test_collector_replaces_a_warm_api_document(store: RemoteCacheStore) -> None:
+    """An API instance must observe a second writer without a network lookup."""
+    exporter = ScriptedExporter()
+    worker = Roadmaps("w", store, exporter)
+    api = Roadmaps("w", store, exporter)
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("# One"),
+        head_frame(SECOND_COMMIT),
+        roadmap_frame("# Two"),
+    )
+    await read_roadmap(worker, github, refresh=True)
+    first = await read_roadmap(api, github)
+    assert first.document["markdown"] == "# One", "Use the prewarmed row."
+    await read_roadmap(worker, github, refresh=True)
+    second = await read_roadmap(api, github)
+    assert second.document["markdown"] == "# Two", "Read through the shared cache."
+    assert github.execute_graphql.call_count == 4, "Only the collector contacts GitHub."
+
+
+@pytest.mark.asyncio
+async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> None:
+    """A new installation must fetch its own copy even inside the reuse window."""
+    await store.ensure_github_app_id(1, _API)
+    await replace_workspace_repositories(
+        store,
+        "w",
+        [CachedWorkspaceRepoLink("a/b", 1, is_private=True)],
+        "2026-12-15T10:00:00Z",
+    )
+    worker = Roadmaps("w", store, ScriptedExporter())
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("# Private"),
+        head_frame(),
+        roadmap_frame(None),
+        roadmap_frame(None),
+    )
+    await read_roadmap(worker, github)
+    await store.ensure_github_app_id(2, _API)
+    result = await read_roadmap(worker, github)
+    assert result.status == "missing", (
+        "The replacement app must not reuse private text."
+    )
+
+
+@pytest.mark.asyncio
+async def test_empty_head_retires_prior_publication(store: RemoteCacheStore) -> None:
+    """An empty repository cannot leave its previous Markdown on the page."""
+    reader = Roadmaps("w", store, ScriptedExporter())
+    github = scripted_github(
+        head_frame(), roadmap_frame("# Previous"), head_frame(None), head_frame(None)
+    )
+    await read_roadmap(reader, github)
+    await read_roadmap(reader, github, refresh=True)
+    page = await read_roadmap(reader, github)
+    assert page.status == "missing", "Retire the shared copy on a verified empty head."

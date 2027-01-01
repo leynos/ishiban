@@ -7,8 +7,10 @@ import pytest
 from studio_support import LEAK_MARKER, app_transport, studio_transport
 from test_github_pr_support import make_installation_payload
 
+from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import (
     StudioGitHubSync,
     read_cached_issue_detail,
@@ -67,7 +69,15 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
         sync = StudioGitHubSync(cache, transport)
         outcome = await sync.sync_installations(_WS)
         assert outcome.error_category is None, "Installation sync must succeed."
+        await _publish_progress(cache)
         repos = await read_cached_repositories(cache, _WS)
+        summaries = {r["repository"]: r["roadmapProgress"] for r in repos}
+        assert summaries["df12/allowed"] == "1/2 · 50%", "Exclude nested details."
+        assert next(
+            r["roadmapReady"] for r in repos if r["repository"] == "df12/allowed"
+        ) == ["1.1.2"], "List ready task anchors."
+        assert summaries["df12/excluded"] is None, "Do not reveal inaccessible totals."
+        assert summaries["leynos/ishiban"] is None, "A cold cache has no progress."
         status_by_repo = {r["repository"]: r["accessStatus"] for r in repos}
         expected = {
             "df12/allowed": "accessible",
@@ -76,6 +86,15 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
             "uninstalled-org/tool": "not_installed",
         }
         assert status_by_repo == expected, "Distinguish installation scopes."
+        await SharedPublications(cache, _NOW).save(
+            RoadmapKey("leynos/ishiban", "commit", "hash"),
+            RoadmapSource("roadmap.md", "blob", "text"),
+        )
+        labels = {
+            r["repository"]: r["roadmapProgress"]
+            for r in await read_cached_repositories(cache, _WS)
+        }
+        assert labels["leynos/ishiban"] == "Markdown only", "No export has no totals."
     finally:
         await transport.close()
         await cache.close()
@@ -136,3 +155,23 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
     finally:
         await transport.close()
         await cache.close()
+
+
+async def _publish_progress(cache: RemoteCacheStore) -> None:
+    """Seed the same document for an accessible and a restricted project."""
+    publications = SharedPublications(cache, _NOW)
+    tasks = [
+        {"number": "1.1.1", "state": "done", "details": [{"state": "open"}]},
+        {"number": "1.1.2", "state": "open", "requires": ["1.1.1"]},
+    ]
+    source = RoadmapSource(
+        "roadmap.md",
+        "blob",
+        "text",
+        {
+            "format_version": 4,
+            "phases": [{"steps": [{"tasks": tasks}]}],
+        },
+    )
+    for slug in ("df12/allowed", "df12/excluded"):
+        await publications.save(RoadmapKey(slug, "commit", "hash"), source)

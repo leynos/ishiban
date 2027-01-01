@@ -1,5 +1,7 @@
 /** @file Select a numbered task and prepare a copy-only session brief. */
 import {Option} from 'effect';
+import {TaskActions} from '../gist/task-actions';
+import type {Category} from '../gist/navigation';
 import {Document, decodeExport, usePicker} from '../gist/sources';
 import {useMemo, useState} from 'react';
 import type {Session} from '../../contracts';
@@ -10,8 +12,13 @@ import {useRead} from '../use-studio-read';
 import type {CommandParent} from './command-parents';
 import {outline} from './roadmap';
 import {Draft, type SavedDraft} from './roadmap-draft';
+import {MarkdownOutline, type FallbackMemory} from './roadmap-outline';
 
-interface Props {
+export interface Props {
+  states?: ReadonlyMap<string, Category | undefined>;
+  anchor?: string;
+  visit?: (number: string, previous: string) => void;
+  workspaceSlug?: string;
   repository: string;
   workspace: string;
   isDemo: boolean;
@@ -23,101 +30,10 @@ interface Props {
   /** The narrower set whose upstream identity a Lody command may name. */
   commandParents: readonly CommandParent[];
   options: string[];
+  cachedProgress?: ReadonlyMap<string, string>;
   setChoice: (name: string) => void;
   pages?: Map<string, PageState>;
   fallbackPages?: Map<string, FallbackMemory>;
-}
-export interface FallbackMemory {
-  selectedIndex: number | null;
-  drafts: Map<string, SavedDraft>;
-}
-/** Show the source even when the document has no recognized checkboxes. */
-function Tasks({
-  context,
-  markdown,
-  path,
-  memory
-}: {
-  context: Props;
-  markdown: string;
-  path: string;
-  memory: FallbackMemory;
-}) {
-  const tasks = useMemo(() => outline(markdown), [markdown]);
-  const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(true);
-  const [selectedIndex, select] = useState(() => {
-    if (memory.selectedIndex !== null) return memory.selectedIndex;
-    const firstOpen = tasks.findIndex((task) => !task.done);
-    return Math.max(0, firstOpen);
-  });
-  const remaining = tasks.filter((t) => !t.done).length;
-  const visible = tasks.filter(
-    (t) => (!open || !t.done) && [t.anchor, t.title, t.section].join(' ').toLowerCase().includes(query.toLowerCase())
-  );
-  const current = tasks[selectedIndex];
-  return (
-    <div className="studio-grid">
-      <section>
-        <h2>Roadmap tasks</h2>
-        <label>
-          Progress · {tasks.length - remaining} of {tasks.length} complete
-          <progress
-            className="progress progress-primary"
-            value={tasks.length - remaining}
-            max={Math.max(1, tasks.length)}
-          />
-        </label>
-        <input
-          type="search"
-          aria-label="Find task"
-          placeholder="Find a task or section"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <label>
-          <input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Open only
-        </label>
-        <div className="ledger-list">
-          {visible.slice(0, 500).map((task) => (
-            <div className="ledger-row" key={tasks.indexOf(task)}>
-              <button
-                type="button"
-                aria-pressed={current === task}
-                onClick={() => {
-                  const index = tasks.indexOf(task);
-                  memory.selectedIndex = index;
-                  select(index);
-                }}
-              >
-                <small>{task.section}</small>
-                {task.done ? '✓ ' : ''}
-                {task.anchor} {task.title}
-              </button>
-            </div>
-          ))}
-          {visible.length === 0 && <p>No matching numbered tasks. Check the source below.</p>}
-          {visible.length > 500 && <p>First 500 matches shown. Narrow the search.</p>}
-        </div>
-        <details>
-          <summary>
-            Source · <code>{path}</code>
-          </summary>
-          <pre>{markdown}</pre>
-        </details>
-      </section>
-      {current && (
-        <Draft
-          key={selectedIndex}
-          context={context}
-          task={current}
-          path={path}
-          drafts={memory.drafts}
-          draftKey={String(selectedIndex)}
-        />
-      )}
-    </div>
-  );
 }
 /** Check both identities before exposing the document. */
 function scopedDocument({isDemo, workspace, repository}: Props, data: typeof Document.Type | undefined) {
@@ -182,7 +98,7 @@ export function Roadmap(context: Props) {
   const document = scopedDocument(context, frame?.data);
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
   const {pages, fallbackPages} = usePages(context);
-  const picker = usePicker(context, data, Boolean(document));
+  const picker = usePicker(context, data);
   const markdown = document?.markdown;
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);
   if (!document || !data)
@@ -191,22 +107,32 @@ export function Roadmap(context: Props) {
   const memory = memoryFor(pages, key, data, context.isDemo);
   const source = <SourceInfo picker={picker} document={document} version={data.format_version} />;
   return (
-    <Workspace
+    <TaskActions
       key={key}
-      scope={context}
-      {...{data, source, memory}}
-      path={document.path}
-      sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
-      renderDraft={(task) => (
-        <Draft
-          key={task.anchor}
-          drafts={memory.drafts}
-          task={{...task, ...sources.get(task.anchor), requires: task.requires}}
-          context={context}
-          path={document.path}
-        />
-      )}
-    />
+      source={{
+        scope: context,
+        tasks: sources,
+        path: document.path,
+        revision: sourceRevision(document)
+      }}
+    >
+      <Workspace
+        key={key}
+        scope={context}
+        {...{data, source, memory}}
+        path={document.path}
+        sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
+        renderDraft={(task) => (
+          <Draft
+            key={task.anchor}
+            drafts={memory.drafts}
+            task={{...task, ...sources.get(task.anchor), requires: task.requires}}
+            context={context}
+            path={document.path}
+          />
+        )}
+      />
+    </TaskActions>
   );
 }
 /** Preserve the outline when Mapsplice is missing or the source fails its grammar. */
@@ -225,21 +151,32 @@ function Fallback({
 }) {
   const status = loading ? 'Loading roadmap…' : 'Roadmap unavailable';
   const key = document ? documentKey('markdown', context, document) : '';
+  const notice = `${context.notice} · ${document ? 'Mapsplice export unavailable · Markdown outline' : status}`;
+  if (document)
+    return (
+      <MarkdownOutline
+        key={key}
+        {...{context, picker, notice}}
+        markdown={document.markdown}
+        path={document.path}
+        memory={fallbackMemory(fallbackPages, key)}
+      />
+    );
   return (
-    <div className="issue-studio">
-      <div className="max-w-md">{picker}</div>
-      <p className="studio-status" role="status">
-        {context.notice} · {document ? 'Mapsplice export unavailable · Markdown outline' : status}
-      </p>
-      {document && (
-        <Tasks
-          key={key}
-          context={context}
-          markdown={document.markdown}
-          path={document.path}
-          memory={fallbackMemory(fallbackPages, key)}
-        />
-      )}
+    <div className="studio-shell">
+      <aside className="studio-rail">
+        <div className="pane-bar">Roadmap catalogue</div>
+        <div className="rail-controls">
+          <div className="progress-track" />
+          {picker}
+        </div>
+      </aside>
+      <section className="studio-main">
+        <p className="pane-bar" role="status">
+          {notice}
+        </p>
+      </section>
+      <aside className="studio-inspector" />
     </div>
   );
 }
@@ -273,4 +210,10 @@ function SourceInfo({
       )}
     </>
   );
+}
+
+/** Use the verified commit for a stable GitHub line link. */
+function sourceRevision(doc: NonNullable<ReturnType<typeof scopedDocument>>) {
+  if ('commitOid' in doc && doc.commitOid.match(/^[0-9a-f]{40}$/)) return doc.commitOid;
+  return 'HEAD';
 }

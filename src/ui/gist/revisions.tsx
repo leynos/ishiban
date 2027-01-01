@@ -1,4 +1,5 @@
 /** @file Keep dependency revision choices independent across projects and shared across views. */
+import {useChoice} from './preferences';
 import {Schema as S} from 'effect';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {readStudio} from '../../studio-contracts';
@@ -33,21 +34,27 @@ interface Request {
   key: string;
 }
 
-/** Only direct prerequisites can initiate reads. A demo or ambiguous binding has no URL. */
-function requestsFor(data: Data, choices: ReadonlyMap<string, string>, scope?: Scope): Request[] {
-  const projects = new Set(
-    data.phases.flatMap((p) =>
-      p.steps.flatMap((s) => s.tasks.flatMap((t) => t.external_requires?.map((r) => r.project) ?? []))
-    )
-  );
+/** Name each upstream project that a task requires. */
+function externalProjects(data: Data): string[] {
+  const tasks = data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks));
+  const requirements = tasks.flatMap((task) => task.external_requires ?? []);
+  return [...new Set(requirements.map((requirement) => requirement.project))];
+}
+
+/** Address one linked roadmap, or nothing when the project has no unique repository. */
+function revisionUrl(repository: string, revision: string, scope?: Scope): string {
+  if (!repository) return '';
   const refresh = scope?.refresh ? '&refresh=1' : '';
-  return [...projects].map((project) => {
-    const revision = choices.get(project) ?? 'main';
+  return `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`;
+}
+
+/** Only direct prerequisites can initiate reads. A demo or ambiguous binding has no URL. */
+function requestsFor(data: Data, choices: readonly string[], scope?: Scope): Request[] {
+  return externalProjects(data).map((project) => {
     const repository = binding(project, scope);
+    const revision = choices.includes(repository) ? 'release' : 'main';
     const workspace = scope?.workspace ?? '';
-    const url = repository
-      ? `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`
-      : '';
+    const url = revisionUrl(repository, revision, scope);
     return {project, revision, repository, workspace, url, key: JSON.stringify([project, url])};
   });
 }
@@ -131,12 +138,12 @@ export function revisionState(requests: Request[], results: Results) {
  * @returns Validated project snapshots and revision control state.
  */
 export function useRevisions(data: Data, scope?: Scope) {
-  const [choices, setChoices] = useState(new Map<string, string>());
+  const [choices, setChoices] = useChoice(scope, `releases:${scope?.repository}`, S.Array(S.String), []);
   const requests = useMemo(() => requestsFor(data, choices, scope), [data, choices, scope]);
   const results = useResults(requests);
   const state = useMemo(() => revisionState(requests, results), [requests, results]);
-  const choose = (project: string, revision: string) =>
-    setChoices((previous) => new Map(previous).set(project, revision));
+  const choose = (repository: string, revision: string) =>
+    setChoices(revision === 'release' ? [...choices, repository] : choices.filter((name) => name !== repository));
   return {...state, choose};
 }
 
@@ -167,7 +174,7 @@ export function RevisionPickers({rows, choose}: Pick<ReturnType<typeof useRevisi
         <select
           value={row.revision}
           disabled={!row.repository}
-          onChange={(event) => choose(row.project, event.target.value)}
+          onChange={(event) => choose(row.repository, event.target.value)}
         >
           <option value="main">main HEAD</option>
           <option value="release">Latest release</option>

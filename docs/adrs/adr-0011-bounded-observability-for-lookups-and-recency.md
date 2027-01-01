@@ -671,6 +671,35 @@ Repository names, release tags and commits stay out of these records.
 these reads. The developer guide Table 1 carries the same allowlist as
 `tests/diagnostic_assertions.py` and `tests/diagnostic_patterns.py`.
 
+### 2026-12-24: Roadmap collection diagnostics
+
+The collector now publishes linked roadmaps. Its worker logs under
+`ishiban.collector_roadmaps`, which `collect` governs at INFO:
+
+- `Roadmap <check|discovery> unavailable category=<c>; retrying next pass.`,
+  where `<c>` is `deadline`, `protocol`, `auth`, `not_installed`,
+  `rate_limited`, `http`, `storage` or `os`;
+- `Roadmap export unavailable; retrying next pass.`, after a check whose result
+  was not stored for good. The record before it names the cause. A transient
+  export has a category from `ishiban.roadmap_exporter`, and a lost permission
+  has `reason=access` from `ishiban.storage.remote_cache_roadmaps`. With
+  neither record, a later check by the API had already stored its result;
+- `Roadmap repository discovery <degraded|unavailable>.`, when a pass cannot
+  confirm every linked repository; and
+- `Roadmap repositories retired count=<n>` at INFO, when a confirmed loss or a
+  rebuilt cache makes the worker forget its checkpoints.
+
+A page read that the shared cache answers records `outcome=cached` in the
+message `Studio roadmap read outcome=<o> revision=<r>`.
+
+A failed plan lookup records `Studio plan lookup unavailable category=<c>`
+(`ishiban.studio_execplan`), with the same categories. A completed lookup
+records `Studio plan lookup outcome=found|absent` at DEBUG.
+
+Repository names, branches, paths, commits and task numbers stay out of these
+records. Counters and spans remain deferred.
+[PR #180](https://github.com/leynos/ishiban/pull/180) proposes them.
+
 ### 2026-12-25: Uneven roadmap tables
 
 `Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`

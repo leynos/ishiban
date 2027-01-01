@@ -1,9 +1,10 @@
 /** @file Switch between the hierarchical ledger, dependency diagram and canonical source. */
+import {TaskMenu} from './task-actions';
 import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';
 import {filters, type Anchor, type Data, type Filter, type Index, type Status} from './model';
 
-const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
+export const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
 export type Mode = (typeof modes)[number];
 interface Input {
   pickers?: React.ReactNode;
@@ -24,12 +25,13 @@ const SELF_LOOP_OUTSET = 20;
 type Point = {x: number; y: number};
 
 /** Include all tasks and structural anchors that participate in dependency edges. */
-function graphAnchors(index: Index): Anchor[] {
+function graphAnchors(index: Index) {
   const tasks = new Set(index.tasks.map((task) => task.number));
   const referenced = new Set([...index.nodes.values()].flatMap((node) => node.requires));
-  return [...index.nodes.values()].filter(
+  const nodes = [...index.nodes.values()].filter(
     (node) => tasks.has(node.number) || referenced.has(node.number) || node.requires.length > 0
   );
+  return {tasks, nodes};
 }
 
 /** Index only prerequisites present in this graph; unknown anchors have no edge. */
@@ -151,13 +153,14 @@ function Edge({
 }
 
 /** Keep the entire coloured box as a keyboard-accessible selection target. */
-function GraphNode({node, point, status, controls}: {node: Anchor; point: Point; status: Status; controls: Controls}) {
+function graphLink(node: Anchor, point: Point, status: Status, controls: Controls) {
   const ink = status === 'in flight' ? 'white' : '#17201c';
   const facts = controls.index.facts(node);
   const summary = facts.map((fact) => describeFact(fact)).join('; ');
   const isSelected = controls.selected === node.number;
   return (
     <a
+      key={node.number}
       className="dag-node"
       href={`#anchor-${node.number}`}
       aria-label={`${node.number} ${node.title}, ${status}${summary ? `, ${summary}` : ''}`}
@@ -195,17 +198,66 @@ function GraphNode({node, point, status, controls}: {node: Anchor; point: Point;
   );
 }
 
+/** Fit the drawing around its boxes, with a margin for self-references. */
+function canvasSize(positions: ReadonlyMap<string, Point>) {
+  const points = [...positions.values()];
+  return {
+    width: Math.max(300, ...points.map((point) => point.x + BOX_WIDTH + 24)),
+    height: Math.max(120, ...points.map((point) => point.y + BOX_HEIGHT + 24))
+  };
+}
+
+/** Define one arrowhead for each edge state. */
+function Arrowheads() {
+  return (
+    <defs>
+      {(['done', 'open', 'active'] as const).map((kind) => (
+        <marker key={kind} id={`dep-arrow-${kind}`} markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+          <path d="M0,0 L6,3 L0,6Z" fill={kind === 'done' ? '#173f35' : '#8a302f'} />
+        </marker>
+      ))}
+    </defs>
+  );
+}
+
+/** Draw the edges into one box. An unknown prerequisite has no position and no edge. */
+function incomingEdges(node: Anchor, positions: ReadonlyMap<string, Point>, {index, selected}: Controls) {
+  const to = positions.get(node.number);
+  if (!to) return [];
+  return node.requires.flatMap((required) => {
+    const from = positions.get(required);
+    if (!from) return [];
+    return [
+      <Edge
+        key={`${required}-${node.number}`}
+        from={from}
+        to={to}
+        isSelf={required === node.number}
+        isDone={index.complete(required)}
+        isRelated={selected === required || selected === node.number}
+      />
+    ];
+  });
+}
+
+/** Offer the task menu on tasks only. A phase or step box is a plain link. */
+function graphBox(node: Anchor, point: Point, isTask: boolean, controls: Controls) {
+  const {index} = controls;
+  const status = index.status(node);
+  const link = graphLink(node, point, status, controls);
+  if (!isTask) return link;
+  const sessionId = status === 'in flight' ? index.sessions.get(node.number)?.id : undefined;
+  return (
+    <TaskMenu key={node.number} number={node.number} sessionId={sessionId}>
+      {link}
+    </TaskMenu>
+  );
+}
+
 /** Lay out dependency layers while keeping unknown references out of the graph. */
 function Graph({controls}: {controls: Controls}) {
-  const {index} = controls;
-  const nodes = graphAnchors(index);
+  const {tasks, nodes} = graphAnchors(controls.index);
   const positions = graphPositions(nodes);
-  let width = 300;
-  let height = 120;
-  for (const point of positions.values()) {
-    width = Math.max(width, point.x + BOX_WIDTH + 24);
-    height = Math.max(height, point.y + BOX_HEIGHT + 24);
-  }
   return (
     <div className="dag-wrap">
       <p>Arrows point from a prerequisite to the task it unlocks.</p>
@@ -217,53 +269,12 @@ function Graph({controls}: {controls: Controls}) {
         <span>Solid line = satisfied prerequisite · Dashed line = unmet prerequisite</span>
       </div>
       <figure className="dag-canvas" aria-label="Task dependencies">
-        <svg width={width} height={height}>
-          <defs>
-            {(['done', 'open', 'active'] as const).map((kind) => (
-              <marker
-                key={kind}
-                id={`dep-arrow-${kind}`}
-                markerWidth="7"
-                markerHeight="7"
-                refX="6"
-                refY="3"
-                orient="auto"
-              >
-                <path d="M0,0 L6,3 L0,6Z" fill={kind === 'done' ? '#173f35' : '#8a302f'} />
-              </marker>
-            ))}
-          </defs>
-          {nodes.flatMap((node) =>
-            node.requires.flatMap((required) => {
-              const from = positions.get(required);
-              const to = positions.get(node.number);
-              if (from === undefined) return [];
-              if (to === undefined) return [];
-              return [
-                <Edge
-                  key={`${required}-${node.number}`}
-                  from={from}
-                  to={to}
-                  isSelf={required === node.number}
-                  isDone={index.complete(required)}
-                  isRelated={controls.selected === required || controls.selected === node.number}
-                />
-              ];
-            })
-          )}
+        <svg {...canvasSize(positions)}>
+          <Arrowheads />
+          {nodes.flatMap((node) => incomingEdges(node, positions, controls))}
           {nodes.map((node) => {
             const point = positions.get(node.number);
-            return (
-              point && (
-                <GraphNode
-                  key={node.number}
-                  node={node}
-                  point={point}
-                  status={index.status(node)}
-                  controls={controls}
-                />
-              )
-            );
+            return point && graphBox(node, point, tasks.has(node.number), controls);
           })}
         </svg>
       </figure>

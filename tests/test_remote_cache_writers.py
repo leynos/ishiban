@@ -92,7 +92,9 @@ async def test_every_studio_write_reserves_the_writer(tmp_path: pathlib.Path) ->
     try:
         await service.get_issues(repository="leynos/ishiban", force_refresh=True)
         key = RoadmapKey("leynos/ishiban", "1" * 40, "a" * 64)
-        await SharedPublications(service.cache).save(key, None)
+        publications = SharedPublications(service.cache, service.cache.clock.now_iso())
+        await publications.save(key, None)
+        await publications.forget(key.repository)
     finally:
         event.remove(engine, "before_cursor_execute", record)
         await service.close()

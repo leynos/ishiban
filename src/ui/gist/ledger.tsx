@@ -1,4 +1,5 @@
 /** @file Render the nested phase, step, task and detail ledger. */
+import {TaskMenu, TaskMenuButton} from './task-actions';
 import {PhrasingTable, SemanticTable} from './entry-table';
 import type {Anchor, Data, Detail, Entry, Index, Phase, Status, Step, Task} from './model';
 import {type Filters, isPhaseShown, visibleSteps} from './search-text';
@@ -111,36 +112,39 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
   const link = index.sessions.get(n);
   const done = index.complete(n);
   return (
-    <div id={`anchor-${n}`} className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}>
-      <input type="checkbox" className="task-check" aria-label={`Task ${n} complete`} checked={done} disabled />
-      <div className="task-main">
-        <button type="button" className="task-title-line" aria-pressed={selected === n} onClick={() => jump(n)}>
-          <span className="anchor-code">{n}</span> <span className="task-title">{task.title}</span>
-        </button>
-        <div className="task-meta">
-          <Badge status={index.status(task)} />
-          {index.facts(task).map((f) => (
-            <button
-              type="button"
-              className="tag"
-              key={f.label}
-              onClick={() => jump(n)}
-              title="Inspect external prerequisites"
-            >
-              {f.label} · {f.open.length > 0 ? `${f.open.length} open` : f.state}
-            </button>
-          ))}
-          <Requirements node={task} controls={controls} />
-          {link && (
-            <button type="button" className="session-chip" onClick={() => jump(n)}>
-              {link.coderabbit && <img src="/coderabbit-rabbit.svg" width="14" height="14" alt="CodeRabbit" />}
-              {link.pr} · {link.stage}
-            </button>
-          )}
+    <TaskMenu number={n} sessionId={index.status(task) === 'in flight' ? link?.id : undefined}>
+      <div id={`anchor-${n}`} className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}>
+        <input type="checkbox" className="task-check" aria-label={`Task ${n} complete`} checked={done} disabled />
+        <div className="task-main">
+          <button type="button" className="task-title-line" aria-pressed={selected === n} onClick={() => jump(n)}>
+            <span className="anchor-code">{n}</span> <span className="task-title">{task.title}</span>
+          </button>
+          <div className="task-meta">
+            <TaskMenuButton number={n} />
+            <Badge status={index.status(task)} />
+            {index.facts(task).map((f) => (
+              <button
+                type="button"
+                className="tag"
+                key={f.label}
+                onClick={() => jump(n)}
+                title="Inspect external prerequisites"
+              >
+                {f.label} · {f.open.length > 0 ? `${f.open.length} open` : f.state}
+              </button>
+            ))}
+            <Requirements node={task} controls={controls} />
+            {link && (
+              <button type="button" className="session-chip" onClick={() => jump(n)}>
+                {link.coderabbit && <img src="/coderabbit-rabbit.svg" width="14" height="14" alt="CodeRabbit" />}
+                {link.pr} · {link.stage}
+              </button>
+            )}
+          </div>
+          <Details items={task.details} controls={controls} />
         </div>
-        <Details items={task.details} controls={controls} />
       </div>
-    </div>
+    </TaskMenu>
   );
 }
 /** Show content written after a step's tasks or a phase's steps, such as deferred scope. */

@@ -89,7 +89,20 @@ class _World:
         """
         if self.stored is None or self.stored[0] != key:
             return None
-        return CachedRoadmap(self.stored[1])
+        return CachedRoadmap(self.stored[1], RoadmapRef("main", key.commit_oid))
+
+    async def recent(
+        self, repository: str, exporter_sha256: str | None, age: int
+    ) -> CachedRoadmap | None:
+        """Fail, because a resolution must always check the commit.
+
+        Raises
+        ------
+        AssertionError
+            Always.
+        """
+        message = f"Do not trust {repository}, {exporter_sha256} or {age}."
+        raise AssertionError(message)
 
     async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
         """Keep one result for the repository, unless access has ended.
@@ -102,6 +115,11 @@ class _World:
         if self.is_readable:
             self.stored = (key, source)
         return self.is_readable
+
+    async def forget(self, repository: str) -> None:
+        """Drop the repository's result."""
+        del repository
+        self.stored = None
 
     def ports(self) -> ResolutionPorts:
         """Bind the policy to this world.
@@ -189,7 +207,6 @@ async def test_every_read_matches_its_commit_and_binary(
         world.commit, world.binaries = commit, [binary]
         world.files = {path: f"{commit}:{path}" for path in paths}
         world.is_transient = is_transient
-        before = world.stored
         result = await world.ports().refresh("a/b")
         assert result.ref == (commit and RoadmapRef("main", commit)), (
             "Every outcome must name the commit that was checked."
@@ -199,7 +216,7 @@ async def test_every_read_matches_its_commit_and_binary(
             continue
         _check_source(result.source, f"{commit}:{paths[0]}", binary)
         if not result.is_final:
-            assert world.stored == before, "A transient failure must not be stored."
+            assert world.stored is None, "Neither store a failure nor keep old text."
 
 
 @pytest.mark.asyncio
