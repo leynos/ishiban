@@ -257,6 +257,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/turn_evidence.py",
     "ishiban/storage/writer.py",
     "ishiban/studio_api.py",
+    "ishiban/studio_catalogue_refresh.py",
     "ishiban/studio_config.py",
     "ishiban/studio_execplan.py",
     "ishiban/studio_flights.py",

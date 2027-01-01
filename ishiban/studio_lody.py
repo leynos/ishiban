@@ -8,13 +8,17 @@ are skipped cleanly under a dedicated 30 s / 4 MiB / max-2 concurrency budget.
 import asyncio
 import typing as typ
 
-import msgspec
-
 from ishiban.lody import ReadLimits, read_json_object
-from ishiban.protocol import ProtocolError
+from ishiban.lody_admission import DeferredError
 from ishiban.storage.remote_cache_lody import (
     replace_lody_catalogues,
     replace_workspace_repositories,
+    require_storable_rows,
+)
+from ishiban.studio_catalogue_refresh import (
+    CATALOGUE_TTL_SECONDS,
+    LISTED_FAILURES,
+    CatalogueRefresh,
 )
 from ishiban.studio_lody_decoders import (
     CachedMachineRow,
@@ -28,6 +32,7 @@ from ishiban.studio_lody_decoders import (
     decode_projects,
 )
 from ishiban.studio_lody_sync import (
+    DEFERRED,
     LodySyncTarget,
     SyncOutcome,
     record_sync_failure,
@@ -36,10 +41,11 @@ from ishiban.studio_lody_sync import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.storage.remote_cache import RemoteCacheStore
 
 __all__ = [
-    "LODY_CATALOGUE_TTL_SECONDS",
     "LODY_REPOS_TTL_SECONDS",
     "StudioLodyReader",
     "SyncOutcome",
@@ -55,11 +61,9 @@ __all__ = [
 LODY_CATALOGUE_MAX_BYTES = 4 * 1024 * 1024
 LODY_CATALOGUE_DEADLINE_SECONDS = 30.0
 LODY_CATALOGUE_MAX_CONCURRENCY = 2
-LODY_CATALOGUE_TTL_SECONDS = 600
 LODY_REPOS_TTL_SECONDS = 1_800
-_LISTED_FAILURES = (OSError, TimeoutError, ProtocolError, msgspec.DecodeError)
 _REPOSITORIES = LodySyncTarget("github_repositories", LODY_REPOS_TTL_SECONDS)
-_DISPATCH = LodySyncTarget("lody_machines", LODY_CATALOGUE_TTL_SECONDS)
+_DISPATCH = LodySyncTarget("lody_machines", CATALOGUE_TTL_SECONDS)
 
 
 class _CatalogueDecoder[T](typ.Protocol):
@@ -77,8 +81,11 @@ class StudioLodyReader:
     prelude/epilogue chatter, and enforces 30 s / 4 MiB bounds.
     """
 
-    def __init__(self, *, executable: str = "lody") -> None:
+    def __init__(
+        self, *, executable: str = "lody", refresh: CatalogueRefresh | None = None
+    ) -> None:
         """Create one bounded Lody catalogue reader."""
+        self.refresh: CatalogueRefresh = refresh or CatalogueRefresh()
         self._executable = executable
         self._semaphore = asyncio.Semaphore(LODY_CATALOGUE_MAX_CONCURRENCY)
 
@@ -187,9 +194,14 @@ class StudioLodyReader:
         try:
             repos = await self.list_repositories(workspace_id, workspace_selector)
             await replace_workspace_repositories(store, workspace_id, repos, now)
-        except _LISTED_FAILURES as error:
+        except LISTED_FAILURES as error:
             return await stale_lody_outcome(store, workspace_id, _REPOSITORIES, error)
-        return await refreshed_lody_outcome(store, workspace_id, _REPOSITORIES, now)
+        return await refreshed_lody_outcome(
+            store,
+            workspace_id,
+            _REPOSITORIES,
+            (now, store.clock.after_iso(LODY_REPOS_TTL_SECONDS)),
+        )
 
     async def sync_dispatch_catalogues(
         self,
@@ -199,77 +211,79 @@ class StudioLodyReader:
     ) -> SyncOutcome:
         """Refresh all five Lody dispatch catalogues atomically in the cache.
 
+        The snapshot carries the time of its oldest part. A refresh that runs
+        out of permitted starts keeps its parts for the next call.
+
         Returns
         -------
         SyncOutcome
-            ``refreshed`` on success or ``stale`` with redacted category on error.
+            ``refreshed``, or ``stale`` with a redacted category. ``deferred``
+            records no provider failure, because no command ran.
         """
-        now = store.clock.now_iso()
+        sources = self._dispatch_sources(workspace_id, workspace_selector)
         try:
-            batch = await self._read_dispatch_batch(workspace_id, workspace_selector)
-            await replace_lody_catalogues(store, workspace_id, batch, now)
-        except ProtocolError as error:
+            parts = await self.refresh.collect(workspace_id, store.clock, sources)
+        except DeferredError as error:
+            if error.retry_after is not None:
+                return SyncOutcome(freshness="stale", error_category=DEFERRED)
             return await stale_lody_outcome(store, workspace_id, _DISPATCH, error)
-        except ExceptionGroup as errors:
-            listed, defects = errors.split(_LISTED_FAILURES)
-            # One listed failure must not hide a defect in another read.
-            if listed is None or defects is not None:
-                raise
-            return await stale_lody_outcome(
-                store, workspace_id, _DISPATCH, listed.exceptions[0]
+        except LISTED_FAILURES as error:
+            return await stale_lody_outcome(store, workspace_id, _DISPATCH, error)
+        batch = LodyCatalogueBatch(
+            **typ.cast(
+                "dict[str, typ.Any]", {name: part.rows for name, part in parts.items()}
             )
-        return await refreshed_lody_outcome(store, workspace_id, _DISPATCH, now)
+        )
+        oldest = min(parts.values(), key=lambda part: part.fetched_at)
+        await replace_lody_catalogues(store, workspace_id, batch, oldest.fetched_at)
+        outcome = await refreshed_lody_outcome(
+            store, workspace_id, _DISPATCH, (oldest.fetched_at, oldest.expires_at)
+        )
+        self.refresh.finish()
+        return outcome
 
-    async def _read_dispatch_batch(
+    def _dispatch_sources(
         self, workspace_id: str, workspace_selector: str
-    ) -> LodyCatalogueBatch:
-        """Read five catalogue sources concurrently before any cache replacement.
+    ) -> dict[str, cabc.Callable[[], cabc.Awaitable[tuple[object, ...]]]]:
+        """Bind each snapshot field to the one command that supplies it.
 
         Returns
         -------
-        LodyCatalogueBatch
-            One validated complete batch for an atomic cache write.
+        dict
+            Readers keyed by :class:`LodyCatalogueBatch` field.
         """
-        async with asyncio.TaskGroup() as group:
-            machines = group.create_task(
-                self.list_machines(workspace_id, workspace_selector)
-            )
-            configs = group.create_task(
-                self._read_catalogue(
-                    "agent-config",
-                    workspace_id,
-                    workspace_selector,
-                    decode_agent_configs,
+
+        def bind[T](
+            resource: str, decode: _CatalogueDecoder[T]
+        ) -> cabc.Callable[[], cabc.Awaitable[tuple[object, ...]]]:
+            """Delay one catalogue read until a start is offered.
+
+            Returns
+            -------
+            collections.abc.Callable
+                A read of one resource, checked against the cache's row limit.
+            """
+
+            async def read() -> tuple[object, ...]:
+                """Refuse here a part that the cache could never store.
+
+                Returns
+                -------
+                tuple[object, ...]
+                    Validated rows for this workspace.
+                """
+                rows = await self._read_catalogue(
+                    resource, workspace_id, workspace_selector, decode
                 )
-            )
-            roles = group.create_task(
-                self._read_catalogue(
-                    "agent-role",
-                    workspace_id,
-                    workspace_selector,
-                    decode_agent_roles,
-                )
-            )
-            projects = group.create_task(
-                self._read_catalogue(
-                    "project",
-                    workspace_id,
-                    workspace_selector,
-                    decode_projects,
-                )
-            )
-            servers = group.create_task(
-                self._read_catalogue(
-                    "mcp",
-                    workspace_id,
-                    workspace_selector,
-                    decode_mcp_servers,
-                )
-            )
-        return LodyCatalogueBatch(
-            machines=machines.result(),
-            agent_configs=configs.result(),
-            agent_roles=roles.result(),
-            projects=projects.result(),
-            mcp_servers=servers.result(),
-        )
+                require_storable_rows(rows)
+                return rows
+
+            return read
+
+        return {
+            "machines": bind("machine", decode_machines),
+            "agent_configs": bind("agent-config", decode_agent_configs),
+            "agent_roles": bind("agent-role", decode_agent_roles),
+            "projects": bind("project", decode_projects),
+            "mcp_servers": bind("mcp", decode_mcp_servers),
+        }

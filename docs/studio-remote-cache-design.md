@@ -1474,8 +1474,15 @@ over a manual refresh. The browser reads four GET resources under
   50 most recently updated open issues.
 - `issue` requires `repo` and a positive `number`. It loads the last 20 comments
   and extracts a combined plan from CodeRabbit comments.
-- `lody-catalogues` replaces five workspace lists together. At most two child
-  processes run concurrently, each bounded to 30 seconds and 4 MiB.
+- `lody-catalogues` replaces five workspace lists together. One shared refresh
+  reads them in turn, each bounded to 30 seconds and 4 MiB. `CatalogueRefresh`
+  in `ishiban/studio_catalogue_refresh.py` keeps each validated list in memory
+  while the others wait for a permitted start, so five successful commands are
+  enough. A list expires after ten minutes. The published snapshot carries the
+  read time of its oldest list. A request leaves when the refresh has to wait
+  and reports `deferred`. No watermark records that, because no command failed.
+  A wait beyond two minutes ends the refresh, and the next request resumes it.
+  A restart loses unpublished lists only.
 
 Each route accepts `refresh=1`. A warm failure returns stale evidence with a
 fixed error category. A failed cold read without usable rows returns HTTP 503.

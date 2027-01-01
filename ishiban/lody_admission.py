@@ -24,7 +24,16 @@ _FILE_LIMIT = 2_097_152
 
 
 class DeferredError(ProtocolError):
-    """An unavailable read, never evidence of absence or inactivity."""
+    """An unavailable read, never evidence of absence or inactivity.
+
+    ``retry_after`` estimates the seconds until a start could be admitted. It
+    is None when no wait helps, for example after a refused sign-in.
+    """
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        """Keep the wait beside the fixed message."""
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 def _jitter() -> float:
@@ -153,23 +162,25 @@ class Admission:
             If the provider or lane has no available slot.
         """
 
-        def claim(state: Budget) -> int:
+        def claim(state: Budget) -> tuple[int, float | None]:
             """Record demand before checking shared capacity.
 
             Returns
             -------
-            int
-                The reservation token, or zero for deferral.
+            tuple[int, float or None]
+                The reservation token, or zero with the wait for a slot.
             """
             now = self.clock()
             if self.interactive:
                 state.optional_after = max(state.optional_after, now + 30)
-            return state.reserve(lane, now, interactive=self.interactive)
+            ready = state.ready_at(lane, interactive=self.interactive)
+            wait = None if ready is None else max(0.0, ready - now)
+            return state.reserve(lane, now, interactive=self.interactive), wait
 
-        token = await self.apply(claim)
+        token, wait = await self.apply(claim)
         if not token:
             message = "Lody read deferred by the shared workspace budget."
-            raise DeferredError(message)
+            raise DeferredError(message, wait)
         return token
 
     async def room(self, session: str, delay: int) -> None:

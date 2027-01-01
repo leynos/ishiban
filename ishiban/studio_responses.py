@@ -17,6 +17,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_facts import IssueRecord
     from ishiban.storage.remote_cache import SyncWatermark
+    from ishiban.studio_catalogue_refresh import RefreshProgress
 
 type StudioResult = typ.Literal["found", "absent", "unavailable"]
 
@@ -162,6 +163,32 @@ def studio_response(
             **fields,
         },
         result="unavailable" if is_empty and category is not None else "found",
+    )
+
+
+def catalogue_response(
+    fields: dict[str, object],
+    outcome: SyncOutcome,
+    progress: RefreshProgress | None,
+) -> StudioResponse:
+    """Report dispatch choices with the state of any unfinished refresh.
+
+    A deferred read has not failed, so an empty cache stays ``found`` while its
+    first refresh waits. A null ``syncedAt`` then says that nothing is verified.
+
+    Returns
+    -------
+    StudioResponse
+        ``refresh`` is null unless a later request can complete the snapshot.
+    """
+    is_empty = not any(value for key, value in fields.items() if key != "workspaceId")
+    if progress is not None and is_empty:
+        outcome = dc.replace(outcome, synced_at=None)
+    refresh = None if progress is None else progress.payload()
+    return studio_response(
+        {"refresh": refresh, **fields},
+        (outcome,),
+        is_empty=is_empty and progress is None,
     )
 
 

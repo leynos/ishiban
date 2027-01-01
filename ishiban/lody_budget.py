@@ -95,13 +95,8 @@ class Budget(msgspec.Struct):
         int
             Zero on deferral or a unique completion token.
         """
-        if self.disabled or now < max(self.cooldown, self.lease, self.next_start):
-            return 0
-        if not interactive and now < self.optional_after:
-            return 0
-        if now < self.fresh.get(lane.name, 0):
-            return 0
-        if self._deferred(lane, now):
+        ready = self.ready_at(lane, interactive=interactive)
+        if ready is None or now < ready:
             return 0
         self.sequence += 1
         self.lease = now + 90
@@ -109,18 +104,30 @@ class Budget(msgspec.Struct):
         self.starts[lane.name] = self.starts.get(lane.name, 0) + 1
         return self.sequence
 
-    def _deferred(self, lane: Lane, now: float) -> bool:
-        """Check both a failed operation and the enclosing room.
+    def ready_at(self, lane: Lane, *, interactive: bool) -> float | None:
+        """Find when this lane may next start, assuming no other start first.
+
+        A failed operation and its enclosing room can each hold it back.
 
         Returns
         -------
-        bool
-            A room refusal also blocks other commands for that member.
+        float or None
+            Wall-clock seconds, or None while starts need the operator.
         """
-        return any(
-            self.negatives[key].until > now
+        if self.disabled:
+            return None
+        held = (
+            self.negatives[key].until
             for key in (lane.key, lane.member)
             if key in self.negatives
+        )
+        return max(
+            self.cooldown,
+            self.lease,
+            self.next_start,
+            0 if interactive else self.optional_after,
+            self.fresh.get(lane.name, 0),
+            *held,
         )
 
     def defer(self, key: str, now: float, minimum: float, jitter: float) -> None:

@@ -27,13 +27,10 @@ MAX_LODY_CATALOGUE_ROWS = 500
 MAX_WORKSPACE_REPOSITORIES = 2_000
 
 
-async def _insert_bounded_rows[T](
-    conn: AsyncConnection,
-    sql: sa.TextClause,
-    rows: cabc.Sequence[T],
-    values: cabc.Callable[[T], dict[str, object]],
-) -> None:
-    """Apply a catalogue's row projection inside its existing transaction.
+def require_storable_rows(rows: cabc.Sized) -> None:
+    """Refuse a catalogue that no snapshot could hold.
+
+    Studio calls this for each part, before it reads the others.
 
     Raises
     ------
@@ -43,6 +40,16 @@ async def _insert_bounded_rows[T](
     if len(rows) > MAX_LODY_CATALOGUE_ROWS:
         message = f"Lody catalogue exceeds {MAX_LODY_CATALOGUE_ROWS} row cache limit."
         raise ProtocolError(message)
+
+
+async def _insert_bounded_rows[T](
+    conn: AsyncConnection,
+    sql: sa.TextClause,
+    rows: cabc.Sequence[T],
+    values: cabc.Callable[[T], dict[str, object]],
+) -> None:
+    """Apply a catalogue's row projection inside its existing transaction."""
+    require_storable_rows(rows)
     for item in rows:
         await conn.execute(sql, values(item))
 

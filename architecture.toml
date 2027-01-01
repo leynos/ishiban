@@ -515,6 +515,7 @@ allowed = [
 [[tool.hecate.groups]]
 name = "studio_providers"
 prefixes = [
+  "ishiban.studio_catalogue_refresh",
   "ishiban.studio_github",
   "ishiban.studio_github_binding",
   "ishiban.studio_github_responses",
@@ -523,6 +524,7 @@ prefixes = [
   "ishiban.studio_lody_sync",
 ]
 allowed = [
+  "cache_clock",
   "studio_providers",
   "studio_config",
   "github_decoding",
