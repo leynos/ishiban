@@ -241,6 +241,15 @@ workspace, and serve the first collector's state directory instead. Collectors
 with a different `XDG_STATE_HOME` cannot see each other. See
 [one collector for each workspace](users-guide.md#one-collector-for-each-workspace).
 
+## Hourly limit on optional checks
+
+The collector now stops starting optional Lody checks once it has charged them
+10,000 kB in an hour. A charge is what the check received, or a typical amount
+where that could not be measured. The last check to start can pass that amount.
+Old facts about quiet sessions can therefore stay on the board for longer.
+Change the limit with `--optional-lody-kilobytes`. See
+[the hourly limit on optional checks](users-guide.md#the-hourly-limit-on-optional-checks).
+
 ## Shared header and Sessions page
 
 Every page now has the same shared header. It carries the **Ishiban** brand,

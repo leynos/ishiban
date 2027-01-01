@@ -140,7 +140,7 @@ def test_serve_reports_a_missing_packaged_bundle(
         '{"workspaceId":"w1","selector":"leynos"}', encoding="utf-8"
     )
 
-    def missing() -> typ.NoReturn:
+    def missing(_web_root: Path | None) -> typ.NoReturn:
         """Stand in for a package that does not ship the browser bundle.
 
         Raises
@@ -151,7 +151,7 @@ def test_serve_reports_a_missing_packaged_bundle(
         message = "The packaged browser bundle has no index.html. Install a release."
         raise WebResourceError(message)
 
-    monkeypatch.setattr(cli, "packaged_web_root", missing)
+    monkeypatch.setattr(cli, "selected_web_root", missing)
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match="Install a release"):
@@ -232,7 +232,7 @@ def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
     events: list[str] = []
 
     @contextlib.contextmanager
-    def resource() -> cabc.Iterator[Path]:
+    def resource(_web_root: Path | None) -> cabc.Iterator[Path]:
         """Record the packaged resource's entry and exit around the listener.
 
         Yields
@@ -253,7 +253,7 @@ def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
             "The asset directory must still exist while the server runs."
         )
 
-    monkeypatch.setattr(cli, "packaged_web_root", resource)
+    monkeypatch.setattr(cli, "selected_web_root", resource)
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     cli.serve(directories=cli.CommandDirectories(state_directory=tmp_path), port=8877)
     assert events == ["enter", "serve", "exit"], (

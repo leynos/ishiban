@@ -29,7 +29,7 @@ from ishiban import (
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
-from ishiban.cli_directories import CommandDirectories, working_directory
+from ishiban.cli_directories import CommandDirectories, OptionalLimit, working_directory
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_github import build_collector_github_transport
 from ishiban.collector_log import log_worker
@@ -38,9 +38,10 @@ from ishiban.collector_wiring import collector_lock
 from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_admission import DeferredError, shared_budget
+from ishiban.lody_allowance import DEFAULT_LIMIT
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
-from ishiban.web_resources import WebResourceError, packaged_web_root
+from ishiban.web_resources import WebResourceError, selected_web_root
 from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
 from ishiban.xdg_paths import (
     STATE_SPEC,
@@ -119,18 +120,23 @@ async def collect(
     workspace: str = "leynos",
     directories: CommandDirectories | None = None,
     github: bool = True,
+    optional_lody_kilobytes: OptionalLimit = DEFAULT_LIMIT,
 ) -> None:
     """Continuously observe one workspace without changing its Lody sessions.
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
     Missing or invalid GitHub App settings stop the command before it observes.
+    ``--optional-lody-kilobytes`` limits optional checks in any hour. Zero stops
+    them.
     """
     dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "collect")
     with (
         command_diagnostics.owned_stderr_handler(),
         shared_budget(
-            default_state_directory(os.environ, command_chain=("collect",)), workspace
+            default_state_directory(os.environ, command_chain=("collect",)),
+            workspace,
+            optional_limit=optional_lody_kilobytes,
         ),
     ):
         gh_transport = None
@@ -296,23 +302,8 @@ def serve(
     github_transport = functools.partial(
         build_github_app_transport, dirs.config_directory, environ=os.environ
     )
-    if web_root is not None:
-        _serve_board(
-            config,
-            AppConfig(
-                assets=_require_web_root(web_root),
-                workspace_slug=config.selector,
-                cookie_secret=signing_key,
-                github_transport=github_transport,
-                config_directory=dirs.config_directory,
-                cache_directory=resolved_cache_dir,
-            ),
-            directory,
-            port,
-        )
-        return
     try:
-        with packaged_web_root() as assets:
+        with selected_web_root(web_root) as assets:
             _serve_board(
                 config,
                 AppConfig(
@@ -342,21 +333,6 @@ def _validation_error(message: str) -> typ.NoReturn:
         Validation error attributed to the ``serve`` command.
     """
     raise cyclopts.ValidationError(exception_message=message, command_chain=("serve",))
-
-
-def _require_web_root(web_root: pathlib.Path) -> pathlib.Path:
-    """Resolve an explicit development asset directory and validate its entry.
-
-    Returns
-    -------
-    pathlib.Path
-        Absolute asset directory holding ``index.html``.
-    """
-    assets = web_root.resolve()
-    if not (assets / "index.html").is_file():
-        message = f"The web root {assets} does not contain index.html."
-        _validation_error(message)
-    return assets
 
 
 def _serve_board(

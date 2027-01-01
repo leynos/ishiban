@@ -49,6 +49,10 @@ class PollAttempt:
             raise
         self.has_started = True
 
+    def decline(self) -> None:
+        """Treat this poll as never started, so its session keeps its place."""
+        self.was_declined = True
+
 
 class PollGate:
     """Share generation-owned permits without sharing a poll's decision."""

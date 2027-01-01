@@ -64,3 +64,30 @@ def packaged_web_root() -> cabc.Iterator[pathlib.Path]:
         raise WebResourceError(message)
     with importlib.resources.as_file(web) as directory:
         yield directory
+
+
+@contextlib.contextmanager
+def selected_web_root(web_root: pathlib.Path | None) -> cabc.Iterator[pathlib.Path]:
+    """Yield an explicit development directory, or else the installed bundle.
+
+    For example, ``selected_web_root(None)`` serves the packaged browser bundle.
+
+    Yields
+    ------
+    pathlib.Path
+        Absolute asset directory holding ``index.html``.
+
+    Raises
+    ------
+    WebResourceError
+        If the chosen directory has no entry document.
+    """
+    if web_root is None:
+        with packaged_web_root() as assets:
+            yield assets
+        return
+    assets = web_root.resolve()
+    if not (assets / "index.html").is_file():
+        message = f"The web root {assets} does not contain index.html."
+        raise WebResourceError(message)
+    yield assets

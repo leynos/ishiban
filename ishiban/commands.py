@@ -17,6 +17,7 @@ catalogue.
 
 import asyncio
 import contextlib
+import contextvars
 import os
 import pathlib
 import typing as typ
@@ -37,6 +38,7 @@ __all__ = [
     "ISHIBAN_CATALOGUE",
     "LODY",
     "MAPSPLICE",
+    "ON_CHILD",
     "ByteRead",
     "Command",
     "LiveStreamError",
@@ -53,6 +55,12 @@ MAPSPLICE = cuprum.Program("mapsplice")
 # A cancelled or timed-out read gives the child the same three-second grace the
 # previous in-house adapter allowed before SIGKILL.
 CANCEL_GRACE_SECONDS = 3.0
+
+# A caller binds this to learn the process ID of a child as soon as it starts.
+# It must return at once and must not signal the child.
+ON_CHILD = contextvars.ContextVar["cabc.Callable[[int], None] | None"](
+    "command_on_child", default=None
+)
 
 # Cuprum stores the documentation links for downstream tooling; it never
 # dereferences them, so the vendored guides are named rather than fetched.
@@ -291,6 +299,9 @@ async def live_bytes(
             context=execution_context(),
         ) as handle:
             drainer = asyncio.create_task(_discard(handle.stderr, stderr_sink))
+            on_child = ON_CHILD.get()
+            if on_child is not None and handle.pid is not None:
+                on_child(handle.pid)
             try:
                 yield handle
             finally:

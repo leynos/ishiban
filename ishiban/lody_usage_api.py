@@ -4,6 +4,7 @@ Both entry points return the same body. It holds fixed operation names and
 totals only, never identifiers, arguments, credentials or command output.
 """
 
+import copy
 import dataclasses as dc
 import datetime as dt
 import typing as typ
@@ -11,6 +12,7 @@ import typing as typ
 import falcon
 
 from ishiban.lody_admission import ACTIVE, DeferredError
+from ishiban.lody_allowance import WINDOW_SECONDS
 from ishiban.mcp_contract import Tool, ToolError, board_schema
 
 if typ.TYPE_CHECKING:
@@ -18,13 +20,48 @@ if typ.TYPE_CHECKING:
 
     from falcon import asgi
 
+    from ishiban.lody_allowance import Allowance
     from ishiban.lody_budget import Budget
     from ishiban.mcp_contract import Frame
 
 _UNAVAILABLE = "Lody usage counts are unavailable."
 
 
-def _report(state: Budget) -> Frame:
+def _iso(moment: float) -> str | None:
+    """Format stored wall-clock seconds.
+
+    Returns
+    -------
+    str or None
+        None for zero, which means that nothing is recorded.
+    """
+    return dt.datetime.fromtimestamp(moment, dt.UTC).isoformat() if moment else None
+
+
+def _allowance(allowance: Allowance, now: float) -> Frame:
+    """Describe the collector's optional reading in the current window.
+
+    Returns
+    -------
+    dict
+        ``availableAt`` is null while allowance remains. It is also null when
+        the limit is zero, because then no wait helps.
+    """
+    # A report must not rewrite the shared file, so settle a copy.
+    allowance = copy.deepcopy(allowance)
+    allowance.settle(now)
+    opens = allowance.opens_at()
+    return {
+        "limitKilobytes": allowance.limit,
+        "chargedKilobytes": allowance.spent,
+        "chargedStarts": len(allowance.charges),
+        "measuredStarts": sum(charge.is_measured for charge in allowance.charges),
+        "windowSeconds": WINDOW_SECONDS,
+        "availableAt": _iso(opens or 0),
+    }
+
+
+def _report(state: Budget, now: float) -> Frame:
     """Translate stored totals without the opaque keys beside them.
 
     Returns
@@ -32,15 +69,13 @@ def _report(state: Budget) -> Frame:
     dict
         Null ``countedSince`` before the first count.
     """
-    since = state.usage.since
     return {
-        "countedSince": (
-            dt.datetime.fromtimestamp(since, dt.UTC).isoformat() if since else None
-        ),
+        "countedSince": _iso(state.usage.since),
         "operations": state.usage.rows(),
+        "optionalAllowance": _allowance(state.allowance, now),
         "roomRefusals": state.rooms,
         "workspaceRefusals": state.refused,
-        # No Lody command reports what it transferred. See docs/lody-egress.md.
+        # Only optional checks are measured, so no total exists. See lody-egress.md.
         "transferredBytes": None,
     }
 
@@ -62,7 +97,7 @@ async def read_usage(_args: Frame) -> Frame:
     if admission is None:
         raise ToolError(503, _UNAVAILABLE)
     try:
-        return await admission.inspect(_report)
+        return await admission.inspect(lambda state: _report(state, admission.clock()))
     except DeferredError:
         raise ToolError(503, _UNAVAILABLE) from None
 
@@ -99,7 +134,7 @@ def mount_usage(app: asgi.App) -> Tool:
     app.add_route("/api/v1/lody-usage", LodyUsageResource(read_usage))
     return Tool(
         "lody_usage",
-        "Count Lody commands by operation. Transferred bytes are unknown.",
+        "Count Lody commands by operation. Total transferred bytes are unknown.",
         board_schema(),
         read_usage,
     )

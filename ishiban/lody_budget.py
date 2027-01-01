@@ -5,6 +5,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban.lody_allowance import Allowance, is_charged
 from ishiban.lody_usage import Usage
 
 if typ.TYPE_CHECKING:
@@ -97,6 +98,7 @@ class Budget(msgspec.Struct):
     catalogue: str = ""
     offline_after: float = 0
     usage: Usage = msgspec.field(default_factory=Usage)
+    allowance: Allowance = msgspec.field(default_factory=Allowance)
 
     def reserve(self, lane: Lane, now: float, *, interactive: bool) -> int:
         """Reserve before spawning, with one non-accumulating half-open slot.
@@ -106,8 +108,7 @@ class Budget(msgspec.Struct):
         int
             Zero on deferral or a unique completion token.
         """
-        ready = self.ready_at(lane, interactive=interactive)
-        if ready is None or now < ready:
+        if not self._admits(lane, now, interactive=interactive):
             self.usage.count(lane.name, "deferred", now)
             return 0
         self.sequence += 1
@@ -116,8 +117,51 @@ class Budget(msgspec.Struct):
         self.usage.count(lane.name, "starts", now)
         return self.sequence
 
+    def _admits(self, lane: Lane, now: float, *, interactive: bool) -> bool:
+        """Check every hold, and charge optional work only once it may start.
+
+        Returns
+        -------
+        bool
+            True when the caller must start the command.
+        """
+        self.allowance.settle(now)
+        ready = self._free_at(lane, interactive=interactive)
+        if ready is None or now < ready:
+            return False
+        if not is_charged(lane.name, interactive=interactive):
+            return True
+        return self.allowance.admits(lane.name, now, self.sequence + 1)
+
     def ready_at(self, lane: Lane, *, interactive: bool) -> float | None:
         """Find when this lane may next start, assuming no other start first.
+
+        Returns
+        -------
+        float or None
+            Wall-clock seconds, or None while starts need the operator.
+        """
+        ready = self._free_at(lane, interactive=interactive)
+        if not is_charged(lane.name, interactive=interactive):
+            return ready
+        opens = self.allowance.ready_for(lane.name)
+        return None if ready is None or opens is None else max(ready, opens)
+
+    def is_out_of_allowance(self, lane: Lane, now: float) -> bool:
+        """Say whether only the optional limit holds an optional lane back.
+
+        Returns
+        -------
+        bool
+            False for a lane that a cooldown, failure or spacing also holds.
+        """
+        if lane.name not in self.allowance.waiting:
+            return False
+        ready = self._free_at(lane, interactive=False)
+        return ready is not None and ready <= now
+
+    def _free_at(self, lane: Lane, *, interactive: bool) -> float | None:
+        """Find when spacing, cooldowns and failures stop holding a lane back.
 
         A failed operation and its enclosing room can each hold it back.
 

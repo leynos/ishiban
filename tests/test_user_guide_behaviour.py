@@ -109,7 +109,7 @@ def run_documented_cli(
     (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
 
     @contextlib.contextmanager
-    def resource() -> cabc.Iterator[pathlib.Path]:
+    def resource(_web_root: pathlib.Path | None) -> cabc.Iterator[pathlib.Path]:
         """Replace only the installed-resource edge with the built fixture.
 
         Yields
@@ -121,7 +121,7 @@ def run_documented_cli(
 
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
-    monkeypatch.setattr(cli, "packaged_web_root", resource)
+    monkeypatch.setattr(cli, "selected_web_root", resource)
     monkeypatch.chdir(server_directory)
     cli.app(
         serve_argv[3:],

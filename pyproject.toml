@@ -388,6 +388,16 @@ reason = "LodyCliReader and StudioService call these through the reader's inject
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.tcp_counters.TcpCounters.look", "ishiban.tcp_counters.TcpCounters.drain", "ishiban.tcp_counters.TcpCounters._dump", "ishiban.tcp_counters.TcpCounters._announcements"]
+reason = "lody_traffic.measured opens the counters through an injected factory, and its watch passes look to a thread. Skylos does not follow either. tests/test_lody_traffic.py measures real children through both."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.tcp_counters._aligned", "ishiban.tcp_counters._received", "ishiban.tcp_counters._connection", "ishiban.tcp_counters._records", "ishiban.tcp_counters._ended", "ishiban.tcp_counters._socket_inodes"]
+reason = "TcpCounters.look and TcpCounters.drain call these decoders. Skylos does not follow the injected factory to either method."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
 reason = "ResolutionPorts.refresh calls lookup through the Publications protocol, and studio_config.compose_roadmaps supplies this adapter. Skylos does not follow the structural implementation."
 
@@ -1256,7 +1266,7 @@ members = [
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_agent_evidence.py", "tests/test_studio_catalogue_refresh.py"]
+members = ["tests/test_agent_evidence.py", "tests/test_mcp_lody_usage.py", "tests/test_studio_catalogue_refresh.py"]
 reason = "Only the imports of shared test support match. Each suite uses the same journal, Studio and MCP helpers to check a different reader. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1537,6 +1547,7 @@ members = [
   "ishiban/activity_enrichment.py",
   "ishiban/api_routes.py",
   "ishiban/enrichment_sweep.py",
+  "ishiban/lody_usage_api.py",
   "ishiban/mcp_board.py",
   "ishiban/mcp_sessions.py",
   "ishiban/session_inspection.py",

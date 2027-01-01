@@ -119,6 +119,78 @@ attachment and of a quiet, attached observer are both unknown.
 These runs do not explain earlier quota exhaustion. They show what these
 commands moved in these windows, and nothing about other clients or past use.
 
+## How the optional allowance uses these figures
+
+The collector charges each optional start an estimate in kilobytes received.
+When the command ends, it replaces the estimate with the kernel's own count.
+The estimate remains only if the measurement fails, or outside Linux:
+
+| Operation         | Estimate | Basis                                     |
+| ----------------- | -------- | ----------------------------------------- |
+| `session.observe` | 170      | Average of 126 checks, 169 kB             |
+| `session.status`  | 85       | Average of 112 checks, 81 kB              |
+| `session.show`    | 115      | One run, 88,249 + 22,320 bytes            |
+| `session.history` | 80       | One run, 60,180 + 17,832 bytes            |
+| `schedule.list`   | 50       | Two runs, 49 kB each                      |
+| `automation.list` | 10       | Two runs, 9 kB each                       |
+| Others            | 100      | Not measured; near other small list reads |
+
+The estimates describe checks of sessions that Lody has already stored. Some
+other checks are far larger. One `session observe` received 20,525,011 bytes
+and printed 495. Neither the size of the answer nor the time taken shows this,
+so only a measurement can.
+
+### How accurate the measurement is
+
+The collector does not load the probe, because a fault inside Lody could break
+the command. It reads the kernel's counters from outside, and the probe served
+as the reference. In eight live checks, every charge was within one kilobyte of
+the probe, which is the rounding:
+
+| Check             | Probe, bytes | Charged, kB |
+| ----------------- | ------------ | ----------- |
+| `session observe` | 7,476,421    | 7,477       |
+| `session observe` | 1,434,330    | 1,435       |
+| `session observe` | 1,150,044    | 1,151       |
+| `session observe` | 380,813      | 381         |
+| `session observe` | 72,860       | 73          |
+| `session status`  | 84,361       | 85          |
+| `session status`  | 72,978       | 73          |
+| `session status`  | 66,996       | 68          |
+
+A connection that opens and closes between two looks, 100 milliseconds apart,
+would be missed. None was in these runs. Loopback traffic is left out.
+
+### What the limit does
+
+The default is 10,000 kB in any hour, or about 118 typical status checks.
+Ten-second spacing alone permits 360. One start may pass the limit, because its
+size is unknown until it ends. Later checks then wait.
+
+Four live runs took 65 minutes each, with a silent stand-in for the observer.
+Run 2 used an earlier version, 25,000 kB of fixed charges. Run 4 used this
+limit:
+
+| Received          | Without, run 1 | Earlier, run 2 | Without, run 3 | With, run 4 |
+| ----------------- | -------------- | -------------- | -------------- | ----------- |
+| `session observe` | 106.7 MB       | 12.8 MB        | 8.4 MB         | 8.7 MB      |
+| `session status`  | 7.1 MB         | 3.7 MB         | 5.3 MB         | 1.9 MB      |
+| Lists             | 0.15 MB        | 0.10 MB        | 0.15 MB        | 0.10 MB     |
+
+Run 1 probably filled Lody's local store, so it is not comparable. In run 4 the
+limit was reached after 37 minutes, and no check started in the next 26. Run 3
+started 40 checks in the same period. Run 4 received 10.7 MB in total and run 3
+13.9 MB. Checks vary so much in size that one run of each does not establish
+how much the limit saves. It caps an hour, and does not make any check smaller.
+
+The limit also delays the automation and schedule lists. In run 3 each started
+once, after 51 and 57 minutes. In run 4 both were next in turn when the run
+ended, and neither had started.
+
+Raise the limit if quiet sessions stay out of date for too long and the
+provider's quota allows it. Lower it after refusals that continue when the
+observer is attached and nothing else is running.
+
 ## What remains unknown
 
 | Question                                | Status                                                    |

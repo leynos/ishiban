@@ -12,8 +12,10 @@ import typing as typ
 
 import msgspec
 
+from ishiban.lody_allowance import is_charged
 from ishiban.lody_budget import Budget, Lane, opaque
 from ishiban.lody_feedback import Feedback, classify
+from ishiban.lody_traffic import Traffic, measured
 from ishiban.lody_usage import REUSED
 from ishiban.protocol import ProtocolError, decode_catalogue
 
@@ -23,6 +25,8 @@ if typ.TYPE_CHECKING:
 
 
 _FILE_LIMIT = 2_097_152
+
+type Measure = cabc.Callable[[Traffic], contextlib.AbstractAsyncContextManager[None]]
 
 
 class DeferredError(ProtocolError):
@@ -58,6 +62,8 @@ class Admission:
     clock: cabc.Callable[[], float] = time.time
     jitter: cabc.Callable[[], float] = _jitter
     reused: collections.Counter[str] = dc.field(default_factory=collections.Counter)
+    optional_limit: int | None = None
+    measure: Measure = measured
 
     def _locked[T](
         self, change: cabc.Callable[[Budget], T], *, is_saved: bool = True
@@ -226,23 +232,31 @@ class Admission:
             If the provider or lane has no available slot.
         """
 
-        def claim(state: Budget) -> tuple[int, float | None]:
+        def claim(state: Budget) -> tuple[int, float | None, bool]:
             """Record demand before checking shared capacity.
 
             Returns
             -------
-            tuple[int, float or None]
-                The reservation token, or zero with the wait for a slot.
+            tuple[int, float or None, bool]
+                The reservation token, or zero with the wait for a slot and
+                whether only the optional allowance caused it.
             """
             now = self.clock()
+            if self.optional_limit is not None:
+                state.allowance.limit = self.optional_limit
             if self.interactive:
                 state.optional_after = max(state.optional_after, now + 30)
+            # Otherwise a clock that moved back would overstate the wait.
+            state.allowance.settle(now)
             ready = state.ready_at(lane, interactive=self.interactive)
             wait = None if ready is None else max(0.0, ready - now)
-            return state.reserve(lane, now, interactive=self.interactive), wait
+            token = state.reserve(lane, now, interactive=self.interactive)
+            return token, wait, state.is_out_of_allowance(lane, now)
 
-        token, wait = await self.apply(claim)
+        token, wait, is_spent = await self.apply(claim)
         if not token:
+            if is_spent and (on_spent := ON_SPENT.get()) is not None:
+                on_spent()
             message = "Lody read deferred by the shared workspace budget."
             raise DeferredError(message, wait)
         return token
@@ -276,9 +290,13 @@ class Admission:
         """
         token = await self.start(lane)
         result = Feedback()
-        fingerprint = ""
+        fingerprint, traffic = "", Traffic()
+        # Only charged work needs its real cost.
+        is_measured = is_charged(lane.name, interactive=self.interactive)
+        watch = self.measure(traffic) if is_measured else contextlib.nullcontext()
         try:
-            raw = await operation()
+            async with watch:
+                raw = await operation()
             outcome = classify(raw, self.clock())
             # Refusals lack a success payload and must keep their retry hint.
             if outcome.kind == "success":
@@ -295,7 +313,9 @@ class Admission:
                 if fingerprint and token == state.sequence:
                     state.catalogue = fingerprint
                     state.offline_after = self.clock() + 300
-                state.finish(lane, token, result, (self.clock(), self.jitter()))
+                now = self.clock()
+                state.allowance.correct(token, traffic.received, now)
+                state.finish(lane, token, result, (now, self.jitter()))
 
             await self.apply(finish)
 
@@ -325,14 +345,25 @@ def catalogue_key(page: object) -> str:
     return opaque(msgspec.json.encode(page).decode())
 
 
+# A quiet-session poll binds this to keep its place when the allowance is spent.
+ON_SPENT = contextvars.ContextVar["cabc.Callable[[], None] | None"](
+    "lody_allowance_spent", default=None
+)
 ACTIVE = contextvars.ContextVar[Admission | None]("lody_admission", default=None)
 
 
 @contextlib.contextmanager
 def shared_budget(
-    directory: pathlib.Path, workspace: str, *, interactive: bool = False
+    directory: pathlib.Path,
+    workspace: str,
+    *,
+    interactive: bool = False,
+    optional_limit: int | None = None,
 ) -> cabc.Iterator[None]:
     """Bind one user and selector across CLI processes and child tasks.
+
+    ``optional_limit`` replaces the stored hourly allowance in kilobytes with
+    this process's next request to start. None keeps the stored value.
 
     Yields
     ------
@@ -340,7 +371,9 @@ def shared_budget(
         For example, the API and collector share the same durable deadlines.
     """
     admission = Admission(
-        directory.parent / "ishiban-lody-admission" / opaque(workspace), interactive
+        directory.parent / "ishiban-lody-admission" / opaque(workspace),
+        interactive,
+        optional_limit=optional_limit,
     )
     with ACTIVE.set(admission), REUSED.set(admission.reused):
         yield
