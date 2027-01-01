@@ -82,6 +82,18 @@ releases its start reservation on output and keeps following.
   can have moved data. If the clock moves back, date later charges at the new
   time. If it moves forward, charges expire early, while the spacing and
   cooldowns still apply. [Lody egress](../lody-egress.md) justifies the figures.
+- Let the automation and schedule lists take the next slot when they are due.
+  Each refresh asks for them once, and a refused request used to be forgotten
+  while quiet-session checks took nearly every slot. A list that only the
+  spacing or a running command delays claims the next slot for five seconds and
+  renews that claim while it waits. Optional checks give way and keep their
+  place. Interactive work, the observer and the catalogue do not give way. The
+  two lists run in turn and share one wait of 40 seconds, because they precede
+  the catalogue's publication. They do not wait for a cooldown, a failure delay
+  or interactive demand. The hourly limit charges them but refuses them only at
+  zero. Their own ten- and fifteen-minute intervals bound the excess. Give this
+  priority to no larger or more frequent operation, which could starve the
+  others.
 - A deferred caller learns the earliest useful retry time. Studio's catalogue
   refresh waits for that time and keeps validated parts, because five starts
   can never be admitted together. See the

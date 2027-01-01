@@ -183,9 +183,10 @@ started 40 checks in the same period. Run 4 received 10.7 MB in total and run 3
 13.9 MB. Checks vary so much in size that one run of each does not establish
 how much the limit saves. It caps an hour, and does not make any check smaller.
 
-The limit also delays the automation and schedule lists. In run 3 each started
-once, after 51 and 57 minutes. In run 4 both were next in turn when the run
-ended, and neither had started.
+That version of the limit also delayed the automation and schedule lists. In
+run 3 each started once, after 51 and 57 minutes. In run 4 both were next in
+turn when the run ended, and neither had started. Both lists now take the next
+slot when they are due, and a used-up limit does not hold them back.
 
 Raise the limit if quiet sessions stay out of date for too long and the
 provider's quota allows it. Lower it after refusals that continue when the

@@ -136,6 +136,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/lody_observer.py",
     "ishiban/lody_source.py",
     "ishiban/lody_traffic.py",
+    "ishiban/lody_turns.py",
     "ishiban/lody_usage.py",
     "ishiban/lody_usage_api.py",
     "ishiban/observation.py",

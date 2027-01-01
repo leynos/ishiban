@@ -5,7 +5,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.lody_allowance import Allowance, is_charged
+from ishiban.lody_allowance import PRIORITY, Allowance, is_charged
 from ishiban.lody_usage import Usage
 
 if typ.TYPE_CHECKING:
@@ -13,6 +13,8 @@ if typ.TYPE_CHECKING:
     from ishiban.lody_usage import Outcome
 
 _MAX_KEYS = 8192
+# A claim outlives the gap between two renewals, but not a stopped collector.
+CLAIM_SECONDS = 5.0
 _SUCCESS_WINDOW = 5
 
 # Separate minimum lifetimes for successfully read sources. Negative evidence
@@ -99,6 +101,7 @@ class Budget(msgspec.Struct):
     offline_after: float = 0
     usage: Usage = msgspec.field(default_factory=Usage)
     allowance: Allowance = msgspec.field(default_factory=Allowance)
+    claims: dict[str, float] = msgspec.field(default_factory=dict)
 
     def reserve(self, lane: Lane, now: float, *, interactive: bool) -> int:
         """Reserve before spawning, with one non-accumulating half-open slot.
@@ -111,6 +114,7 @@ class Budget(msgspec.Struct):
         if not self._admits(lane, now, interactive=interactive):
             self.usage.count(lane.name, "deferred", now)
             return 0
+        self.claims.pop(lane.name, None)
         self.sequence += 1
         self.lease = now + 90
         self.next_start = now + (60 if self.strikes else 10)
@@ -125,13 +129,56 @@ class Budget(msgspec.Struct):
         bool
             True when the caller must start the command.
         """
-        self.allowance.settle(now)
+        self.settle(now)
         ready = self._free_at(lane, interactive=interactive)
         if ready is None or now < ready:
             return False
         if not is_charged(lane.name, interactive=interactive):
             return True
+        if self._yields_until(lane) > now:
+            return False
         return self.allowance.admits(lane.name, now, self.sequence + 1)
+
+    def settle(self, now: float) -> None:
+        """Drop what has expired, including claims that a moved clock stranded."""
+        self.allowance.settle(now)
+        self.claims = {
+            name: until
+            for name, until in self.claims.items()
+            if now < until <= now + CLAIM_SECONDS
+        }
+
+    def claim(self, lane: Lane, now: float) -> bool:
+        """Ask other optional checks to leave the next slot to a small list.
+
+        Call it again within ``CLAIM_SECONDS`` while the answer is True. A
+        cooldown, a recent failure, a fresh result or interactive demand can last
+        for minutes, so nobody waits for those.
+
+        Returns
+        -------
+        bool
+            True while only the spacing or a running command is in the way.
+        """
+        self.claims.pop(lane.name, None)
+        held = self._held_until(lane, interactive=False)
+        is_due = held is not None and held <= now
+        if not is_due or self.allowance.limit <= 0:
+            return False
+        self.claims[lane.name] = now + CLAIM_SECONDS
+        return max(self.lease, self.next_start) > now
+
+    def _yields_until(self, lane: Lane) -> float:
+        """Find when this optional lane no longer gives way to a claim.
+
+        Returns
+        -------
+        float
+            Zero when no small list waits, or for such a list itself.
+        """
+        if lane.name in PRIORITY:
+            return 0
+        return max(self.claims.values(), default=0)
 
     def ready_at(self, lane: Lane, *, interactive: bool) -> float | None:
         """Find when this lane may next start, assuming no other start first.
@@ -145,17 +192,22 @@ class Budget(msgspec.Struct):
         if not is_charged(lane.name, interactive=interactive):
             return ready
         opens = self.allowance.ready_for(lane.name)
-        return None if ready is None or opens is None else max(ready, opens)
+        if ready is None or opens is None:
+            return None
+        return max(ready, opens, self._yields_until(lane))
 
-    def is_out_of_allowance(self, lane: Lane, now: float) -> bool:
-        """Say whether only the optional limit holds an optional lane back.
+    def is_declined(self, lane: Lane, now: float) -> bool:
+        """Say whether only the limit or a claim holds an optional lane back.
+
+        The caller should then keep its place, because its own work did not fail.
 
         Returns
         -------
         bool
             False for a lane that a cooldown, failure or spacing also holds.
         """
-        if lane.name not in self.allowance.waiting:
+        is_yielding = self._yields_until(lane) > now
+        if not is_yielding and lane.name not in self.allowance.waiting:
             return False
         ready = self._free_at(lane, interactive=False)
         return ready is not None and ready <= now
@@ -164,6 +216,17 @@ class Budget(msgspec.Struct):
         """Find when spacing, cooldowns and failures stop holding a lane back.
 
         A failed operation and its enclosing room can each hold it back.
+
+        Returns
+        -------
+        float or None
+            Wall-clock seconds, or None while starts need the operator.
+        """
+        held = self._held_until(lane, interactive=interactive)
+        return None if held is None else max(held, self.lease, self.next_start)
+
+    def _held_until(self, lane: Lane, *, interactive: bool) -> float | None:
+        """Find when everything except a running command and its spacing ends.
 
         Returns
         -------
@@ -179,8 +242,6 @@ class Budget(msgspec.Struct):
         )
         return max(
             self.cooldown,
-            self.lease,
-            self.next_start,
             0 if interactive else self.optional_after,
             self.fresh.get(lane.name, 0),
             *held,

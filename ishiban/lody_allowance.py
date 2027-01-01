@@ -23,6 +23,10 @@ TURN_SECONDS = 900
 
 ESSENTIAL: typ.Final = frozenset({"session.follow", "session.list"})
 
+# Small lists that start at most every ten minutes. They are charged, but other
+# checks give way to them, and a used-up allowance does not hold them back.
+PRIORITY: typ.Final = frozenset({"automation.list", "schedule.list"})
+
 # Typical kilobytes received, for starts whose traffic could not be measured.
 COSTS: typ.Final[dict[str, int]] = {
     "automation.list": 10,
@@ -154,8 +158,8 @@ class Allowance(msgspec.Struct):
             Zero when nothing holds it back, or None when the limit is zero.
         """
         opens = self.opens_at()
-        if opens is None:
-            return None
+        if opens is None or name in PRIORITY:
+            return None if opens is None else 0.0
         mine = self.waiting.get(name)
         ahead = (
             turn.asked + TURN_SECONDS
@@ -176,11 +180,16 @@ class Allowance(msgspec.Struct):
             False while the allowance is spent or another operation is first.
         """
         opens = self.opens_at()
+        charge = Charge(now, COSTS.get(name, DEFAULT_COST), token)
+        if name in PRIORITY:
+            if opens is not None:
+                self.charges.append(charge)
+            return opens is not None
         turn = self.waiting.pop(name, Turn(now, now))
         is_first = all(turn.since <= other.since for other in self.waiting.values())
         is_open = opens is not None and opens <= now
         if is_open and is_first:
-            self.charges.append(Charge(now, COSTS.get(name, DEFAULT_COST), token))
+            self.charges.append(charge)
             return True
         self.waiting[name] = Turn(turn.since, now)
         return False

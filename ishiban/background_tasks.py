@@ -26,6 +26,7 @@ from ishiban.background_schedule import (
 from ishiban.background_schedule_policy import ScheduleScan
 from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
 from ishiban.lody import JsonReadOptions, read_json_value
+from ishiban.lody_turns import Turns
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -60,7 +61,10 @@ async def read_background_tasks(
     schedule_scan: ScheduleScan | None = None,
     known_session_ids: frozenset[str] | None = None,
 ) -> BackgroundTaskLookup:
-    """Read active automation waits and enabled session schedules concurrently.
+    """Read active automation waits and enabled session schedules.
+
+    Under a shared budget each list waits a little for its own slot, so they run
+    one after the other. Otherwise they run concurrently.
 
     Both probes are strictly read-only and bounded. When the local CLI daemon
     is not running, the automation probe returns unavailable without discarding
@@ -73,15 +77,19 @@ async def read_background_tasks(
     BackgroundTaskLookup
         Session IDs, availability flags and the proposed schedule checkpoint.
     """
+    turns = Turns()
+    request = ScheduleScanRequest(
+        scan=schedule_scan if schedule_scan is not None else ScheduleScan(),
+        known_session_ids=known_session_ids,
+    )
     automation_result, schedule_result = await asyncio.gather(
-        _read_automation_sessions(workspace, executable),
-        _advance_schedule_scan(
-            workspace,
-            executable,
-            request=ScheduleScanRequest(
-                scan=schedule_scan if schedule_scan is not None else ScheduleScan(),
-                known_session_ids=known_session_ids,
-            ),
+        turns.read(
+            "automation.list",
+            lambda: _read_automation_sessions(workspace, executable),
+        ),
+        turns.read(
+            "schedule.list",
+            lambda: _advance_schedule_scan(workspace, executable, request=request),
         ),
     )
     automation_sessions, automation_available = automation_result

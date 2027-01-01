@@ -97,6 +97,21 @@ def test_essential_and_explicit_reads_are_never_charged() -> None:
     assert state.allowance.spent == before, "None of them spends the allowance."
 
 
+@pytest.mark.parametrize("name", ["automation.list", "schedule.list"])
+def test_small_lists_start_when_the_allowance_is_spent(name: str) -> None:
+    """They are charged, but only a zero limit refuses them."""
+    state = _spent_budget()
+    assert not _start(state, "session.show", 20), "The hour is spent."
+    lane = Lane(name)
+    ready = state.ready_at(lane, interactive=False)
+    assert ready is not None, "No operator is needed."
+    assert ready <= 20, "Report that nothing holds it."
+    assert _start(state, name, 20), "A small list does not wait."
+    assert state.allowance.spent == _STATUS + COSTS[name], "Charge it."
+    off = Budget(allowance=Allowance(limit=0))
+    assert not _start(off, name, 20), "Zero stops the lists too."
+
+
 def test_provider_floors_still_hold_explicit_reads() -> None:
     """Foreground protection does not bypass a cooldown."""
     state = _spent_budget()
@@ -117,20 +132,20 @@ def test_only_admitted_work_is_charged() -> None:
 def test_the_longest_waiting_operation_goes_first() -> None:
     """A frequent caller cannot keep a rare one out."""
     state = _spent_budget()
-    assert not _start(state, "automation.list", 100), "It begins to wait."
+    assert not _start(state, "session.show", 100), "It begins to wait."
     for now in range(110, WINDOW_SECONDS, 10):
         assert not _start(state, "session.status", now), "The hour is spent."
         if now % 250 == 0:
-            assert not _start(state, "automation.list", now), "It still waits."
+            assert not _start(state, "session.show", now), "It still waits."
     assert not _start(state, "session.status", WINDOW_SECONDS), "Its turn is later."
-    assert _start(state, "automation.list", WINDOW_SECONDS), "First come, first read."
+    assert _start(state, "session.show", WINDOW_SECONDS), "First come, first read."
 
 
 def test_a_newcomer_learns_when_an_earlier_turn_lapses() -> None:
     """A caller that sleeps for the reported time does not spin."""
     state = _spent_budget()
     late = WINDOW_SECONDS - 100
-    assert not _start(state, "automation.list", late), "It begins to wait."
+    assert not _start(state, "session.show", late), "It begins to wait."
     assert not _start(state, "session.status", WINDOW_SECONDS), "Another is first."
     ready = state.ready_at(Lane("session.status"), interactive=False)
     assert ready == late + TURN_SECONDS, "Wait for the turn, not for zero seconds."
@@ -140,7 +155,7 @@ def test_a_newcomer_learns_when_an_earlier_turn_lapses() -> None:
 def test_an_abandoned_turn_does_not_block_others() -> None:
     """Work that stops asking gives up its place."""
     state = _spent_budget()
-    assert not _start(state, "automation.list", 100), "It begins to wait."
+    assert not _start(state, "session.show", 100), "It begins to wait."
     assert _start(state, "session.status", WINDOW_SECONDS), "Nobody else asks now."
 
 
@@ -174,7 +189,7 @@ def test_a_zero_limit_stops_optional_work_only() -> None:
     steps=st.lists(
         st.tuples(
             st.integers(min_value=0, max_value=900),
-            st.sampled_from(["session.status", "session.show", "automation.list"]),
+            st.sampled_from(["session.status", "session.show", "session.observe"]),
         ),
         max_size=120,
     ),

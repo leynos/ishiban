@@ -5649,10 +5649,15 @@ partial count can only raise it. `tcp_counters.py` knows nothing about Lody, so
 reuse it for other owned children. Set `COSTS` to a typical repeat check, and
 add an operation there when it becomes frequent.
 
-`Admission.start` calls the `ON_SPENT` callback when only the allowance refused
-a read. `QuietPoller` uses it to treat the poll as declined instead of failed.
-Internal Lody traffic, such as catch-up and room retries inside the observer,
-is outside every charge.
+`Turns` in `ishiban/lody_turns.py` lets the lists in `PRIORITY` take the next
+slot. It renews a claim in the budget file through `Budget.claim`, and other
+optional checks give way while the claim lasts. Add an operation to `PRIORITY`
+only if it is small and its own interval bounds how often it starts.
+
+`Admission.start` calls the `ON_SPENT` callback when only the allowance or a
+claim refused a read. `QuietPoller` uses it to treat the poll as declined
+instead of failed. Internal Lody traffic, such as catch-up and room retries
+inside the observer, is outside every charge.
 
 ### Observer ownership
 
