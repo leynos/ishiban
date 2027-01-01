@@ -16,7 +16,7 @@ if typ.TYPE_CHECKING:
 
     import pytest
 
-    from ishiban.stale_active_reconciler import TargetedReader
+    from ishiban.stale_active_read import TargetedReader
     from ishiban.storage import Store
 
 
@@ -103,6 +103,39 @@ def idle_row(session_id: str) -> IdleCatalogueRow:
     )
 
 
+async def seed_stale_sessions(store: Store, session_ids: list[str]) -> int:
+    """Leave each session running in a generation that has since ended.
+
+    Returns
+    -------
+    int
+        The current generation, in which every session is a stale candidate.
+    """
+    ended = await store.begin_generation()
+    for index, session_id in enumerate(session_ids):
+        await store.ingest(
+            Envelope(
+                1,
+                "stale-sessions",
+                index + 1,
+                1_796_839_000_000 + index,
+                store.workspace_id,
+                "session.changed",
+                session_id,
+                ObservedSession(
+                    session_id=session_id,
+                    machine_id="m1",
+                    title=session_id,
+                    state="running",
+                    source="persisted",
+                    freshness="synced",
+                ),
+            ),
+            ended,
+        )
+    return await store.begin_generation()
+
+
 async def store_evidence(
     store: Store,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
@@ -168,7 +201,9 @@ def blocking_reader_factory(
     return stub_reader_factory(observed)
 
 
-def idle_observation(*, freshness: str = "synced") -> ObservedSession:
+def idle_observation(
+    session_id: str = "s1", *, freshness: str = "synced"
+) -> ObservedSession:
     """Build a persisted idle result for a targeted session read.
 
     Returns
@@ -177,7 +212,7 @@ def idle_observation(*, freshness: str = "synced") -> ObservedSession:
         One idle observation with controlled freshness.
     """
     return ObservedSession(
-        session_id="s1",
+        session_id=session_id,
         machine_id="m1",
         title="Parallelize core distance",
         state="idle",
