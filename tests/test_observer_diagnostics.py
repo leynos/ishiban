@@ -14,17 +14,18 @@ from storage_support import opened_store
 from test_collector_upstream_backoff import _refusing_ports
 
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_health import StoreHealth
 from ishiban.diagnostics import source_failure_category
 from ishiban.observer_diagnostics import (
     RECORD_INTERVAL_SECONDS,
     ObserverErrorRecorder,
     ObserverKind,
-    StoreHealth,
     UpstreamObserverError,
     map_source_failure,
     observer_error_summary,
 )
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
+from ishiban.source_health import HealthWrite, is_stale_phase
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -49,14 +50,17 @@ class _HealthLog:
         """Start with no writes and storage available."""
         self.writes: list[tuple[str, int, str | None]] = []
         self.is_unavailable = False
+        self.phase = "connecting"
 
-    async def health(self, state: str, generation: int, error: str | None) -> int:
+    async def health(
+        self, state: str, generation: int, error: str | None
+    ) -> HealthWrite:
         """Record one health write, or fail it like a lost database.
 
         Returns
         -------
-        int
-            A cursor after the recorded writes.
+        HealthWrite
+            A cursor after the recorded writes, or a refusal of an old phase.
 
         Raises
         ------
@@ -65,8 +69,10 @@ class _HealthLog:
         """
         if self.is_unavailable:
             raise OperationalError("health", {}, sqlite3.OperationalError())
+        if self.phase == "disabled" or is_stale_phase(self.phase, state):
+            return HealthWrite.stale(len(self.writes), self.phase, state)
         self.writes.append((state, generation, error))
-        return len(self.writes)
+        return HealthWrite(len(self.writes), is_written=True)
 
 
 def _recorder(log: _HealthLog, *readings: float) -> ObserverErrorRecorder:
@@ -249,6 +255,32 @@ async def test_health_is_recorded_at_most_once_a_minute() -> None:
     assert {generation for _, generation, _ in log.writes} == {7}, (
         "Every diagnostic write names its own generation."
     )
+
+
+@pytest.mark.asyncio
+async def test_a_refused_write_does_not_use_up_the_interval() -> None:
+    """The next summary is stored at once when the store refused the first."""
+    log = _HealthLog()
+    log.phase = "disabled"
+    recorder = _recorder(log, 0.0, 1.0, 2.0)
+    await recorder.record_summary(HEADLINE, state="following")
+    assert not log.writes, "A disabled source accepts nothing and is not retried."
+    log.phase = "following"
+    for _ in range(2):
+        await recorder.record_summary(HEADLINE, state="following")
+    assert len(log.writes) == 1, "An accepted write starts the interval."
+
+
+@pytest.mark.asyncio
+async def test_a_failed_write_still_uses_up_the_interval() -> None:
+    """A burst of errors cannot strain a busy database."""
+    log = _HealthLog()
+    log.is_unavailable = True
+    recorder = _recorder(log, 0.0, 1.0)
+    await recorder.record_summary(HEADLINE, state="following")
+    log.is_unavailable = False
+    await recorder.record_summary(HEADLINE, state="following")
+    assert not log.writes, "Wait for the interval after a failed attempt."
 
 
 def test_session_records_are_not_absorbed() -> None:

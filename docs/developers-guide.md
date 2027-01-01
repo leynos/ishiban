@@ -1477,10 +1477,14 @@ such as a Streams `429`:
   chooses the health state: the caller passes one that its own lifecycle phase
   implies, so a diagnostic cannot promote `catalogue_ready` to `following`
   before initial reconciliation.
-- `ObserverHealth` is the narrow port for that write. `StoreHealth` adapts
-  the current generation's `SourceLifecycle` and translates retryable storage
-  faults to `StorageUnavailableError`. A failed diagnostic write is logged and
-  does not end the stream.
+- `ObserverHealth` is the narrow port for that write. `StoreHealth`, in
+  `collector_health`, adapts the current generation's `SourceLifecycle` and
+  translates retryable storage faults to `StorageUnavailableError`. A refresh
+  stores `following` just before the collector adopts it. An error that arrives
+  in between is refused with `HealthWrite.superseded_by`, and `StoreHealth`
+  stores it once more against that later phase. A refused write does not start
+  the 60-second interval. A failed write does. A failed diagnostic write is
+  logged and does not end the stream.
 - `UpstreamObserverError` is the exit error raised when Lody ends the observer
   after an error record, so `observer_backoff` can wait minutes instead of the
   30-second plain-exit cap.
@@ -3144,7 +3148,7 @@ executable logic.
 
 The Studio adds allowances for matching declarations only. They cover the
 dataclass fields and type imports of `ishiban/api_routes.py`, the constructors
-of `observer_diagnostics.py` and `studio_github.py`, and the imports that
+of `collector_health.py` and `studio_github.py`, and the imports that
 `tests/studio_support.py` shares with its suites. `tests/studio_support.py`
 owns the shared Studio service, client and reader, so extend it rather than an
 allowance.

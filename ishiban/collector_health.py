@@ -205,3 +205,39 @@ async def publish_refresh_failure(
         await publish_health(store, generation, report)
     except StorageUnavailableError:
         LOGGER.warning("Catalogue storage warning could not be persisted.")
+
+
+class StoreHealth:
+    """Adapt a ``SourceLifecycle`` to the diagnostics port for one generation.
+
+    For example, ``StoreHealth(store, 7)`` writes every reported diagnostic
+    against generation 7 and translates a retryable database fault.
+
+    >>> health = StoreHealth(store, 7)  # doctest: +SKIP
+    """
+
+    def __init__(self, store: SourceLifecycle, generation: int) -> None:
+        """Bind one store and generation."""
+        self._store = store
+        self._generation = generation
+
+    async def report(self, state: source_health.HealthState, summary: str) -> bool:
+        """Record ``summary`` as the latest source error while keeping ``state``.
+
+        A refresh can store the next startup phase just before the collector
+        adopts it. The summary is then reported once more against that phase.
+
+        A retryable database fault surfaces as ``StorageUnavailableError`` from
+        the ``storage_call`` boundary, as everywhere else in the collector.
+
+        Returns
+        -------
+        bool
+            Whether either write was stored.
+        """
+        write = await storage_call(self._store.health(state, self._generation, summary))
+        if write.superseded_by is not None:
+            write = await storage_call(
+                self._store.health(write.superseded_by, self._generation, summary)
+            )
+        return write.is_written

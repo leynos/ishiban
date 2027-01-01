@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 from test_source_replay import _snapshot
 from test_storage_catalogue import entry
 
+from ishiban.collector_health import StoreHealth
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_health import HealthReport, HealthState
@@ -177,6 +178,8 @@ async def test_error_and_recovery_are_source_scoped(tmp_path: Path) -> None:
 async def test_late_connecting_is_discarded_whole(tmp_path: Path) -> None:
     """Late diagnostic delivery cannot reset following or advance the cursor."""
     async with support.opened_store(tmp_path) as store:
+        primary = await store.begin_generation()
+        await store.health("following", primary, "Primary warning")
         peer = store.journal("peer")
         generation = await peer.begin_generation()
         current = await peer.health("following", generation, "Current")
@@ -184,7 +187,16 @@ async def test_late_connecting_is_discarded_whole(tmp_path: Path) -> None:
         late = await peer.health("connecting", generation, "Late")
         assert not late.is_written, "Reject demotion."
         assert late.cursor == current.cursor, "Keep the following cursor."
+        assert late.superseded_by == "following", "Name the phase that won."
         assert await store.snapshot() == before, "Retain state and diagnostic."
+        is_stored = await StoreHealth(peer, generation).report(
+            "catalogue_ready", "Late"
+        )
+        assert is_stored, "Report it again under the later phase."
+        after = await _peer(store)
+        assert after["state"] == "following", "Keep the later phase."
+        assert after["lastError"] is not None, "Keep the error that came late."
+        assert (await store.snapshot())["cursor"] != before["cursor"], "Store it once."
 
 
 _PHASES = ("connecting", "catalogue_ready", "following")

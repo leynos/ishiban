@@ -334,3 +334,4 @@ async def test_a_stale_phase_write_reports_that_it_did_not_commit(
         assert stale.is_written is False, (
             "A stale captured phase must be reported as not written."
         )
+        assert stale.superseded_by == "following", "Name the phase that won."

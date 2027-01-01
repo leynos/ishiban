@@ -11,13 +11,12 @@ import dataclasses as dc
 import functools
 import typing as typ
 
-from ishiban.collector_health import SourceHealth
+from ishiban.collector_health import SourceHealth, StoreHealth
 from ishiban.collector_retry import ingest_with_retry
 from ishiban.observation import SourceDiagnostic
 from ishiban.observer_diagnostics import (
     ObserverErrorRecorder,
     ObserverKind,
-    StoreHealth,
     map_source_failure,
 )
 from ishiban.storage.journal_writer import journal_envelope

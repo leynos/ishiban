@@ -364,11 +364,12 @@ class SourceJournal:
         identity = (self.writer.workspace_id, self.provider_instance)
         decision = await update_source(connection, identity, report)
         if decision is HealthTransition.STALE:
-            cursor = await connection.scalar(
-                sa.select(source_generations.c.last_event_id).filter_by(
-                    workspace_id=identity[0], provider_instance=identity[1]
-                )
+            current = await connection.execute(
+                sa.select(
+                    source_generations.c.last_event_id, source_generations.c.state
+                ).filter_by(workspace_id=identity[0], provider_instance=identity[1])
             )
-            return HealthWrite(int(cursor or 0), is_written=False), decision
+            cursor, state = current.one()
+            return HealthWrite.stale(int(cursor or 0), state, report.state), decision
         result = await publish_health(connection, identity, generation, report)
         return result, decision
