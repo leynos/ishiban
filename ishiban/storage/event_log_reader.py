@@ -16,6 +16,7 @@ from sqlalchemy.exc import DatabaseError, OperationalError
 
 from ishiban.event_log import LogEntry, LogPage, LogUnavailableError
 from ishiban.storage.log_search import expression
+from ishiban.storage.models import source_events
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -23,6 +24,8 @@ if typ.TYPE_CHECKING:
     from ishiban.event_log import LogQuery
 
 PAGE_SIZE = 80
+# Journal rows in one index transaction.
+BATCH = 1024
 _SELECT = """
     SELECT e.id, e.session AS session_id, e.recorded, e.kind, e.title, e.detail,
            coalesce(nullif(e.repository,''), s.repository) AS repository,
@@ -76,9 +79,18 @@ class LogReader:
     """Read one workspace's committed index."""
 
     def __init__(
-        self, index: AsyncEngine, workspace: str, *, page_size: int = PAGE_SIZE
+        self,
+        index: AsyncEngine,
+        workspace: str,
+        *,
+        journal: AsyncEngine,
+        page_size: int = PAGE_SIZE,
     ) -> None:
-        """Bind a read-only engine without opening the sidecar."""
+        """Bind a read-only engine without opening the sidecar.
+
+        The journal only shows how far behind the index is. Its owner closes it.
+        """
+        self._journal = journal
         self._index = index
         self._workspace = workspace
         self._page_size = page_size
@@ -140,11 +152,34 @@ class LogReader:
         return LogPage(
             workspace_id=self._workspace,
             indexed_through=indexed_through,
+            is_indexing=await self._is_behind(indexed_through),
             entries=entries,
             next_before=entries[-1].id if len(rows) > self._page_size else None,
             repositories=repositories,
             configs=configs,
         )
+
+    async def _is_behind(self, indexed_through: int) -> bool:
+        """Check for a backfill, whether or not a collector is running.
+
+        Returns
+        -------
+        bool
+            False for the few rows that a current index has yet to read.
+        """
+        columns = source_events.c
+        waiting = (
+            sa
+            .select(columns.id)
+            .where(
+                columns.workspace_id == self._workspace, columns.id > indexed_through
+            )
+            .order_by(columns.id)
+            .limit(1)
+            .offset(BATCH if indexed_through else 0)
+        )
+        async with self._journal.connect() as db:
+            return await db.scalar(waiting) is not None
 
     async def _choices(
         self, db: AsyncConnection

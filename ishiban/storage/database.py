@@ -66,13 +66,16 @@ class SidecarRetryDiagnostics:
 
 
 def create_engine(
-    database_url: str | URL, *, is_read_only: bool = False
+    database_url: str | URL, *, is_read_only: bool = False, is_rebuildable: bool = False
 ) -> AsyncEngine:
     """Create an async SQLite engine with explicit transaction semantics.
 
     Accepting a URL object as well as a string keeps a decoded database path
     intact, so a path containing a query separator never depends on a
     particular SQLAlchemy release's string escaping.
+
+    Commits to an ``is_rebuildable`` mirror do not wait for the disk. A power cut
+    can undo the last few, but each remains whole.
 
     Returns
     -------
@@ -101,6 +104,8 @@ def create_engine(
         if not is_read_only:
             cursor.execute("PRAGMA journal_mode=WAL")
             cursor.execute("PRAGMA foreign_keys=ON")
+        if is_rebuildable:
+            cursor.execute("PRAGMA synchronous=NORMAL")
         cursor.close()
 
     @sa_event.listens_for(engine.sync_engine, "invalidate")

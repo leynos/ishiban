@@ -1184,7 +1184,7 @@ a disposable mirror of the journal. Its parts are these.
   `LogPacing` sets the ten-second retry and one-second idle waits.
 - `ishiban/storage/event_log.py` holds `LogWriter`, the `LogIndexer`. It
   translates journal event types and turn states into domain terms and commits
-  256 rows at a time with the checkpoint. An entry without its own repository
+  1,024 rows at a time with the checkpoint. An entry without its own repository
   or configuration shows the session's. The writer rewrites that entry's search
   document when the session's label changes. `open_log` builds both sides for
   `Store.log`, and `Store.close` releases them.
@@ -1213,7 +1213,8 @@ consecutive attempt and the total failures. A row that cannot be decoded is
 retried and never skipped. `outcome=recovered` and `outcome=caught_up` report
 `indexed_through`, batches and failures. The records never carry exception text
 or session identities. The API has no metrics exporter, so these counts are the
-measure of retries. The `indexedThrough` field of a page shows index progress.
+measure of retries. The `indexedThrough` field of a page shows index progress,
+and `isIndexing` is true while more than one batch of journal rows is waiting.
 
 The feature adds two dependencies. `sqlitefts` is a Python runtime dependency,
 locked in `uv.lock`, and only `storage/log_search.py` uses it.

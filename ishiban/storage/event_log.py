@@ -31,7 +31,7 @@ from ishiban.storage.database import (
     create_read_only_engine,
     sidecar_database_url,
 )
-from ishiban.storage.event_log_reader import LogReader, read_checkpoint
+from ishiban.storage.event_log_reader import BATCH, LogReader, read_checkpoint
 from ishiban.storage.log_search import WORDS_TABLE, document
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import string_field
@@ -43,7 +43,6 @@ if typ.TYPE_CHECKING:
 
     from ishiban.event_log import Occurrence
 
-_BATCH = 256
 # Other journal events carry no session facts that the log reports.
 _OCCURRENCES: dict[str, Occurrence] = {
     "snapshot": "state",
@@ -193,17 +192,17 @@ class LogWriter:
                     )
                     .where(columns.workspace_id == self._workspace, columns.id > cursor)
                     .order_by(columns.id)
-                    .limit(_BATCH + 1)
+                    .limit(BATCH + 1)
                 )
             ).all()
         if not rows:
             return cursor, False
-        await self._project(db, rows[:_BATCH])
-        cursor = rows[min(len(rows), _BATCH) - 1].id
+        await self._project(db, rows[:BATCH])
+        cursor = rows[min(len(rows), BATCH) - 1].id
         await db.exec_driver_sql(
             "INSERT OR REPLACE INTO progress VALUES (?,?)", (self._workspace, cursor)
         )
-        return cursor, len(rows) > _BATCH
+        return cursor, len(rows) > BATCH
 
     async def _project(self, db: AsyncConnection, rows: list[sa.Row]) -> None:
         """Fold journal edges in order and bulk-write only changed sessions."""
@@ -393,6 +392,6 @@ def open_log(journal: AsyncEngine, workspace: str) -> SidecarLog:
         query = {"mode": "memory", "cache": "shared", "uri": "true"}
         url = url.set(database=f"file:event-log-{uuid.uuid4().hex}", query=query)
     return SidecarLog(
-        LogWriter(journal, create_engine(url), workspace),
-        LogReader(create_read_only_engine(url), workspace),
+        LogWriter(journal, create_engine(url, is_rebuildable=True), workspace),
+        LogReader(create_read_only_engine(url), workspace, journal=journal),
     )

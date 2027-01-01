@@ -27,6 +27,8 @@ from ishiban.event_log import (
 if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
+_PAGE_FIELDS = {"workspaceId", "indexedThrough", "isIndexing", "entries", "next"}
+
 
 async def _record(store: Store) -> None:
     """Commit all six event kinds with duplicate delivery and a metadata echo."""
@@ -139,18 +141,11 @@ async def test_local_log(tmp_path: Path) -> None:
             "Combine all filters and keep the browser's field names."
         )
         first = (await client.get(url)).json
-        assert set(first) == {
-            "workspaceId",
-            "indexedThrough",
-            "entries",
-            "next",
-            "repositories",
-            "configs",
-        }, "The first page offers the filter choices."
-        older = (await client.get(f"{url}?before={entries[0].id}")).json
-        assert set(older) == {"workspaceId", "indexedThrough", "entries", "next"}, (
-            "Later pages keep the browser's choices."
+        assert set(first) == {*_PAGE_FIELDS, "repositories", "configs"}, (
+            "The first page offers the filter choices."
         )
+        older = (await client.get(f"{url}?before={entries[0].id}")).json
+        assert set(older) == _PAGE_FIELDS, "Later pages keep the browser's choices."
         for query in ("config=b", "repository=b", "q=OR", "q=***"):
             empty = await client.get(f"{url}?{query}")
             assert not empty.json["entries"], "Filters must never broaden a search."

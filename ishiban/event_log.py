@@ -70,13 +70,15 @@ class LogEntry:
 class LogPage:
     """Bounded entries, newest first, from one workspace's index.
 
-    ``indexed_through`` is the last journal ID in the index. ``next_before``
+    ``indexed_through`` is the last journal ID in the index. ``is_indexing``
+    warns that recent events are still missing. ``next_before``
     continues below the oldest entry, or is ``None`` at the end. Only a first
     page offers ``repositories`` and ``configs`` to filter by.
     """
 
     workspace_id: str
     indexed_through: int
+    is_indexing: bool
     entries: tuple[LogEntry, ...]
     next_before: int | None
     repositories: tuple[str, ...] | None = None

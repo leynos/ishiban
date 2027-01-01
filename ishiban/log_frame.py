@@ -32,6 +32,7 @@ def log_frame(page: LogPage) -> dict[str, object]:
     frame: dict[str, object] = {
         "workspaceId": page.workspace_id,
         "indexedThrough": page.indexed_through,
+        "isIndexing": page.is_indexing,
         "entries": [_entry(entry) for entry in page.entries],
         "next": page.next_before,
     }

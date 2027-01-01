@@ -22,6 +22,7 @@ afterEach(() => {
 const page = {
   workspaceId: 'one',
   indexedThrough: 90,
+  isIndexing: false,
   repositories: ['a/b'],
   configs: ['agent'],
   next: 41,
@@ -117,6 +118,7 @@ function frame(keys: readonly number[]): typeof Page.Type {
   return {
     workspaceId: 'one',
     indexedThrough: 90,
+    isIndexing: false,
     next: keys.at(-1) ?? null,
     entries: keys.map((id) => ({
       id,
@@ -173,16 +175,26 @@ it('keeps three pages while continuing into older history', async () => {
   expect(await screen.findByText('Event 400')).toBeTruthy();
 });
 
-it('does not infer pending indexing from a zero checkpoint', async () => {
-  const empty = {...page, indexedThrough: 0, entries: [], next: null};
+it('distinguishes an empty journal from one that is still being indexed', async () => {
+  const current = {...page, entries: page.entries.slice(0, 1), next: null};
+  const empty = {...current, indexedThrough: 0, entries: []};
+  const unread = {...empty, isIndexing: true};
+  const pages = [empty, unread, {...current, indexedThrough: 7, isIndexing: true}, current];
   globalThis.fetch = Object.assign(
-    mock(() => Promise.resolve(Response.json(empty))),
+    mock(() => Promise.resolve(Response.json(pages.shift()))),
     {preconnect: () => null}
   );
   render(<EventLog isDemo={false} workspace="one" />);
-  await screen.findByText(
-    'No journal entries indexed for one. Checkpoint 0 cannot distinguish an empty journal from pending indexing.'
-  );
+  await screen.findByText('No events recorded for one.');
+  expect(screen.queryByText(/Still indexing/)).toBeNull();
+  fireEvent.click(screen.getByText('Apply filters'));
+  await screen.findByText('No events indexed yet for one.');
+  expect(screen.getByText(/It has reached entry 0/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Apply filters'));
+  await screen.findByText(/Still indexing the journal, oldest events first. It has reached entry 7/);
+  expect(screen.getByText('Session 0')).toBeTruthy();
+  fireEvent.click(screen.getByText('Apply filters'));
+  await waitFor(() => expect(screen.queryByText(/Still indexing/) === null).toBe(true));
 });
 
 it('names the workspace and checkpoint on an empty page and a filter miss, then restores rows', async () => {
