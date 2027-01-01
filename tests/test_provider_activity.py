@@ -5,6 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from quiet_poll_support import enrich_unknown
 from storage_support import opened_store
 from test_peer_native_status import _publish
 
@@ -13,7 +14,8 @@ from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import ObservedSession, SessionProjection, SessionShowMetadata
 from ishiban.enrichment_candidates import RecencyCandidate, UnknownActivityCandidate
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.provider_enrichment import ProviderEnrichment
+from ishiban.provider_enrichment import ActivityResult, ProviderEnrichment
+from ishiban.quiet_queue import PollOutcome
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadEvents, ReadResult, ReadStatus
 from ishiban.session_reads import ReadCapabilities, SessionReads
@@ -63,12 +65,12 @@ async def test_secondary_activity_outcome(
         before = await store.snapshot()
         with (
             mock.patch.object(
-                SessionReads, "activity_result", return_value=_outcome(public, status)
+                SessionReads, "polled_activity", return_value=_outcome(public, status)
             ) as read,
             caplog.at_level(logging.DEBUG, logger=diagnostics.COLLECTOR),
         ):
-            counts = await enricher.enrich_once(
-                generation, readers=InjectedReaderPorts(legacy, legacy)
+            committed = await enrich_unknown(
+                enricher, generation, readers=InjectedReaderPorts(legacy, legacy)
             )
         legacy.assert_not_awaited()
         read.assert_awaited_once_with(public, mock.ANY)
@@ -80,11 +82,11 @@ async def test_secondary_activity_outcome(
         and record.getMessage().startswith("operation=provider_activity ")
     ]
     if status is ReadStatus.AVAILABLE:
-        assert counts.activity_enriched == 1, "Commit verified owner evidence."
+        assert committed == 1, "Commit verified owner evidence."
         assert before != after, "Publish the quiet commit."
         assert not records, "A commit is not a skipped read."
     else:
-        assert counts.activity_enriched == 0, "Only available activity can commit."
+        assert committed == 0, "Only available activity can commit."
         assert before == after, "Preserve the projection and journal cursor."
         expected = (
             f"operation=provider_activity category={status.value} "
@@ -106,9 +108,8 @@ async def test_rejected_peer_evidence_is_quiet(
     """Silent ports must neither log nor commit a stale payload on either route."""
     scope = mock.Mock()
     scope.reads.events = ReadEvents()
-    scope.reads.activity_result = mock.AsyncMock(
-        return_value=_outcome("public", ReadStatus.STALE)
-    )
+    rejected = mock.AsyncMock(return_value=_outcome("public", ReadStatus.STALE))
+    scope.reads.configure_mock(polled_activity=rejected)
     metadata = SessionShowMetadata("external", None, None, None)
     scope.reads.lookup = mock.AsyncMock(
         return_value=ReadResult(ReadStatus.STALE, 0, metadata)
@@ -121,14 +122,30 @@ async def test_rejected_peer_evidence_is_quiet(
             ProviderEnrichment, "commits", new_callable=mock.PropertyMock
         ) as commits,
     ):
-        activity = await route.activity(
-            UnknownActivityCandidate(
-                "public", 0, is_archived=False, last_message_at=1.0
-            )
-        )
+        activity = await route.activity(UnknownActivityCandidate("public", 0))
         recency = await route.enrich_recency(
             RecencyCandidate("public", 0, root_archived=False, last_message_at=1.0)
         )
     commits.assert_not_called()
-    assert (activity, recency) == (0, 0), "Reject both stale payloads."
+    assert activity.outcome is PollOutcome.FAILED, "Retry stale activity."
+    assert (activity.commits, recency) == (0, 0), "Reject both stale payloads."
+    assert not activity.was_refused, "A stale payload is not an ownership refusal."
     assert not caplog.records, "Only the injected reporter can log rejected reads."
+
+
+@pytest.mark.parametrize(
+    ("count", "expected", "was_refused"),
+    [
+        (None, PollOutcome.UNCHANGED, True),
+        (0, PollOutcome.UNCHANGED, False),
+        (1, PollOutcome.CHANGED, False),
+    ],
+)
+def test_activity_result_keeps_refusal_separate(
+    count: int | None, expected: PollOutcome, *, was_refused: bool
+) -> None:
+    """Only a change counts as a commit. Only the owner can refuse it."""
+    result = ActivityResult.from_commit(count)
+    assert result.outcome is expected, "Keep the scheduling decision."
+    assert result.commits == (count or 0), "Count only committed activity."
+    assert result.was_refused is was_refused, "Keep foreign-owner refusals visible."

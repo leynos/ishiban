@@ -791,6 +791,34 @@ outcome is always `final`, because the same binary writes the same table again.
 The browser refuses such an export and cannot report why, so the worker does.
 The record names no phase, step or table.
 
+### 2026-12-26: Quiet-session polls
+
+The paced queue in
+[ADR 0015](adr-0015-collector-enrichment-and-sse.md#2026-12-26-paced-queue-for-quiet-sessions)
+adds three records from `ishiban.quiet_polls`:
+
+- `operation=quiet_poll` is INFO, once for each poll, so each provider's queue
+  writes at most six in a minute. It carries `kind`, `outcome`, `sessions`,
+  `elapsed_ms` and `wait_seconds`, the quiet time before the session's next
+  poll. `sessions` is the number of live sessions, not a list of them. An
+  `outcome` of `declined` means that an update or a pause stopped the poll.
+  `skipped` means that no read could start, for example because the provider
+  was away. `failed` means that an activity read started and gave no usable
+  answer. Its child may now run for 45 seconds, and wait and run for 90 in
+  total.
+- `operation=quiet_poll_pause category=rate_limited pause_seconds=<n>` is
+  WARNING, once when a pause starts. A repeated report extends the pause
+  without another record.
+- `Quiet session poll storage unavailable; retrying.` is WARNING. It replaces
+  the storage warnings of the native-status and stale-active sweeps. An outcome
+  that could not be stored is written again before the next poll.
+
+`Native background sweep probes unavailable category=<c> count=<n>` becomes
+`Native background probe unavailable category=<c>`, because a probe now reads
+one session. `operation=stale_active_reconcile` and the unknown-activity form of
+`operation=collector_enrichment` keep their fields and cover one session. No
+record names a session. Counters remain deferred to [issue #113][issue-113].
+
 ### 2026-12-27: Roadmap summary diagnostics
 
 When the response formatter cannot decode a non-empty stored export,

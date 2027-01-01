@@ -21,6 +21,8 @@ import msgspec
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 
+# Bump this version when a previously final unknown answer needs a new read.
+SETTLED_RULE = 2
 STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
 
 
@@ -166,6 +168,33 @@ def quiet_activity_invalidates_recency(
     ))
 
 
+def resolved_state(observed: ObservedSession) -> str:
+    """Name the state that one observation supports.
+
+    Lody can answer ``unknown`` for a session that no machine holds open, and
+    still report how its last turn ended. A synced, persisted answer whose last
+    turn completed, with no turn in progress, therefore counts as idle. A
+    failed or cancelled turn does not. The journal keeps Lody's own answer; only
+    the facts derived from it use this state.
+
+    Returns
+    -------
+    str
+        For example, ``"idle"`` for an unknown session with a completed turn.
+    """
+    match observed:
+        case ObservedSession(
+            state="unknown",
+            source="persisted",
+            freshness="synced",
+            latest_turn=Turn(state="completed"),
+            active_turns=[],
+        ):
+            return "idle"
+        case _:
+            return observed.state
+
+
 def plan_observation(
     observed: ObservedSession, generation: int, observed_at: int
 ) -> ObservationPlan:
@@ -182,7 +211,7 @@ def plan_observation(
     if observed.source != "persisted":
         return MetadataObservation(generation)
     return PersistedObservation(
-        state=observed.state,
+        state=resolved_state(observed),
         latest_turn=observed.latest_turn,
         active_turns=tuple(observed.active_turns),
         generation=generation,
@@ -272,7 +301,7 @@ def advances_execution_watermark(envelope: Envelope) -> bool:
     and named turn transitions, while metadata and unknown observations
     preserve the earlier watermark. Turn events therefore qualify by identity
     alone; every other event qualifies only when it carries an attached
-    persisted session whose state is not ``unknown``.
+    persisted session whose resolved state is not ``unknown``.
 
     For example, a turn start without a user-turn identity does not qualify,
     and an attached metadata ``running`` session does not qualify either.
@@ -288,5 +317,5 @@ def advances_execution_watermark(envelope: Envelope) -> bool:
     return (
         observed is not None
         and observed.source == "persisted"
-        and observed.state != "unknown"
+        and resolved_state(observed) != "unknown"
     )

@@ -15,6 +15,7 @@ from lody_process_support import (
     tracked_fake_lody_children,
     wait_for_targeted_start,
 )
+from quiet_poll_support import VirtualTime
 from storage_support import as_detail, as_events
 
 from ishiban.collector import Collector, CollectorOptions
@@ -26,6 +27,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     import cuprum
+
+    from ishiban.read_pacer import ReadPacer
 
 
 class CollectorStatus(msgspec.Struct):
@@ -208,6 +211,7 @@ async def _running_collector(
     executable: pathlib.Path,
     *,
     database_name: str,
+    poll_pacer: ReadPacer | None = None,
 ) -> cabc.AsyncIterator[tuple[Store, asyncio.Task[None], list[cuprum.ExecEvent]]]:
     """Own an initialized store, collector task and fake-child events.
 
@@ -225,7 +229,9 @@ async def _running_collector(
         collector = Collector.primary(
             store,
             "leynos",
-            options=CollectorOptions(executable=str(executable), github=False),
+            options=CollectorOptions(
+                executable=str(executable), github=False, poll_pacer=poll_pacer
+            ),
         )
         task = asyncio.create_task(collector.run(initial))
         cleanup.push_async_callback(cancel_and_reap, (task,))
@@ -302,7 +308,10 @@ async def test_collector_cancellation_reaps_active_enrichment_child(
     """Cancellation must reap a still-running targeted enrichment child."""
     executable = fake_lody(tmp_path, block_targeted_observe=True)
     async with _running_collector(
-        tmp_path, executable, database_name="enrichment-cancellation.sqlite3"
+        tmp_path,
+        executable,
+        database_name="enrichment-cancellation.sqlite3",
+        poll_pacer=VirtualTime().pacer(),
     ) as (_, task, events):
         started = await wait_for_targeted_start(events, executable)
         assert started.pid is not None, "Cuprum must report the targeted child PID."

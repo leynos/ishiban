@@ -48,11 +48,6 @@ BACKGROUND_PROBE_FAILURE = re.compile(
     r"Background probe unavailable source=(?:automation|schedule) "
     r"category=(?:deadline|protocol|cli)\Z"
 )
-NATIVE_SWEEP_FAILURE = re.compile(
-    r"Native background sweep probes unavailable "
-    r"category=(?:deadline|protocol|cli|unavailable) "
-    r"count=(?P<count>[1-9][0-9]?)\Z"
-)
 
 _STORAGE = r"category=storage error=[A-Za-z_][A-Za-z_0-9]{0,63}"
 _TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]{2,3})?"
@@ -72,6 +67,12 @@ WARNING_PATTERNS = {
         re.compile(
             r"operation=event_log\.read outcome=unavailable "
             r"error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
+        ),
+    ),
+    "ishiban.quiet_polls": (
+        re.compile(
+            r"operation=quiet_poll_pause category=rate_limited "
+            r"pause_seconds=[1-9][0-9]{0,4}\Z"
         ),
     ),
     "ishiban.storage.remote_cache": (

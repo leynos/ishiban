@@ -24,7 +24,6 @@ if typ.TYPE_CHECKING:
     from ishiban.background_state import BackgroundTaskLookup
     from ishiban.observation import CataloguePage
     from ishiban.primary_pr import PersistedCatalogueFacts
-    from ishiban.session_reads import SessionReads
 
 LOGGER = diagnostics.get_logger("ishiban.collector")
 
@@ -121,7 +120,8 @@ class SweepPublication:
 
 
 async def sweep_publication(
-    publication: CataloguePublication, reads: SessionReads | None
+    publication: CataloguePublication,
+    load_peers: cabc.Callable[[], cabc.Awaitable[list[CatalogueEntry]]] | None,
 ) -> SweepPublication:
     """Load secondary sweep membership under the native publication lock.
 
@@ -130,9 +130,7 @@ async def sweep_publication(
     SweepPublication
         For example, an unconfigured collector skips the secondary query.
     """
-    peers = []
-    if reads is not None and reads.providers:
-        peers = await reads.queries.sweep_entries(frozenset(reads.providers))
+    peers = [] if load_peers is None else await load_peers()
     return SweepPublication(publication, peers)
 
 

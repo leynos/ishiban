@@ -56,7 +56,10 @@ def build_worker(
                 source.instance, primary.lody_semaphore
             )
         ),
-        live_sweep_sleep=primary.live_sweep_sleep,
+        # Observer generations are independent, but the ceiling and pause
+        # apply to the whole collector, including all attached providers.
+        poll_pacer=primary.polls.poller.pacer,
+        poll_clock_ms=primary.polls.clock_ms,
         github=settings.github,
         github_transport=primary.github_transport,
         sleep=settings.sleep,

@@ -2,8 +2,8 @@
 
 This guide covers the pre-release ownership change from 0.1.0. It does not
 announce a release or establish a supported downgrade path. This build applies
-`0004_session_bindings` and `0005_source_replay` before advancing the journal
-schema head to `0006_source_health`.
+`0004_session_bindings`, `0005_source_replay` and `0006_source_health` before
+advancing the journal schema head to `0007_settled_sessions`.
 
 ## Upgrade one workspace
 
@@ -198,6 +198,34 @@ journal unaffected.
 
 See [Search the event log](users-guide.md#search-the-event-log).
 
+## Checks on quiet sessions
+
+`ishiban collect` no longer sweeps many sessions at once to repair unknown or
+out-of-date states. All attached providers share a limit of one read every ten
+seconds and pause together after a rate limit. No configuration is needed.
+
+- After a missed update, a label such as **Awaiting background** can stay on
+  the board for ten minutes or more. Live updates are not delayed.
+- After a reconnect, a session that finished in the meantime can look active
+  for a minute or more. These sessions are now checked one at a time.
+- Archived sessions are never checked. If one was archived while it looked
+  active, that state is no longer repaired.
+- An idle session is no longer checked a day after its last message, unless it
+  still shows native background work or has just finished a turn.
+- Expect some sessions previously shown as **Unknown** to appear idle. When a
+  synced, persisted observation reports `unknown` with a completed last turn
+  and no active turns, the board shows idle. The journal keeps Lody's answer.
+- Wait for a change before expecting another check of a settled `unknown`
+  session. Restarting the collector keeps that answer.
+- Allow two minutes for the first retry when an activity read fails or exceeds
+  its 45-second limit. Time in the queue can extend the wait.
+- Review alerts that matched the former sweep wording. Each poll now writes
+  an `operation=quiet_poll` record at INFO level. Each failed native check logs
+  `Native background probe unavailable`. A rate limit records
+  `operation=quiet_poll_pause category=rate_limited`.
+
+See [Checks on quiet sessions](users-guide.md#checks-on-quiet-sessions).
+
 ## Shared header and Sessions page
 
 Every page now has the same shared header. It carries the **Ishiban** brand,
@@ -217,9 +245,10 @@ page reads none, and Ishiban does not store messages on disk. See
 
 ## Keep the upgraded state
 
-Treat migration as one-way. Reverse 0006 first in development. This drops live
-source status while preserving replay ownership. The downgrade for 0005
-requires an online ownership check and refuses if a secondary source has a
+Treat migration as one-way. Reverse 0007 first in development, which forgets
+only the final answers of the quiet-session queue. Then reverse 0006. This
+drops live source status while preserving replay ownership. The downgrade for
+0005 requires an online ownership check and refuses if a secondary source has a
 recorded generation, event or skipped snapshot. Reverse 0005 before attempting
 the 0004 downgrade. That downgrade can drop the bindings table only when the
 older schema can reconstruct every binding, including owners that are no longer

@@ -1,10 +1,9 @@
-"""Property contracts for retained background sources and bounded scans."""
+"""Property contracts for retained background sources and schedule scans."""
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from ishiban.background_policy import MAX_LIVE_STATUS_PROBES, rotating_live_candidates
 from ishiban.background_schedule_policy import (
     MAX_SCHEDULE_OFFSET,
     InvalidScheduleOffsetError,
@@ -87,23 +86,6 @@ def test_available_sources_replace_only_their_own_membership(
             assert len(actual_sources) == len(set(actual_sources)), (
                 "One source cannot appear twice for a session."
             )
-
-
-@given(count=st.integers(min_value=MAX_LIVE_STATUS_PROBES + 1, max_value=256))
-def test_native_rotation_covers_every_eligible_member(count: int) -> None:
-    """Bounded pages eventually visit all eligible native candidates."""
-    ordered = [f"s-{index}" for index in range(count)]
-    rotation = 0
-    visited: set[str] = set()
-    for _ in range((count + MAX_LIVE_STATUS_PROBES - 1) // MAX_LIVE_STATUS_PROBES):
-        selected, rotation = rotating_live_candidates(ordered, rotation)
-        assert len(selected) <= MAX_LIVE_STATUS_PROBES, (
-            "One sweep cannot exceed its fixed native-status request cap."
-        )
-        visited.update(selected)
-    assert visited == set(ordered), (
-        "Rotation cannot permanently starve an eligible candidate."
-    )
 
 
 @given(

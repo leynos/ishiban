@@ -30,7 +30,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-EXPECTED_HEAD = "0006_source_health"
+EXPECTED_HEAD = "0007_settled_sessions"
 BUILD_TIMEOUT = 300
 INSTALL_TIMEOUT = 300
 START_TIMEOUT = 30

@@ -37,6 +37,7 @@ def test_configure_levels_preserves_collector_info_override() -> None:
         "ishiban.collector_log",
         "ishiban.collector_roadmaps",
         "ishiban.event_log_api",
+        "ishiban.quiet_polls",
         "ishiban.stale_active_reconciler",
     }
     # Femtologging renders the WARNING level as ``WARN``.

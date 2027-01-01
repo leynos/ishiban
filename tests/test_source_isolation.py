@@ -19,6 +19,7 @@ from board_replay_support import replay_events
 from falcon import testing
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from quiet_poll_support import enrich_unknown
 from sqlalchemy.exc import IntegrityError
 from test_collector_enrichment import _fake_readers
 from test_live_background_regressions import _recent_session
@@ -71,9 +72,9 @@ async def test_legacy_sweep_cannot_enrich_a_matching_secondary_id(
         show = mock.AsyncMock(
             return_value=SessionShowMetadata(public, None, None, None)
         )
-        await enricher.enrich_once(
-            generation, readers=InjectedReaderPorts(activity, show)
-        )
+        readers = InjectedReaderPorts(activity, show)
+        await enrich_unknown(enricher, generation, readers=readers)
+        await enricher.enrich_once(generation, readers=readers)
         activity.assert_not_awaited()
         show.assert_not_awaited()
         assert await store.snapshot() == before, (
@@ -250,10 +251,10 @@ async def test_quiet_primary_enrichment_keeps_peer_and_shared_cursor(
         cursor = await store.current_cursor()
         worker = CollectorEnricher(store, "workspace")
         worker.replace_catalogue([_recent_session("s1", 10_000)])
-        result = await worker.enrich_once(
-            generation, readers=InjectedReaderPorts(*_fake_readers([]))
+        committed = await enrich_unknown(
+            worker, generation, readers=InjectedReaderPorts(*_fake_readers([]))
         )
-        assert result.activity_enriched == 1, "Backfill only the hosted session."
+        assert committed == 1, "Backfill only the hosted session."
         assert await store.session_projection(peer) == previous, "Retain peer evidence."
         async with testing.ASGIConductor(create_app(store)) as api:
             snapshot = (await api.simulate_get("/api/v1/snapshot")).json

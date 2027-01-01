@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 import test_collector_enrichment as support
 import test_collector_enrichment_unknown_fence as fence_support
+from enrichment_boundary_support import sweep_both
 from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
@@ -22,21 +23,19 @@ if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
-def _sweep_summary(caplog: pytest.LogCaptureFixture) -> str:
-    """Return the sole aggregate enrichment record from a captured sweep.
+def _summaries(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the aggregate enrichment records from captured reads.
 
     Returns
     -------
-    str
-        The bounded identity-free sweep summary.
+    list[str]
+        The bounded identity-free summaries, in emission order.
     """
-    summaries = [
+    return [
         record.getMessage()
         for record in caplog.records
         if "operation=collector_enrichment" in record.getMessage()
     ]
-    assert len(summaries) == 1, "A non-empty sweep needs one aggregate record."
-    return summaries[0]
 
 
 def _child_reader_args(reader: mock.AsyncMock) -> tuple[object, ...]:
@@ -54,8 +53,8 @@ def _child_reader_args(reader: mock.AsyncMock) -> tuple[object, ...]:
 async def test_nonempty_enrichment_sweep_logs_only_aggregate_counts(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """One sweep reports bounded work and elapsed time without session identities."""
-    ticks = iter((1000, 1025))
+    """Each read reports bounded work and elapsed time without session identities."""
+    ticks = iter((1000, 1025) * 4)
     async with opened_store(tmp_path) as store:
         generation, _ = await support._seed_family_and_solo(store)
         enricher = CollectorEnricher(store, "leynos", clock_ms=ticks.__next__)
@@ -66,18 +65,25 @@ async def test_nonempty_enrichment_sweep_logs_only_aggregate_counts(
         ])
         unavailable = mock.AsyncMock(return_value=None)
         with caplog.at_level(logging.INFO, logger="ishiban.activity_enrichment"):
-            counts = await enricher.enrich_once(
+            counts = await sweep_both(
+                enricher,
                 generation,
                 readers=InjectedReaderPorts(unavailable, unavailable),
             )
-    assert counts.activity_enriched == counts.recency_enriched == 0, (
+    assert counts == (0, 0), (
         "Unavailable readers must commit neither activity nor recency."
     )
-    summary = _sweep_summary(caplog)
-    assert summary == (
-        "operation=collector_enrichment unknown_candidates=3 recency_candidates=2 "
+    poll = (
+        "operation=collector_enrichment unknown_candidates=1 recency_candidates=0 "
         "activity_committed=0 recency_committed=0 elapsed_ms=25"
-    ), "A sweep summary must report exact aggregate facts without identities."
+    )
+    sweep = (
+        "operation=collector_enrichment unknown_candidates=0 recency_candidates=2 "
+        "activity_committed=0 recency_committed=0 elapsed_ms=25"
+    )
+    assert _summaries(caplog) == [poll, poll, poll, sweep], (
+        "Each summary must report exact aggregate facts without identities."
+    )
 
 
 @pytest.mark.asyncio
@@ -106,19 +112,21 @@ async def test_reselected_recency_page_reports_processed_candidate_count(
 
         caplog.clear()
         with caplog.at_level(logging.INFO, logger="ishiban.activity_enrichment"):
-            counts = await enricher.enrich_once(
+            counts = await sweep_both(
+                enricher,
                 generation,
                 readers=InjectedReaderPorts(
                     support._child_turn_reader("fresh-turn"), read_show
                 ),
             )
-    assert (counts.activity_enriched, counts.recency_enriched) == (1, 1), (
+    assert counts == (1, 1), (
         "The new child turn must invalidate and then refresh its recency."
     )
     assert show_calls.count("child") == 2, (
         "The child must be reselected after the quiet activity commit."
     )
-    assert "recency_candidates=1 " in _sweep_summary(caplog), (
+    sweep = _summaries(caplog)[-1]
+    assert "unknown_candidates=0 recency_candidates=1 " in sweep, (
         "The aggregate must report the page processed after reselection."
     )
 
@@ -146,8 +154,8 @@ async def test_injected_enrichment_readers_receive_captured_evidence(
         ])
         activity = mock.AsyncMock(return_value=None)
         show = mock.AsyncMock(return_value=None)
-        await enricher.enrich_once(
-            generation, readers=InjectedReaderPorts(activity, show)
+        await sweep_both(
+            enricher, generation, readers=InjectedReaderPorts(activity, show)
         )
 
     received = {

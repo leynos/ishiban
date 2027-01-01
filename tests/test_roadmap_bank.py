@@ -302,7 +302,7 @@ def test_concurrent_saves_share_one_revision(tmp_path: pathlib.Path) -> None:
     revision = str(read_bank(store, _REPO)["revision"])
     start = threading.Barrier(2, timeout=10)
 
-    def submit(name: str) -> str | None:
+    def save_concurrently(name: str) -> str | None:
         """Submit one edit after both clients have loaded the bank.
 
         Returns
@@ -319,7 +319,7 @@ def test_concurrent_saves_share_one_revision(tmp_path: pathlib.Path) -> None:
         return name
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(submit, ("Brief", "Plan")))
+        results = list(pool.map(save_concurrently, ("Brief", "Plan")))
     assert results.count(None) == 1, "Reject exactly one stale update."
     assert {name for name, _ in store.templates()} == set(results) - {None}, (
         "Persist only the winning template."

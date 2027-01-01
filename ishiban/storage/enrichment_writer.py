@@ -19,6 +19,7 @@ from ishiban.runtime_evidence import (
     is_stale_active_projection,
     quiet_activity_invalidates_recency,
     reconcile_targeted_evidence,
+    resolved_state,
 )
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.enrichment_commit import (
@@ -150,7 +151,7 @@ def _validated_unknown_observation(
         If the envelope lacks concrete persisted activity.
     """
     observed = _validated_persisted_observation(workspace_id, envelope)
-    if observed.state == "unknown":
+    if resolved_state(observed) == "unknown":
         raise ValueError
     return observed
 

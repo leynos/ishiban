@@ -30,6 +30,7 @@ from ishiban.storage.projections import (
     apply_turn_event,
 )
 from ishiban.storage.serialization import string_field, utc_timestamp
+from ishiban.storage.session_activity import mark_finished_turn_in_place
 from ishiban.storage.source_health import Receipt, record_receipt
 
 if typ.TYPE_CHECKING:
@@ -121,6 +122,7 @@ async def write_observation(
         connection, workspace_id, observed.session_id
     )
     projection = apply_observation(previous, observed, generation, envelope.observed_at)
+    mark_finished_turn_in_place(previous, projection)
     if envelope.type == "snapshot":
         cursor = unchanged_snapshot_cursor(previous, projection)
         if cursor is not None:
@@ -233,6 +235,7 @@ async def _commit_projection(
         connection, workspace_id, change.session_id
     )
     projection = change.project(previous)
+    mark_finished_turn_in_place(previous, projection)
     return await _commit_session_event(
         connection, workspace_id, incoming, _SessionCommit(projection)
     )

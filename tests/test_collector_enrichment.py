@@ -6,10 +6,12 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from enrichment_boundary_support import sweep_both
 from falcon import testing
+from quiet_poll_support import enrich_unknown, shared_permits
 from storage_support import as_snapshot, opened_store
 
-from ishiban.activity_enrichment import CollectorEnricher, EnrichmentCounts
+from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.api import create_app
 from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
@@ -208,12 +210,12 @@ def _assert_enriched_projections(snapshot: dict[str, object]) -> None:
 
 async def _run_enrichment_sweep(
     store: storage.Store, generation: int, show_calls: list[str]
-) -> tuple[CollectorEnricher, EnrichmentCounts]:
+) -> tuple[CollectorEnricher, tuple[int, int]]:
     """Run one deterministic enrichment sweep across the seeded family and solo.
 
     Returns
     -------
-    tuple[CollectorEnricher, EnrichmentCounts]
+    tuple[CollectorEnricher, tuple[int, int]]
         The primed enricher and counts committed during the first sweep.
     """
     enricher = CollectorEnricher(store, "leynos", clock_ms=lambda: 1_762_900_999_000)
@@ -222,11 +224,8 @@ async def _run_enrichment_sweep(
         DiscoveredSession(id="child", parent_session_id="root", last_message_at=2_000),
         DiscoveredSession(id="solo", last_message_at=3_000),
     ])
-    read_activity, read_show = _fake_readers(show_calls)
-    counts = await enricher.enrich_once(
-        generation, readers=InjectedReaderPorts(read_activity, read_show)
-    )
-    return enricher, counts
+    readers = InjectedReaderPorts(*_fake_readers(show_calls))
+    return enricher, await sweep_both(enricher, generation, readers=readers)
 
 
 @pytest.mark.asyncio
@@ -240,10 +239,10 @@ async def test_collector_shares_single_lody_semaphore_across_sweepers(
         assert isinstance(semaphore, asyncio.Semaphore), (
             "Collector must own a shared asyncio.Semaphore."
         )
-        assert collector.live_background.semaphore is semaphore, (
+        assert shared_permits(collector.live_background.semaphore) is semaphore, (
             "LiveBackgroundSweeper must share the collector Lody semaphore."
         )
-        assert collector.stale_active.semaphore is semaphore, (
+        assert shared_permits(collector.stale_active.semaphore) is semaphore, (
             "StaleActiveReconciler must share the collector Lody semaphore."
         )
         assert collector.activity_enrichment.semaphore is semaphore, (
@@ -260,14 +259,12 @@ async def test_enricher_commits_quiet_activity_and_family_recency(
         generation, cursor_before = await _seed_family_and_solo(store)
         show_calls: list[str] = []
         enricher, first = await _run_enrichment_sweep(store, generation, show_calls)
-        read_activity, read_show = _fake_readers(show_calls)
-        second = await enricher.enrich_once(
-            generation, readers=InjectedReaderPorts(read_activity, read_show)
-        )
-        assert (first.activity_enriched, first.recency_enriched) == (3, 2), (
+        readers = InjectedReaderPorts(*_fake_readers(show_calls))
+        second = await sweep_both(enricher, generation, readers=readers)
+        assert first == (3, 2), (
             "All three unknown sessions and two family members must enrich once."
         )
-        assert (second.activity_enriched, second.recency_enriched) == (0, 0), (
+        assert second == (0, 0), (
             "Resolved sessions and checked family members must not re-probe."
         )
         assert sorted(show_calls) == ["child", "root"], (
@@ -380,13 +377,14 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
             )
 
         idle_status = mock.AsyncMock(return_value=IdleStatusOutcome(is_idle=True))
-        counts = await enricher.enrich_once(
+        committed = await enrich_unknown(
+            enricher,
             generation,
             readers=InjectedReaderPorts(
                 read_orphaned, _fake_readers([])[1], idle_status=idle_status
             ),
         )
-        assert counts.activity_enriched == 1, (
+        assert committed == 1, (
             "Orphaned running session confirmed idle must be enriched quietly."
         )
         snapshot = as_snapshot(await store.activity_snapshot())

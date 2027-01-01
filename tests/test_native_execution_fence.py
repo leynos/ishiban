@@ -22,7 +22,7 @@ from ishiban.storage.projection_evidence import (
 if typ.TYPE_CHECKING:
     import pathlib
 
-    from ishiban import collector, native_sweep_batch, storage
+    from ishiban import collector, native_probe, storage
 
 
 async def _advance(store: storage.Store, change: str) -> None:
@@ -37,7 +37,7 @@ async def _advance(store: storage.Store, change: str) -> None:
         await _publish(store, ["schedule"])
         return
     metadata = observed_session(source="metadata", state="unknown")
-    changed = observed_session(state="unknown", latest_turn=Turn("new", "completed"))
+    changed = observed_session(state="unknown", latest_turn=Turn("new", "canceled"))
     updates = {
         "turn": [EventOptions(event_type="turn.started", user_turn_id="new")],
         "private": [EventOptions(session=changed)],
@@ -71,8 +71,8 @@ def _pause_publication(
     publish = worker.live_background.publish_native_status
 
     async def signal_publication(
-        decision: native_sweep_batch.NativePublication,
-        persist_entry: native_sweep_batch.NativePublisher,
+        decision: native_probe.NativePublication,
+        persist_entry: native_probe.NativePublisher,
     ) -> bool:
         """Resume through the real publication under the caller's lock.
 

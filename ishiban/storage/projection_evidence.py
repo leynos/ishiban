@@ -20,6 +20,7 @@ from ishiban.runtime_evidence import (
     RecencyUpdate,
     TargetedProjectionEvidence,
     quiet_activity_invalidates_recency,
+    resolved_state,
 )
 from ishiban.stale_active_candidates import CandidateProjection
 
@@ -59,6 +60,26 @@ def projection_activity_watermark(projection: cabc.Mapping[str, object]) -> int 
     return raw_watermark
 
 
+def private_execution_fence(projection: cabc.Mapping[str, object]) -> int:
+    """Read the event that last broke continuity with earlier evidence.
+
+    Removal sets it, and so does a change to an unknown execution. A replay of
+    unchanged facts does not.
+
+    Returns
+    -------
+    int
+        A non-negative event ID, or zero when nothing has broken continuity.
+    """
+    match projection.get(ENRICHMENT_FENCE_KEY):
+        case bool():
+            return 0
+        case int() as fence if fence >= 0:
+            return fence
+        case _:
+            return 0
+
+
 def projection_enrichment_fence(projection: cabc.Mapping[str, object]) -> int:
     """Read the private execution fence without changing ADR 004's watermark.
 
@@ -68,14 +89,7 @@ def projection_enrichment_fence(projection: cabc.Mapping[str, object]) -> int:
         The latest validated private or public execution event ID.
     """
     public = projection_activity_watermark(projection) or 0
-    private = projection.get(ENRICHMENT_FENCE_KEY)
-    match private:
-        case bool():
-            return public
-        case int() if private >= 0:
-            return max(public, private)
-        case _:
-            return public
+    return max(public, private_execution_fence(projection))
 
 
 def projection_message_revision(projection: cabc.Mapping[str, object]) -> int:
@@ -224,7 +238,7 @@ def changed_unknown_execution(
     )
     return (
         observed.source == "persisted"
-        and observed.state == "unknown"
+        and resolved_state(observed) == "unknown"
         and quiet_activity_invalidates_recency(
             previous_facts, projection_execution_facts(current)
         )
@@ -347,25 +361,3 @@ def candidate_projections(raw_sessions: object) -> list[CandidateProjection]:
                 )
             )
     return projections
-
-
-def snapshot_candidate_projections(
-    snapshot: cabc.Mapping[str, object],
-) -> list[CandidateProjection]:
-    """Decode one public snapshot's session rows into typed candidates.
-
-    Returns
-    -------
-    list[CandidateProjection]
-        Valid session identities paired with decoded evidence.
-
-    Raises
-    ------
-    TypeError
-        If the snapshot's ``sessions`` field is not a list.
-    """
-    raw_sessions = snapshot.get("sessions")
-    if not isinstance(raw_sessions, list):
-        message = "Malformed store snapshot: sessions must be a list."
-        raise TypeError(message)
-    return candidate_projections(raw_sessions)

@@ -4,13 +4,14 @@
 
 Accepted on 2026-12-09. Amended on 2026-12-13 for typed selection evidence and
 idle-status confirmation, on 2026-12-19 for published recency state, explicit
-guarded-write outcomes and independent provider lifetimes, and on 2026-12-20
-for peer routing and supervision boundaries. It supersedes browser-driven
-viewport polling for unknown session activity and multi-session family recency
-in [ADR 004][adr-0004], [ADR 005][adr-0005], [ADR 007][adr-0007], and
-[ADR 009][adr-0009]. Inspector-only metadata lookups
-(`GET /api/v1/session-agent` and `GET /api/v1/session-pull-requests`) remain
-bounded on-demand API reads.
+guarded-write outcomes and independent provider lifetimes, on 2026-12-20 for
+peer routing and supervision boundaries, and on 2026-12-26 for the
+[paced queue](#2026-12-26-paced-queue-for-quiet-sessions) that replaces three
+of its sweeps. It supersedes browser-driven viewport polling for unknown
+session activity and multi-session family recency in [ADR 004][adr-0004],
+[ADR 005][adr-0005], [ADR 007][adr-0007], and [ADR 009][adr-0009].
+Inspector-only metadata lookups (`GET /api/v1/session-agent` and
+`GET /api/v1/session-pull-requests`) remain bounded on-demand API reads.
 
 ## Context
 
@@ -339,3 +340,121 @@ published, or after 60 seconds if none is. A new catalogue can show that a
 session is idle, and waiting for the interval kept the old label on the board.
 A sweep that a newer catalogue overtakes stops reading, because the publication
 fence would refuse those results anyway.
+
+## 2026-12-26 paced queue for quiet sessions
+
+The unknown-activity, native-status and stale-active sweeps started reads for
+up to 64 sessions at a time, whether or not anything had changed. Most of those
+reads could not help. A synced `unknown` answer stayed unknown, so the next
+sweep asked again. One queue in `ishiban collect` now replaces all three. See
+[issue #187](https://github.com/leynos/ishiban/issues/187).
+
+- **Order.** A session joins the queue when it has had no update and no poll
+  for ten minutes. The session that has waited longest goes first. Any update
+  starts its wait again. An update is a change of state, turn or message time,
+  not a replayed event, so a reconnect does not count as activity. The first
+  scan has no earlier scan to compare with. It counts the wait from the later
+  of the last message and the receipt of the last execution event.
+- **Pace.** At most one read starts in any ten seconds. The interval runs from
+  the end of one read to the start of the next, because an admitted read can
+  still wait for a process permit. The first read also waits one interval, and
+  the queue survives observer generations, so neither a restart nor a reconnect
+  causes a burst. Slow reads and a longer queue lengthen the waits.
+- **Back-off.** The wait doubles after each poll that finds nothing new, up to
+  one hour. A session that shows native background work stays at ten minutes,
+  so that its label can clear.
+- **Failed activity reads.** An activity read that reaches its time limit, or
+  gives no usable answer, says nothing about the session. It is tried again
+  after two minutes. That wait doubles separately, up to one hour, so a failure
+  does not lengthen the usual wait. Sessions that have waited longer still go
+  first. The other two kinds of poll still count a failed read as finding
+  nothing.
+- **Time limits.** One activity observation may take 45 seconds instead of the
+  20 seconds in [ADR 0005][adr-0005] and [ADR 0009][adr-0009]. Lody can need 40
+  seconds to synchronize a session on a busy host. The total lifetime, which
+  includes the wait for a permit, is 90 seconds.
+- **Completed turns.** Lody can answer `unknown` and still report how the last
+  turn ended. A synced, persisted `unknown` whose last turn completed, with no
+  turn in progress, counts as `idle`. This is an inference: Lody has not
+  confirmed it. A failed or cancelled turn does not count. The journal keeps
+  Lody's own answer. `resolved_state` in `ishiban.runtime_evidence` applies the
+  rule to every observation, so a replay cannot undo it. Such an answer is
+  known activity for the watermark in [ADR 0004][adr-0004].
+- **Final answers.** Any other synced, persisted `unknown` observation is final
+  until the session changes. It is not journalled, because it adds no evidence.
+  The `settled_sessions` table keeps the state, turn and message time that it
+  answered for, so a restarted collector does not ask again. It also keeps the
+  private execution fence. Removal moves that fence, so a session that is found
+  again with the same facts is asked about again. The private message revision
+  does the same for a message time that changes and then returns to its earlier
+  value. An answer that an update overtook during the read is not stored. The
+  key also names the rule that produced the answer. An answer from a build
+  without the rule for completed turns therefore lapses, and the collector asks
+  once more.
+- **Skipped polls.** A poll that gains no process permit has read nothing. The
+  session is tried again after ten minutes, whatever its wait was, and a
+  finished turn keeps its check. A read that started and failed does use up the
+  check.
+- **Finished turns.** A session is checked once, a minute after its turn ends,
+  ahead of quiet sessions. A stored active state that the catalogue contradicts
+  counts as a turn end that was missed. So does a finished turn on a session
+  that the queue has not seen before, if its last message is recent or the
+  observer saw the turn end. A private mark in the projection records such an
+  end. A turn that ended between two observer generations gets no mark, because
+  its age is unknown. The `checked_turns` table keeps the last turn that had
+  its check, so a restart or a replay does not repeat it. A session without a
+  message time starts its wait when it is first seen.
+- **Eligibility.** Archived and removed sessions never join. Each session gets
+  the one read that can help: a stale-active repair, an activity read or a
+  native status. The former rules for native status still apply: an unmerged
+  session with a message in the last 24 hours. Visible native background work
+  also admits an older session. Schedules and automations do not, because they
+  come from the catalogue and a native status cannot clear them. A finished
+  turn admits one for its single early check, because the message time comes
+  from the five-minute catalogue read and can lag behind the turn. The limit is
+  applied when a session is chosen, not again while its poll waits for a permit.
+- **Rate limits.** A Lody diagnostic that reports a rate limit pauses the queue
+  for five minutes. It then resumes at the same pace. A failed CLI read does
+  not say whether a rate limit caused it, so only the observer can report one.
+  The pause is not stored. A collector that restarts during one still waits ten
+  seconds for its first read, and the next report pauses it again.
+- **Last check.** A chosen poll can wait for a shared process permit. When it
+  gets one, it checks the pause and the session's stored activity again. An
+  update, an archive or a removal declines the poll. A declined poll starts no
+  process and records no outcome. The next scan then restarts the wait after an
+  update, or drops the session.
+
+Each kind of read keeps its reader, revision checks and guarded write. The
+queue decides only when to call them, for one session at a time. The paragraphs
+above about activity pages, activity rotation, native probe workers and the
+60-second stale-active interval describe the former design.
+
+The queue does not limit the observer stream, the five-minute catalogue read,
+family recency or the on-demand API reads. Family recency keeps its page of 64
+members, its rotation and its two workers.
+
+### 2026-12-28. Share the pace across attached providers
+
+Primary and peer workers share one order, one `ReadPacer` and one pause. Keep
+each provider's timers in its own `QuietQueue` so identical session IDs cannot
+overwrite each other. When a read slot opens, compare the earliest due turn
+across active providers, then the oldest ordinary wait. This requires a scan
+from each participating generation and can delay a read behind a slow scan. A
+disconnect or storage failure withdraws the provider from that comparison. Only
+the winning generation uses its readers. The worker with the next slot holds
+the poll lock until its read finishes, including the wait for a process permit
+and any separately paced idle confirmation. This prevents overlapping reads
+even when a provider takes longer than ten seconds. A slow provider can
+therefore delay other providers' polls. Live events are not delayed.
+
+Select peer capabilities by provider instance and upstream workspace. Reject
+archived or removed sessions in the selection rule as well as in the query. A
+change from active to unknown needs an explicitly terminal turn to earn an
+early check. Record the user ID, assistant ID and state as a JSON array so a
+missing field and an ID containing a separator remain distinct. Old identities
+with delimiters no longer match, so an upgraded collector can check an affected
+turn again.
+
+The one-hour cap applies to the ordinary wait. After a missed update, time
+behind other sessions in the queue can leave a label wrong for longer than one
+hour.
