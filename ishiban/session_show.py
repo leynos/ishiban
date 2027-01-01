@@ -139,6 +139,7 @@ class SessionShowReader:
                 max_inflight=MAX_IN_FLIGHT_READS,
                 success_seconds=SUCCESS_CACHE_SECONDS,
                 failure_seconds=FAILURE_CACHE_SECONDS,
+                operation="session.show",
             ),
             _monotonic_time,
             self._load,

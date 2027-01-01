@@ -5605,11 +5605,18 @@ Never exercise refusal recovery against live rooms.
 
 Inspect `ishiban-lody-admission/<selector-digest>/budget.json` under
 `XDG_STATE_HOME` (normally `~/.local/state`), separate from journal overrides.
-`starts` counts reservations, `rooms` counts recognized room warnings,
-`refused` counts workspace refusals and `fresh` holds expiry times in Unix
-seconds. Investigate `disabled` before resuming. Correct the underlying Lody
-authentication or authorization refusal, or resolve the cause of an overflow of
-the negative-result table. A local file read error defers work without setting
-this flag. Once the cause is resolved, stop all workers before clearing only
-`disabled`. Preserve all deadlines. Never discard the file to shorten a
-cooldown.
+`usage` holds the totals for each operation, `rooms` counts recognized room
+warnings, `refused` counts workspace refusals and `fresh` holds expiry times in
+Unix seconds. Investigate `disabled` before resuming. Correct the underlying
+Lody authentication or authorization refusal, or resolve the cause of an
+overflow of the negative-result table. A local file read error defers work
+without setting this flag. Once the cause is resolved, stop all workers before
+clearing only `disabled`. Preserve all deadlines. Never discard the file to
+shorten a cooldown.
+
+`lody_usage` is a leaf module that any layer may import. Call `note_reuse` with
+a fixed operation name wherever a cache answers in place of a Lody command. It
+only adds to a counter in memory. `Admission.apply` stores the pending counts
+with its next change, and `Admission.inspect` reports them without a write.
+Never pass an identifier as the name. To measure traffic, follow
+[Lody egress](lody-egress.md) and repeat its workloads.

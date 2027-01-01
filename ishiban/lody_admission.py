@@ -1,6 +1,7 @@
 """Coordinate Lody command starts across the local API and collector processes."""
 
 import asyncio
+import collections
 import contextlib
 import contextvars
 import dataclasses as dc
@@ -13,6 +14,7 @@ import msgspec
 
 from ishiban.lody_budget import Budget, Lane, opaque
 from ishiban.lody_feedback import Feedback, classify
+from ishiban.lody_usage import REUSED
 from ishiban.protocol import ProtocolError, decode_catalogue
 
 if typ.TYPE_CHECKING:
@@ -55,9 +57,14 @@ class Admission:
     interactive: bool = False
     clock: cabc.Callable[[], float] = time.time
     jitter: cabc.Callable[[], float] = _jitter
+    reused: collections.Counter[str] = dc.field(default_factory=collections.Counter)
 
-    def _locked[T](self, change: cabc.Callable[[Budget], T]) -> T:
+    def _locked[T](
+        self, change: cabc.Callable[[Budget], T], *, is_saved: bool = True
+    ) -> T:
         """Serialize a bounded state change and atomically publish it.
+
+        Without ``is_saved`` the change is discarded after its result is read.
 
         Returns
         -------
@@ -85,7 +92,7 @@ class Admission:
             before = msgspec.json.encode(state)
             value = change(state)
             encoded = msgspec.json.encode(state)
-            if before != encoded:
+            if is_saved and before != encoded:
                 temporary = path.with_suffix(".pending")
                 temporary.write_bytes(encoded)
                 temporary.replace(path)
@@ -104,8 +111,65 @@ class Admission:
         DeferredError
             When a safe shared decision cannot be made.
         """
+        reused = collections.Counter(self.reused)
+        self.reused.clear()
         try:
-            return await asyncio.to_thread(lambda: self._locked(change))
+            return await self._transact(reused, change, is_saved=True)
+        except DeferredError:
+            self.reused.update(reused)
+            raise
+
+    async def inspect[T](self, view: cabc.Callable[[Budget], T]) -> T:
+        """Read the shared state without writing it.
+
+        Cache hits that this process still holds appear in the view. They stay
+        pending for the next ``apply``.
+
+        Returns
+        -------
+        T
+            For example, a report for an operator.
+        """
+        return await self._transact(
+            collections.Counter(self.reused), view, is_saved=False
+        )
+
+    async def _transact[T](
+        self,
+        reused: collections.Counter[str],
+        change: cabc.Callable[[Budget], T],
+        *,
+        is_saved: bool,
+    ) -> T:
+        """Add cache hits to the state, then run one step outside the loop.
+
+        Returns
+        -------
+        T
+            The result of the step.
+
+        Raises
+        ------
+        DeferredError
+            When the shared file cannot be read or written.
+        """
+
+        def counted(state: Budget) -> T:
+            """Record earlier cache hits with this change.
+
+            Returns
+            -------
+            T
+                The result of the transition.
+            """
+            for name, hits in reused.items():
+                state.usage.count(name, "reused", self.clock(), hits)
+            return change(state)
+
+        try:
+            return await asyncio.to_thread(
+                lambda: self._locked(counted, is_saved=is_saved)
+            )
         except OSError, msgspec.DecodeError:
             message = "Lody admission state unavailable."
             raise DeferredError(message) from None
@@ -278,7 +342,7 @@ def shared_budget(
     admission = Admission(
         directory.parent / "ishiban-lody-admission" / opaque(workspace), interactive
     )
-    with ACTIVE.set(admission):
+    with ACTIVE.set(admission), REUSED.set(admission.reused):
         yield
 
 

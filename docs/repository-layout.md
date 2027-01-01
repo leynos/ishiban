@@ -10,6 +10,10 @@ This page locates the proof of concept's runtime components and verification.
   and `studio_recovery.py` repeats a read after replacing a damaged cache.
   `studio_config.py` defines `StudioServiceConfig`, the service's injected
   dependencies.
+- `ishiban/lody_usage.py` counts Lody commands by operation and
+  `lody_usage_api.py` reports the totals over HTTP and MCP.
+- `tools/measure_lody_egress.py` runs one workload with `lody-socket-probe.mjs`
+  loaded and totals the bytes that its Lody commands moved.
 - `ishiban/studio_catalogue_refresh.py` keeps validated Lody lists while a
   refresh waits for its next permitted start.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace

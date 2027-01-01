@@ -794,6 +794,17 @@ received event ID to retry that batch.
   HTTP
   415. The cookie is browser-local and does not modify journal data. Snapshots
   also return the restored pair in `interfaceState`.
+- `GET /api/v1/lody-usage` accounts for Lody work by operation. `starts` counts
+  commands, and `completed`, `failed` and `refused` count their results.
+  `deferred` counts requests that waited for the shared allowance and `reused`
+  counts answers from a cache. Neither starts an online command, although a
+  reused `session.list` can run Lody's offline listing. The totals cover the
+  collector and server together since `countedSince`. `roomRefusals` counts the
+  warnings in which Lody refused a session to an attached observer, so one
+  session can count more than once. `workspaceRefusals` counts the times that
+  Lody refused the whole workspace. `transferredBytes` is always `null`,
+  because Lody commands do not report traffic. The `lody_usage` MCP tool
+  returns the same body. An unreadable count returns HTTP 503.
 - `GET /health` checks API process liveness. `GET /ready` checks the local
   database. Neither endpoint claims the Lody source is connected.
 
@@ -1233,6 +1244,10 @@ the allowance permits, so a first load takes about a minute. The page shows
 `Reading Lody choices · 2 of 5` and updates when the set is complete. Until
 then it keeps the previous complete set and its original read time. **Refresh
 data** joins a refresh that is already running and cannot shorten a pause.
+
+Command counts are not traffic. See [Lody egress](lody-egress.md) for measured
+costs. Connecting the observer transfers far more than any single lookup, so
+avoid restarting the collector without need.
 
 See the [shared budget](adrs/adr-0023-lody-admission.md) for recovery,
 measurement limits and the effect of authentication failures.

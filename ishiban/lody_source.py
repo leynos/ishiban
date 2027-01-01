@@ -19,6 +19,7 @@ from ishiban import observation
 from ishiban.lody import read_catalogue
 from ishiban.lody_admission import ACTIVE, catalogue_key, observe_feedback
 from ishiban.lody_observer import ROOM_LINE, observer_lines
+from ishiban.lody_usage import note_reuse
 from ishiban.observer_diagnostics import observer_error_summary
 from ishiban.protocol import MAX_LINE_BYTES, StreamPosition, decode_event
 
@@ -128,6 +129,7 @@ class LodySource:
                 if catalogue_key(page) != cache[1]:
                     message = "Offline catalogue differs from verified evidence."
                     raise observation.ProtocolError(message)
+                note_reuse("session.list")
                 return dc.replace(page, is_cached=True)
         return await _validated(read_catalogue(self.workspace, self.executable))
 

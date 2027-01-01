@@ -8,6 +8,7 @@ import msgspec
 
 from ishiban import diagnostics
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.lody_usage import note_reuse
 from ishiban.protocol import ProtocolError
 from ishiban.task_ownership import (
     cancel_and_reap,
@@ -33,6 +34,8 @@ class CachedReadPolicy:
     max_inflight: int
     success_seconds: float
     failure_seconds: float
+    # The fixed name under which usage counts a cache hit.
+    operation: str = "other"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -93,6 +96,7 @@ class CachedLodyReads[Key, Value]:
             return None
         entry = fresh_cache_entry(self._cache, key, now=self._clock())
         if entry is not None:
+            note_reuse(self._policy.operation)
             return entry.value
         task = singleflight_task(
             self._inflight,
