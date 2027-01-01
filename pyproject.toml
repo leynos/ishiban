@@ -40,7 +40,7 @@ dev = [
     "cyclopts==4.25.2",
     "types-pyyaml",
     "pyright",
-    "ty==0.0.56",
+    "ty==0.0.113",
     "pytest-timeout",
     "pytest-xdist",
     "pytest-asyncio>=1.4.1.post1",
