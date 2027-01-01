@@ -25,6 +25,8 @@ reference material.
   portable profiles, reusable templates and source-owned prompt facts.
 - [Session event log](adrs/adr-0020-session-event-log.md) describes the
   collector-owned mirror, search and limits of observation.
+- [Studio dependency boundaries](adrs/adr-0021-studio-dependency-boundaries.md)
+  separates facts, decoding, rendering, providers, services and HTTP.
 
 - [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   records the fixed redacted warning allowlist, the operational questions the

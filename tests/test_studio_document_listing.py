@@ -15,8 +15,8 @@ from sqlalchemy import exc as sa_exc
 from ishiban import studio_roadmap
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.roadmap_resolution import ListingState, RoadmapKey, RoadmapRevision
-from ishiban.studio_roadmap import Roadmaps
-from ishiban.studio_roadmap_github import GitHubRoadmaps, decode_documents
+from ishiban.studio_roadmap_github import decode_documents
+from ishiban.studio_roadmap_reads import GitHubRoadmaps
 from tests import studio_roadmap_support as support
 from tests.test_studio_roadmap import store
 
@@ -59,7 +59,7 @@ async def test_a_failed_listing_is_logged_and_retried(
 ) -> None:
     """The roadmap survives each failure, which an operator can tell apart."""
     exporter = support.ScriptedExporter()
-    reader = Roadmaps("w", store, exporter)
+    reader = support.roadmap_refresher(store, exporter)
     failed = await support.read_roadmap(reader, _failing_listing(failure))
     assert failed.document["markdown"] == "# Tasks", "Serve the roadmap."
     assert failed.document["documents"] is None, "Distinguish failure from no files."
@@ -80,7 +80,7 @@ async def test_a_failed_listing_is_logged_and_retried(
 @pytest.mark.asyncio
 async def test_a_listing_reports_a_damaged_cache(store: RemoteCacheStore) -> None:
     """The caller must learn of damage, because only it can rebuild the cache."""
-    reader = Roadmaps("w", store, support.ScriptedExporter())
+    reader = support.roadmap_refresher(store)
     damaged = _failing_listing(storage_error(sqlite3.SQLITE_CORRUPT))
     with pytest.raises(sa_exc.DatabaseError, match="private detail"):
         await support.read_roadmap(reader, damaged)
@@ -103,9 +103,8 @@ async def test_a_listing_without_an_answer_ends_at_its_deadline(
         pending: asyncio.Future[tuple[str, ...]] = asyncio.Future()
         return await pending
 
-    github = mock.Mock(documents=_wait)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
-    result = await studio_roadmap.list_documents(github, key, deadline_seconds=0)
+    result = await studio_roadmap.list_documents(_wait, key, deadline_seconds=0)
     assert result is ListingState.FAILED, "Give up."
     message = "Studio document listing unavailable category=deadline"
     assert_warning_contract(caplog, [("ishiban.studio_roadmap", message)])
@@ -128,7 +127,7 @@ async def test_a_successful_listing_is_not_a_warning(
         support.roadmap_frame("# Tasks"),
         support.directory_frame(*names),
     )
-    await support.read_roadmap(Roadmaps("w", store, support.ScriptedExporter()), github)
+    await support.read_roadmap(support.roadmap_refresher(store), github)
     assert f"Studio document listing outcome={outcome}" in caplog.messages, (
         "Leave a record of the listing."
     )
@@ -150,7 +149,7 @@ async def test_other_revisions_list_no_documents(
         else support.release_frame("v1.0", commit)
     )
     github = support.scripted_github(head, support.roadmap_frame("# Tasks"))
-    result = await Roadmaps("w", store, support.ScriptedExporter()).refresh(
+    result = await support.roadmap_refresher(store).refresh(
         github, "a/b", is_forced=False, revision=revision
     )
     assert "documents" not in result.document, (
@@ -170,9 +169,10 @@ async def test_missing_directory_is_a_successful_listing(
     assert not decode_documents(missing.body, "a/b"), "No directory means no files."
     github = GitHubRoadmaps(support.scripted_github(missing), store)
     key = RoadmapKey("a/b", support.FIRST_COMMIT, None)
-    assert await studio_roadmap.list_documents(github, key, deadline_seconds=5) == (), (
-        "No retry needed."
+    listed = await studio_roadmap.list_documents(
+        github.documents, key, deadline_seconds=5
     )
+    assert listed == (), "No retry needed."
     assert_warning_contract(caplog, [])
 
 
@@ -190,15 +190,15 @@ def test_only_regular_files_are_listed(mode: int) -> None:
 @pytest.mark.asyncio
 async def test_recent_does_not_discover_documents(store: RemoteCacheStore) -> None:
     """Reading a cached listing cannot initiate another directory query."""
-    reader = Roadmaps("w", store, support.ScriptedExporter())
+    reader = support.roadmap_refresher(store)
     github = support.scripted_github(
         support.head_frame(),
         support.roadmap_frame("# Tasks"),
         support.directory_frame("guide.md"),
     )
     await support.read_roadmap(reader, github)
-    with mock.patch.object(studio_roadmap, "list_documents") as discover:
-        cached = await reader.recent("a/b", RoadmapRevision.HEAD)
+    with mock.patch("ishiban.studio_config.list_documents") as discover:
+        cached = await reader.cached.recent("a/b", RoadmapRevision.HEAD)
     discover.assert_not_called()
     assert cached is not None, "Exercise a cache hit."
     assert cached.document["documents"] == ["docs/guide.md"], "Reuse the listing."

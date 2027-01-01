@@ -3,7 +3,8 @@ import {useChoice} from './preferences';
 import {Schema as S} from 'effect';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {readStudio} from '../../studio-contracts';
-import {ExportSchema, indexRoadmap, type Data} from './model';
+import {ExportSchema, type Data} from './format';
+import {indexRoadmap} from './model';
 import type {Snapshot} from './external';
 import {binding, matchesFrame} from './revision-rules';
 

@@ -4,6 +4,7 @@ import json
 import typing as typ
 
 from ishiban.github_app_config import GitHubAppError, GitHubRateLimitError
+from ishiban.github_facts import RepositoryAccess
 from ishiban.observation import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -66,14 +67,18 @@ def _repository_names(payload: object) -> tuple[set[str], int]:
 
 async def _selected_names(
     transport: GitHubAppTransport, account_login: str
-) -> set[str] | None:
+) -> set[str]:
     """Read at most twenty selected-repository pages for one installation.
 
     Returns
     -------
-    set[str] or None
-        Normalized repository names within the page bound, or ``None`` when
-        the final page is full and the inventory is incomplete.
+    set[str]
+        Normalized repository names within the page bound.
+
+    Raises
+    ------
+    ProtocolError
+        If the final page is full, because the inventory is then incomplete.
     """
     names: set[str] = set()
     for page in range(1, MAX_SELECTED_REPO_PAGES + 1):
@@ -84,7 +89,8 @@ async def _selected_names(
         names.update(page_names)
         if item_count < PAGE_SIZE:
             return names
-    return None
+    message = "Installation repository inventory exceeds its page bound."
+    raise ProtocolError(message)
 
 
 class SelectionInventory(typ.NamedTuple):
@@ -113,6 +119,31 @@ class SelectionInventory(typ.NamedTuple):
             if info.installation_id in self.failed
         )
 
+    def access(
+        self, repository: str, info: InstallationInfo | None
+    ) -> RepositoryAccess | None:
+        """Decide access, or decline when this installation's listing failed.
+
+        Returns
+        -------
+        RepositoryAccess or None
+            None without an answer from GitHub, so the last known row stays.
+        """
+        if info is not None and info.installation_id in self.failed:
+            return None
+        return _classify(repository, info, self.selected)
+
+
+def _has_selection(info: InstallationInfo) -> bool:
+    """Tell whether an active installation limits its repositories to a list.
+
+    Returns
+    -------
+    bool
+        False for a suspended installation or one that covers every repository.
+    """
+    return not info.is_suspended and info.repository_selection == "selected"
+
 
 async def fetch_selected_repositories(
     transport: GitHubAppTransport, installations: tuple[InstallationInfo, ...]
@@ -131,17 +162,37 @@ async def fetch_selected_repositories(
     failed: set[int] = set()
     delays: list[int] = []
     for info in installations:
-        if info.is_suspended or info.repository_selection != "selected":
+        if not _has_selection(info):
             continue
         try:
-            names = await _selected_names(transport, info.account_login)
+            selected[info.installation_id] = await _selected_names(
+                transport, info.account_login
+            )
         except _SELECTION_ERRORS as error:
             failed.add(info.installation_id)
             if isinstance(error, GitHubRateLimitError):
                 delays.append(error.retry_after_seconds or 0)
-            continue
-        if names is None:
-            failed.add(info.installation_id)
-            continue
-        selected[info.installation_id] = names
     return SelectionInventory(selected, failed, max(delays, default=None))
+
+
+def _classify(
+    repository: str,
+    info: InstallationInfo | None,
+    selected_repos: dict[int, set[str]],
+) -> RepositoryAccess:
+    """Decide installation and access status for one workspace repository.
+
+    Returns
+    -------
+    RepositoryAccess
+        Installation ID (if linked) and normalized access status token.
+    """
+    if info is None:
+        return RepositoryAccess(None, "not_installed")
+    if info.is_suspended:
+        return RepositoryAccess(info.installation_id, "suspended")
+    if info.repository_selection == "selected":
+        allowed = selected_repos.get(info.installation_id, set())
+        if repository not in allowed:
+            return RepositoryAccess(None, "not_installed")
+    return RepositoryAccess(info.installation_id, "accessible")

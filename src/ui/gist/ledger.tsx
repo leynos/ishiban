@@ -2,7 +2,8 @@
 import {mark, type Heatmap} from './use-heatmap';
 import {TaskMenu, TaskMenuButton} from './task-actions';
 import {PhrasingTable, SemanticTable} from './entry-table';
-import type {Anchor, Data, Detail, Entry, Index, Link, Phase, Status, Step, Task} from './model';
+import type {Anchor, Data, Detail, Entry, Phase, Step, Task} from './format';
+import type {Index, Link, Status} from './model';
 import {type Filters, isPhaseShown, visibleSteps} from './search-text';
 
 export interface Controls {

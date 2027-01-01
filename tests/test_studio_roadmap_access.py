@@ -13,7 +13,8 @@ from studio_support import linked_reader, studio_service
 from ishiban.repository_access import RepositoryStatus
 from ishiban.studio_lody import SyncOutcome
 from ishiban.studio_responses import ReadableRepositories, inventory_evidence
-from ishiban.studio_roadmap import RoadmapRead, Roadmaps
+from ishiban.studio_roadmap import RoadmapRefresher
+from ishiban.studio_roadmap_results import RoadmapRead
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
@@ -110,12 +111,13 @@ async def test_damaged_cache_reaches_the_rebuild(
 ) -> None:
     """The reader reports damage to its caller, which replaces the cache."""
     service = studio_service(tmp_path / "cache", linked_reader("leynos/ishiban"))
-    reader = Roadmaps("w", service.cache, support.ScriptedExporter())
+    reader = support.roadmap_refresher(service.cache)
     try:
         await service.initialize()
         with (
             mock.patch(
-                "ishiban.studio_roadmap.SharedPublications.lookup", side_effect=damage
+                "ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup",
+                side_effect=damage,
             ),
             pytest.raises(sa_exc.DatabaseError),
         ):
@@ -137,7 +139,7 @@ async def test_service_retries_roadmap_after_damage(
         await service.initialize()
         engine = service.cache.engine
         with mock.patch.object(
-            Roadmaps, "refresh", side_effect=[damage, expected]
+            RoadmapRefresher, "refresh", side_effect=[damage, expected]
         ) as refresh:
             result = await service.get_roadmap("leynos/ishiban", refresh=True)
         assert result is expected, "Return the retry result."

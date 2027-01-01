@@ -1,20 +1,18 @@
 """Workspace-local roadmap reads for the copy-only Studio page.
 
-``Roadmaps.recent`` answers from the shared cache without a GitHub request.
-``Roadmaps.refresh`` asks GitHub for the commit behind a branch or release, then lets
-``roadmap_resolution`` reuse or rebuild the stored export. Both return a
+``CachedRoadmaps.recent`` answers from the shared cache without a GitHub request.
+``RoadmapRefresher.refresh`` asks GitHub for the commit behind a branch or release,
+then lets ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. The collector
-calls ``Roadmaps.collect`` to keep the shared cache warm.
-The same reader owns reuse, locking, logging and
-the deadline for discovering documents at the verified commit. It maps a
-failed listing to ListingState.FAILED so the roadmap remains readable. Both
-cached and refreshed browser documents use the same filename policy.
-``studio_roadmap_github`` reads GitHub and
-``studio_roadmap_results`` shapes the outcome.
+calls ``RoadmapRefresher.collect`` to keep the shared cache warm. This module
+bounds document discovery and maps listing failures to retryable results.
+The cached reader applies the same filename policy to both fresh and stored
+sources when shaping the browser response. It receives its adapters from
+``studio_config.compose_roadmaps``, and ``studio_roadmap_results`` shapes the
+outcome.
 """
 
 import asyncio
-import functools
 import logging
 import typing as typ
 
@@ -31,8 +29,6 @@ from ishiban.roadmap_resolution import (
     RoadmapRevision,
 )
 from ishiban.storage.remote_cache import is_cache_damage
-from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_roadmap_github import GitHubRoadmaps
 from ishiban.studio_roadmap_results import (
     RoadmapRead,
     browser_document,
@@ -43,13 +39,10 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.roadmap_exporter import RoadmapExporter
-    from ishiban.roadmap_resolution import RoadmapKey
-    from ishiban.storage.remote_cache import RemoteCacheStore
+    from ishiban.roadmap_resolution import ExporterIdentity, Publications, RoadmapKey
     from ishiban.storage.remote_cache_privacy import RoadmapCopy
 
 LOGGER = logging.getLogger(__name__)
-LISTING_SECONDS = 5.0
 
 _READ_ERRORS = (
     GitHubAppError,
@@ -62,9 +55,14 @@ _READ_ERRORS = (
 
 
 async def list_documents(
-    github: GitHubRoadmaps, key: RoadmapKey, *, deadline_seconds: float
+    read: cabc.Callable[[RoadmapKey], cabc.Awaitable[tuple[str, ...]]],
+    key: RoadmapKey,
+    *,
+    deadline_seconds: float,
 ) -> tuple[str, ...] | typ.Literal[ListingState.FAILED]:
     """Keep a failed document listing from failing its roadmap.
+
+    ``read`` is ``GitHubRoadmaps.documents`` in production.
 
     Returns
     -------
@@ -74,7 +72,7 @@ async def list_documents(
     """
     try:
         async with asyncio.timeout(deadline_seconds):
-            names = await github.documents(key)
+            names = await read(key)
     except _READ_ERRORS as error:
         if is_cache_damage(error):
             raise
@@ -100,27 +98,24 @@ async def or_unavailable(read: cabc.Awaitable[RoadmapRead]) -> RoadmapRead:
         return _unavailable(error)
 
 
-class Roadmaps:
-    """Read linked roadmaps through the cache that the collector also fills."""
+class CachedRoadmaps:
+    """Answer from the cache that the collector also fills, without GitHub."""
 
     def __init__(
         self,
         workspace: str,
-        store: RemoteCacheStore,
-        exporter: RoadmapExporter,
-        *,
-        clock: cabc.Callable[[], str] | None = None,
+        identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]],
+        begin_read: cabc.Callable[[str], RoadmapCopy],
+        publications: cabc.Callable[[RoadmapRevision], Publications],
     ) -> None:
-        """Bind the shared cache and exporter for this workspace.
+        """Bind the exporter's identity and the shared cache for this workspace.
 
-        ``clock`` returns the ISO 8601 UTC time at which each check starts. It
-        defaults to the cache's own clock.
+        ``publications`` returns the stored exports of one revision.
         """
         self._workspace = workspace
-        self._store = store
-        self._exporter = exporter
-        self._clock = clock or store.clock.now_iso
-        self._lock = asyncio.Lock()
+        self.begin_read = begin_read
+        self._identify = identify
+        self._publications = publications
 
     async def recent(
         self, repository: str, revision: RoadmapRevision
@@ -139,9 +134,9 @@ class Roadmaps:
         """
         if not revision.is_answered_by_commit:
             return None
-        pending = self._store.roadmap_access.begin_roadmap_read(repository)
+        pending = self.begin_read(repository)
         try:
-            exporter = await self._exporter.identity()
+            exporter = await self._identify()
             digest = None if exporter is None else exporter.sha256
             cached = await self._publications(revision).recent(
                 repository, digest, RECHECK_SECONDS
@@ -155,81 +150,9 @@ class Roadmaps:
         if cached is None:
             return None
         resolved = Resolution(cached.source, "cached", ref=cached.ref)
-        return self._read(repository, revision, resolved)
+        return self.describe(repository, revision, resolved)
 
-    async def refresh(
-        self,
-        transport: GitHubAppTransport,
-        repository: str,
-        *,
-        is_forced: bool,
-        revision: RoadmapRevision,
-    ) -> RoadmapRead:
-        """Check GitHub for a new commit, for example after selecting a/b.
-
-        ``is_forced`` skips the fifteen-minute reuse, not the commit-keyed one:
-        an unchanged commit and binary still reuse the stored export. An
-        unforced call reuses a copy that a concurrent refresh has just made.
-        Each revision keeps its own copy, so a release cannot answer for
-        ``main``.
-
-        Returns
-        -------
-        RoadmapRead
-            The document, a confirmed absence, or an unavailable source. A
-            damaged cache raises instead, so that the caller can rebuild it.
-        """
-        pending = self._store.roadmap_access.begin_roadmap_read(repository)
-        async with self._lock:
-            if pending.is_revoked:
-                return RoadmapRead("unavailable")
-            recent = None if is_forced else await self.recent(repository, revision)
-            if recent is not None:
-                return recent
-            try:
-                resolved = await self._ports(transport, revision, pending).refresh(
-                    repository
-                )
-            except _READ_ERRORS as error:
-                if is_cache_damage(error):
-                    raise
-                return _unavailable(error, revision)
-        if pending.is_revoked:
-            return RoadmapRead("unavailable")
-        return self._read(repository, revision, resolved)
-
-    async def collect(self, transport: GitHubAppTransport, repository: str) -> bool:
-        """Check the default branch for the collector, even if a copy is recent.
-
-        A failed read raises, so the collector can log it and keep its cursor.
-
-        Returns
-        -------
-        bool
-            False for an export that a retry could improve.
-        """
-        pending = self._store.roadmap_access.begin_roadmap_read(repository)
-        async with self._lock:
-            if pending.is_revoked:
-                return False
-            resolved = await self._ports(
-                transport, RoadmapRevision.HEAD, pending
-            ).refresh(repository)
-        return resolved.is_final and not pending.is_revoked
-
-    def _publications(
-        self, revision: RoadmapRevision, pending: RoadmapCopy | None = None
-    ) -> SharedPublications:
-        """Bind the shared rows of one revision to a check starting now.
-
-        Returns
-        -------
-        SharedPublications
-            Storage that cannot overwrite the result of a later check.
-        """
-        return SharedPublications(self._store, self._clock(), revision, pending)
-
-    def _read(
+    def describe(
         self, repository: str, revision: RoadmapRevision, resolved: Resolution
     ) -> RoadmapRead:
         """Describe one resolution to the browser.
@@ -262,34 +185,104 @@ class Roadmaps:
             )
         return RoadmapRead("found", document)
 
-    def _ports(
+
+class RoadmapRefresher:
+    """Check GitHub for one worker, one repository at a time."""
+
+    def __init__(
+        self,
+        cached: CachedRoadmaps,
+        ports: cabc.Callable[
+            [GitHubAppTransport, RoadmapRevision, RoadmapCopy], ResolutionPorts
+        ],
+    ) -> None:
+        """Bind the cache query and the adapters of each check.
+
+        ``ports`` binds a transport and a revision to a check that starts when
+        it is called, so a slow check cannot overwrite the result of a later
+        one.
+        """
+        self.cached = cached
+        self._ports = ports
+        self._lock = asyncio.Lock()
+
+    async def refresh(
         self,
         transport: GitHubAppTransport,
+        repository: str,
+        *,
+        is_forced: bool,
         revision: RoadmapRevision,
-        pending: RoadmapCopy,
-    ) -> ResolutionPorts:
-        """Bind the resolution policy to this worker's adapters.
+    ) -> RoadmapRead:
+        """Check GitHub for a new commit, for example after selecting a/b.
+
+        ``is_forced`` skips the fifteen-minute reuse, not the commit-keyed one:
+        an unchanged commit and binary still reuse the stored export. An
+        unforced call reuses a copy that a concurrent refresh has just made.
+        Each revision keeps its own copy, so a release cannot answer for
+        ``main``.
 
         Returns
         -------
-        ResolutionPorts
-            GitHub, SQLite and exporter operations for one read.
+        RoadmapRead
+            The document, a confirmed absence, or an unavailable source. A
+            damaged cache raises instead, so that the caller can rebuild it.
         """
-        github = GitHubRoadmaps(transport, self._store)
-        return ResolutionPorts(
-            ref=functools.partial(github.ref, revision),
-            text=github.text,
-            identify=self._exporter.identity,
-            render=functools.partial(
-                self._exporter.export, directory=self._store.cache_directory / "tmp"
-            ),
-            publications=self._publications(revision, pending),
-            discover=functools.partial(
-                list_documents, github, deadline_seconds=LISTING_SECONDS
+        pending = self.cached.begin_read(repository)
+        async with self._lock:
+            if pending.is_revoked:
+                return RoadmapRead("unavailable")
+            recent = (
+                None if is_forced else await self.cached.recent(repository, revision)
             )
-            if revision is RoadmapRevision.HEAD
-            else None,
-        )
+            if recent is not None:
+                return recent
+            return await self._resolve(transport, repository, revision, pending)
+
+    async def _resolve(
+        self,
+        transport: GitHubAppTransport,
+        repository: str,
+        revision: RoadmapRevision,
+        pending: RoadmapCopy,
+    ) -> RoadmapRead:
+        """Resolve a cache miss under the worker lock and recheck access.
+
+        Returns
+        -------
+        RoadmapRead
+            For example, a purge during download makes the result unavailable.
+        """
+        try:
+            resolved = await self._ports(transport, revision, pending).refresh(
+                repository
+            )
+        except _READ_ERRORS as error:
+            if is_cache_damage(error):
+                raise
+            return _unavailable(error, revision)
+        if pending.is_revoked:
+            return RoadmapRead("unavailable")
+        return self.cached.describe(repository, revision, resolved)
+
+    async def collect(self, transport: GitHubAppTransport, repository: str) -> bool:
+        """Check the default branch for the collector, even if a copy is recent.
+
+        A failed read raises, so the collector can log it and keep its cursor.
+
+        Returns
+        -------
+        bool
+            False for an export that a retry could improve.
+        """
+        pending = self.cached.begin_read(repository)
+        async with self._lock:
+            if pending.is_revoked:
+                return False
+            resolved = await self._ports(
+                transport, RoadmapRevision.HEAD, pending
+            ).refresh(repository)
+        return resolved.is_final and not pending.is_revoked
 
 
 def _unavailable(

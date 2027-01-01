@@ -746,6 +746,14 @@ as the fixed `deadline` category.
 [PR #180](https://github.com/leynos/ishiban/pull/180) proposes counters.
 [Issue #15][issue-15] tracks timing and trace ownership.
 
+### 2026-12-24: Owner of the malformed export warning
+
+[ADR 0021](adr-0021-studio-dependency-boundaries.md) moves response formatting
+out of the cache reader. `ishiban.studio_payloads` now logs
+`Roadmap summary unavailable category=malformed_export`. Before the split,
+`ishiban.studio_github_readers` logged the same warning. The message and its
+meaning are unchanged.
+
 ### 2026-12-25: Event log reads
 
 `ishiban.event_log_api` reports a change in whether the index can be read, and
@@ -773,8 +781,8 @@ The record names no phase, step or table.
 
 ### 2026-12-27: Roadmap summary diagnostics
 
-When the repository reader cannot decode a non-empty stored export,
-`ishiban.studio_github_readers` logs the warning
+When the response formatter cannot decode a non-empty stored export,
+`ishiban.studio_payloads` logs the warning
 `Roadmap summary unavailable category=malformed_export`. The picker keeps the
 fallback label for that repository and omits its totals, ready tasks, and
 graph. The warning contains neither the repository name nor the export.

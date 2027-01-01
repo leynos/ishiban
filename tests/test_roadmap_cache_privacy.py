@@ -22,14 +22,13 @@ from ishiban.storage.remote_cache_privacy import RoadmapAccess
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
-from ishiban.studio_roadmap import Roadmaps
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
-    from ishiban.studio_roadmap import RoadmapRead
+    from ishiban.studio_roadmap_results import RoadmapRead
 
 _WS = "ws-1"
 _API = "https://api.github.com"
@@ -182,7 +181,7 @@ async def test_restored_access_requires_a_fresh_roadmap(
 ) -> None:
     """Reinstating the App must not revive a private copy from an earlier grant."""
     name = "leynos/secret"
-    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    reader = support.roadmap_refresher(seeded, workspace=_WS)
     github = support.scripted_github(
         support.head_frame(name=name),
         support.release_frame("v1", support.SECOND_COMMIT, name=name),
@@ -193,13 +192,17 @@ async def test_restored_access_requires_a_fresh_roadmap(
     )
     for revision in _REVISIONS:
         await reader.refresh(github, name, is_forced=False, revision=revision)
-    assert await reader.recent(name, RoadmapRevision.HEAD) is not None, "Warm HEAD."
+    assert await reader.cached.recent(name, RoadmapRevision.HEAD) is not None, (
+        "Warm HEAD."
+    )
     # Release tags can move, so only the stored row witnesses a warm release.
     assert _rows(name) <= await _cached(seeded), "Persist both private copies."
     await _sync_access(seeded, installed=False)
     await _sync_access(seeded, installed=True)
     for revision in _REVISIONS:
-        assert await reader.recent(name, revision) is None, "Retire the previous grant."
+        assert await reader.cached.recent(name, revision) is None, (
+            "Retire the previous grant."
+        )
     assert _rows(name).isdisjoint(await _cached(seeded)), "Purge both revisions."
     current = await reader.refresh(
         github, name, is_forced=False, revision=RoadmapRevision.HEAD
@@ -215,7 +218,7 @@ async def test_read_cannot_outlive_its_access(
 ) -> None:
     """Revoke and restore access after the selected text has already been read."""
     name = "leynos/secret"
-    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    reader = support.roadmap_refresher(seeded, workspace=_WS)
     commit = support.FIRST_COMMIT if is_hit else support.SECOND_COMMIT
     github = support.scripted_github(
         support.release_frame("v1", commit, name=name)
@@ -244,7 +247,7 @@ async def test_read_cannot_outlive_its_access(
     with mock.patch.object(SharedPublications, "lookup", interrupted):
         result = await reader.refresh(github, name, is_forced=True, revision=revision)
     assert _rows(name).isdisjoint(await _cached(seeded)), "Do not republish."
-    assert await reader.recent(name, revision) is None, (
+    assert await reader.cached.recent(name, revision) is None, (
         "Retire every copy from the old grant."
     )
     assert result.status == "unavailable", "Do not deliver the old response."
@@ -255,7 +258,7 @@ async def test_purge_excludes_reads_during_the_transaction(
     seeded: RemoteCacheStore,
 ) -> None:
     """A lookup begun before commit could still see the previous snapshot."""
-    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    reader = support.roadmap_refresher(seeded, workspace=_WS)
     github = support.scripted_github(support.head_frame(name="leynos/secret"))
     async with contextlib.AsyncExitStack() as stack:
         seeded.roadmap_access.purging(stack, "leynos/secret")
@@ -288,7 +291,7 @@ async def test_read_during_disposal_cannot_restore_the_old_snapshot(
 ) -> None:
     """A read can resume after access checks while the old engine is closing."""
     name = "leynos/secret"
-    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    reader = support.roadmap_refresher(seeded, workspace=_WS)
     github = support.scripted_github(support.head_frame(name=name))
     close = seeded.close
     replies: list[RoadmapRead] = []
@@ -306,7 +309,7 @@ async def test_read_during_disposal_cannot_restore_the_old_snapshot(
         await seeded.discard()
     await seeded.initialize()
     assert replies[0].status == "unavailable", "Do not expose the old snapshot."
-    assert await reader.recent(name, RoadmapRevision.HEAD) is None, (
+    assert await reader.cached.recent(name, RoadmapRevision.HEAD) is None, (
         "Recovery must not reuse the old text."
     )
     await support.link_repository(seeded, name)
@@ -325,7 +328,7 @@ async def test_read_during_disposal_cannot_restore_the_old_snapshot(
 async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> None:
     """A lookup that already read the row cannot publish after replacement."""
     name = "leynos/secret"
-    reader = Roadmaps(_WS, seeded, support.ScriptedExporter())
+    reader = support.roadmap_refresher(seeded, workspace=_WS)
     github = support.scripted_github(support.head_frame(name=name))
     lookup = SharedPublications.lookup
 
@@ -349,7 +352,7 @@ async def test_reset_retires_an_inflight_lookup(seeded: RemoteCacheStore) -> Non
             github, name, is_forced=False, revision=RoadmapRevision.HEAD
         )
     assert result.status == "unavailable", "An older engine cannot supply a reply."
-    assert await reader.recent(name, RoadmapRevision.HEAD) is None, (
+    assert await reader.cached.recent(name, RoadmapRevision.HEAD) is None, (
         "Do not retain the discarded snapshot."
     )
 

@@ -11,19 +11,17 @@ This page locates the proof of concept's runtime components and verification.
   `studio_config.py` defines `StudioServiceConfig`, the service's injected
   dependencies.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
-  catalogues. `ishiban/studio_lody_rows.py` defines typed catalogue rows and
-  repository links. `ishiban/studio_lody_sync.py` records refresh outcomes and
-  retry times.
-- `ishiban/studio_github.py`, `studio_github_readers.py`,
-  `studio_github_responses.py` and `issue_prompt.py` reconcile GitHub access,
-  issues and extracted plans. `ishiban/studio_github_selection.py` bounds
-  pagination for selected repositories. `ishiban/studio_github_detail.py` reads
-  cached issue text, comments and prompts.
-- `ishiban/storage/remote_cache_schema.py` defines the disposable cache's
-  schema version and SQLite `STRICT` tables.
+  catalogues. `studio_github_selection.py` decides access and
+  `studio_github.py` coordinates reconciliation. `studio_github_readers.py`
+  decodes GraphQL into `IssueFacts` and `CommentFacts`.
+  `studio_github_responses.py` assembles responses and `issue_prompt.py`
+  extracts plans. `github_facts.py` defines the values that they exchange with
+  the cache, and `studio_payloads.py` formats cached records for the browser.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries. Issue
-  upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
+  upserts live in `remote_cache_issue_queries.py` and issue reads in
+  `remote_cache_issue_reads.py`; repository access and quota live in
+  `remote_cache_repositories.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time; `remote_cache_watermarks.py` writes a sync
   watermark in the transaction of the rows that it describes, and
@@ -40,19 +38,20 @@ This page locates the proof of concept's runtime components and verification.
   `studio_roadmap.py` serves linked documents to the API and the collector.
   `studio_github_directory.py` shares directory queries with the ExecPlan
   reader. `roadmap_document_policy.py` selects default document paths.
-  `studio_roadmap_github.py` reads them from GitHub and
-  `studio_roadmap_results.py` describes the outcome for the browser and the log.
-  `studio_execplan.py` finds the execution plan for one roadmap task, and
-  `roadmap_plans.py` decides which branches and files identify it.
-  `roadmap_summary.py` judges progress and readiness, and `roadmap_picker.py`
-  translates stored exports for it and for the browser. `repository_access.py`
-  decides what an incomplete discovery still proves, and
+  `studio_roadmap_reads.py` reads them from GitHub, `studio_roadmap_github.py`
+  decodes the replies and `studio_roadmap_results.py` describes the outcome for
+  the browser and the log. `studio_execplan.py` finds the execution plan for
+  one roadmap task, and `roadmap_plans.py` decides which branches and files
+  identify it. `roadmap_summary.py` judges progress and readiness, and
+  `roadmap_picker.py` translates stored exports for it and for the browser.
+  `repository_access.py` decides what an incomplete discovery still proves, and
   `studio_github_binding.py` owns or borrows the GitHub client. `collect` and
   `serve` share the flags in `cli_directories.py`. `roadmap_resolution.py`
   decides when a stored export can be reused, `roadmap_exporter.py` defines the
   exporter port and runs `mapsplice`, and `storage/remote_cache_roadmaps.py`
-  stores the result. `src/ui/gist/` owns the version 2 schema, progress
-  calculations, phase catalogue, structured ledger, graph and anchor inspector.
+  stores the result. `src/ui/gist/` owns the export schema in `format.ts`, the
+  Demo samples in `samples.ts`, progress calculations in `model.ts`, and the
+  phase catalogue, structured ledger, graph and anchor inspector.
 - `ishiban/collector_log.py` runs the event log indexer. `event_log.py`
   classifies journal transitions, `log_wording.py` words them,
   `storage/event_log.py` writes the SQLite sidecar,

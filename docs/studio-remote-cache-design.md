@@ -1549,17 +1549,17 @@ policy for cached and fresh results without coupling the collector to local
 project settings.
 
 `roadmap_resolution.py` holds the refresh policy and calls GitHub, SQLite and
-the exporter through ports. `Roadmaps.recent` answers from the shared cache
-without a GitHub request, and `Roadmaps.refresh` performs the check. Both
-return a `RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. The
-collector calls `Roadmaps.collect`. If the commit and exporter do not match a
-stored result, the check retires the previous row before fetching the blob.
-Even if the download times out, the next read must check GitHub again. An empty
-repository also retires the row. Its text, commit and digest become empty, and
-the time of the check stays. An older document therefore cannot return after a
-newer one was served, even when an older check finishes last. The picker treats
-a retired row as if none were stored. A missing `mapsplice` is not an outage:
-the read succeeds with Markdown and no export.
+the exporter through ports. `CachedRoadmaps.recent` answers from the shared
+cache without a GitHub request, and `RoadmapRefresher.refresh` performs the
+check. Both return a `RoadmapRead`, which `studio_api.py` maps to 200, 404 or
+503. The collector calls `RoadmapRefresher.collect`. If the commit and exporter
+do not match a stored result, the check retires the previous row before
+fetching the blob. Even if the download times out, the next read must check
+GitHub again. An empty repository also retires the row. Its text, commit and
+digest become empty, and the time of the check stays. An older document
+therefore cannot return after a newer one was served, even when an older check
+finishes last. The picker treats a retired row as if none were stored. A missing
+`mapsplice` is not an outage: the read succeeds with Markdown and no export.
 
 The earlier schema listing, diagram and bounds table predate this addition. The
 strict `roadmap_exports` table in `ishiban/storage/remote_cache_schema.py` uses
@@ -1573,9 +1573,8 @@ growth under repository churn. Scans of more than 64 repositories can require
 repeat downloads after eviction.
 
 The read-through exception in ADR 0009 covers roadmap reads. A first visit can
-populate disposable state without a separate refresh. Separate query and
-command types for roadmap reads, along with the adapter wiring, are deferred to
-[PR #176](https://github.com/leynos/ishiban/pull/176).
+populate disposable state without a separate refresh. `compose_roadmaps` in
+`studio_config.py` binds the cached query and refresh command to their adapters.
 
 Rows for private repositories follow the same access rules as cached issues. A
 change of App ID deletes every private row, and an installation sync that no
