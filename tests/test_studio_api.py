@@ -2,12 +2,14 @@
 
 import asyncio
 import functools
+import pathlib
 import typing as typ
 from unittest import mock
 
 import httpx2
+import msgspec
 import pytest
-from falcon import testing
+from falcon import asgi, testing
 from studio_support import (
     app_transport,
     linked_reader,
@@ -19,12 +21,12 @@ from test_github_pr_support import make_installation_payload
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
+from ishiban.studio_api import mount_studio
 from ishiban.studio_lody import StudioLodyReader
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
     from cmd_mox import CmdMox
 
@@ -270,3 +272,38 @@ def test_positional_cache_directory(tmp_path: pathlib.Path) -> None:
     config = AppConfig(None, None, None, None, tmp_path)
     assert config.cache_directory == tmp_path, "Keep the fifth positional argument."
     assert config.config_directory is None, "Use the default configuration root."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_uneven", [False, True], ids=["table", "uneven"])
+async def test_roadmap_route_validates_tables(
+    tmp_path: pathlib.Path,
+    cmd_mox: CmdMox,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    is_uneven: bool,
+) -> None:
+    """Keep the Markdown even when a malformed table rules out the export."""
+    fixture = pathlib.Path(__file__).parent / "fixtures" / "mapsplice-export-v3.json"
+    payload = msgspec.json.decode(fixture.read_bytes())
+    if is_uneven:
+        payload["phases"][0]["entries"][1]["table"]["rows"][0].pop()
+    stub_lody_catalogues(cmd_mox)
+    cmd_mox.stub("mapsplice").returns(stdout=msgspec.json.encode(payload).decode())
+    service = studio_service(tmp_path / "cache", StudioLodyReader())
+    app = asgi.App()
+    mount_studio(app, service)
+    await service.initialize()
+    try:
+        async with testing.ASGIConductor(app) as client:
+            await client.get("/api/v1/studio/repositories")
+            response = await client.get("/api/v1/studio/roadmap?repo=leynos/ishiban")
+    finally:
+        await service.close()
+    assert response.status_code == 200, "Always serve the linked source."
+    assert response.json["markdown"] == "- [ ] 1.2.3 Ship", "Keep the fallback."
+    assert response.json["export"] == (None if is_uneven else payload), (
+        "Only a complete rectangular export may reach the viewer."
+    )
+    if is_uneven:
+        assert "category=table_width" in caplog.text, "Explain the rejected table."

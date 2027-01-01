@@ -39,6 +39,17 @@ function Linked({link}: {link: Link}) {
     </div>
   );
 }
+/** List an anchor's entries, then any content written after a phase's steps or a step's tasks. */
+function Notes({node}: {node: Anchor}) {
+  const notes = 'trailing' in node ? [...node.entries, ...node.trailing] : node.entries;
+  if (notes.length === 0) return null;
+  return (
+    <div className="insp-section">
+      <h3 className="eyebrow">Structured entries</h3>
+      <Entries entries={notes} isBlock />
+    </div>
+  );
+}
 /** Keep the CLI snippet copy-only. */
 function Helper({node, path}: {node: Anchor; path: string}) {
   const command = `mapsplice complete ${path} ${node.number}`;
@@ -81,12 +92,7 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
             </a>
           )}
         </div>
-        {node.entries.length > 0 && (
-          <div className="insp-section">
-            <h3 className="eyebrow">Structured entries</h3>
-            <Entries entries={node.entries} />
-          </div>
-        )}
+        <Notes node={node} />
         <Dependencies label="Upstream requires" anchors={node.requires} controls={controls} />
         <Dependencies label="Downstream blocks" anchors={downstream.map((n) => n.number)} controls={controls} />
         {link && <Linked link={link} />}

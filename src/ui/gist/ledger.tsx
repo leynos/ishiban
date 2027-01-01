@@ -1,14 +1,12 @@
 /** @file Render the nested phase, step, task and detail ledger. */
-import type {Anchor, Data, Detail, Filter, Index, Phase, Status, Step, Task} from './model';
+import {PhrasingTable, SemanticTable} from './entry-table';
+import type {Anchor, Data, Detail, Entry, Index, Phase, Status, Step, Task} from './model';
+import {type Filters, isPhaseShown, visibleSteps} from './search-text';
 
 export interface Controls {
   index: Index;
   selected: string;
   jump: (anchor: string) => void;
-}
-interface Filters {
-  query: string;
-  filter: Filter;
 }
 const tags = {
   done: ['', 'Done'],
@@ -27,20 +25,24 @@ export function Badge({status}: {status: Status}) {
 }
 /**
  * Keep nested structured notes with their parent hypothesis or success criterion.
- * @param entries Labelled notes and prose from Mapsplice.
+ * @param entries Labelled notes, prose and tables from Mapsplice.
+ * @param isBlock Whether the list sits outside a button and may use block elements.
  * @returns A nested note list.
  */
-export function Entries({entries}: {entries: Anchor['entries']}) {
+export function Entries({entries, isBlock = false}: {entries: readonly Entry[]; isBlock?: boolean}) {
+  const Box = isBlock ? 'div' : 'span';
+  const Table = isBlock ? SemanticTable : PhrasingTable;
   return (
-    <span className="entry-grid">
+    <Box className="entry-grid">
       {entries.map((entry, i) => (
-        <span className="entry-line" key={`${i}-${entry.value}`}>
+        <Box className="entry-line" key={`${i}-${entry.value}`}>
           {entry.key && <strong>{entry.key}</strong>}
           {entry.value}
-          {entry.entries.length > 0 && <Entries entries={entry.entries} />}
-        </span>
+          {entry.table && <Table table={entry.table} />}
+          {entry.entries.length > 0 && <Entries entries={entry.entries} isBlock={isBlock} />}
+        </Box>
       ))}
-    </span>
+    </Box>
   );
 }
 /** Render one immutable source checkbox as its visible text marker. */
@@ -75,7 +77,7 @@ function Details({items, controls}: {items: readonly Detail[]; controls: Control
                 {item.title}
               </button>
             )}
-            {item.entries.length > 0 && <Entries entries={item.entries} />}
+            {item.entries.length > 0 && <Entries entries={item.entries} isBlock />}
             <Requirements node={item} controls={controls} />
             <Details items={item.details} controls={controls} />
           </li>
@@ -129,24 +131,14 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
     </div>
   );
 }
-/** Include the parent headings in search so a section match retains its tasks. */
-function matches(task: Task, {step, phase}: {step: Step; phase: Phase}, index: Index, {filter, query}: Filters) {
-  if (filter !== 'all' && filter !== index.status(task)) return false;
-  if (!query) return true;
-  const source = [
-    phase.title,
-    step.title,
-    step.question,
-    task.number,
-    task.title,
-    ...phase.entries,
-    ...phase.trailing,
-    ...step.entries,
-    ...step.trailing,
-    ...task.entries,
-    ...task.details
-  ];
-  return JSON.stringify(source).toLowerCase().includes(query.toLowerCase());
+/** Show content written after a step's tasks or a phase's steps, such as deferred scope. */
+function Trailing({entries}: {entries: readonly Entry[]}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="entry-trailing">
+      <Entries entries={entries} isBlock />
+    </div>
+  );
 }
 /** Render all visible tasks with their original step total. */
 function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[]; controls: Controls}) {
@@ -173,17 +165,15 @@ function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[];
       {tasks.map((task) => (
         <Row key={task.number} {...{task, controls}} />
       ))}
-      {step.trailing.length > 0 && <Entries entries={step.trailing} />}
+      <Trailing entries={step.trailing} />
     </section>
   );
 }
-/** Keep introductory and concluding notes around the matching steps. */
+/** Keep phase notes around matching steps, including phases with notes alone. */
 function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Controls; filters: Filters}) {
   const {done, total} = controls.index.counts(phase.number);
-  const steps = phase.steps
-    .map((step) => ({step, tasks: step.tasks.filter((t) => matches(t, {step, phase}, controls.index, filters))}))
-    .filter((s) => s.tasks.length);
-  if (steps.length === 0) return null;
+  const steps = visibleSteps(phase, controls.index, filters);
+  if (!isPhaseShown(phase, steps, filters)) return null;
   return (
     <section className="phase-card" id={`anchor-${phase.number}`}>
       <button
@@ -205,7 +195,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
       {steps.map(({step, tasks}) => (
         <StepBlock key={step.number} {...{step, tasks, controls}} />
       ))}
-      {phase.trailing.length > 0 && <Entries entries={phase.trailing} />}
+      <Trailing entries={phase.trailing} />
     </section>
   );
 }

@@ -650,6 +650,15 @@ Each carries pseudonymous workspace and session tags. Fixed counters record
 cache decisions, stale selections and limited turn lookups. Message text, turn
 IDs and session IDs stay out of every record.
 
+### 2026-12-25: Uneven roadmap tables
+
+`Roadmap export rejected category=<c> outcome=<o> exit_code=<code|None>`
+(`ishiban.roadmap_exporter`) gains the category `table_width`. It means that a
+table row in the export has a different number of cells from its header. The
+outcome is always `final`, because the same binary writes the same table again.
+The browser refuses such an export and cannot report why, so the worker does.
+The record names no phase, step or table.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.
