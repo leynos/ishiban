@@ -24,7 +24,8 @@ class Tally(msgspec.Struct):
 
     ``starts`` can exceed the outcomes while a command runs, or after a process
     ends without recording one. ``reused`` counts answers from Ishiban's own
-    caches, which start no command.
+    caches. They start no online command. A reused ``session.list`` can still run
+    Lody's offline listing, which moves no data.
     """
 
     starts: int = 0

@@ -59,8 +59,12 @@ class Admission:
     jitter: cabc.Callable[[], float] = _jitter
     reused: collections.Counter[str] = dc.field(default_factory=collections.Counter)
 
-    def _locked[T](self, change: cabc.Callable[[Budget], T]) -> T:
+    def _locked[T](
+        self, change: cabc.Callable[[Budget], T], *, is_saved: bool = True
+    ) -> T:
         """Serialize a bounded state change and atomically publish it.
+
+        Without ``is_saved`` the change is discarded after its result is read.
 
         Returns
         -------
@@ -88,7 +92,7 @@ class Admission:
             before = msgspec.json.encode(state)
             value = change(state)
             encoded = msgspec.json.encode(state)
-            if before != encoded:
+            if is_saved and before != encoded:
                 temporary = path.with_suffix(".pending")
                 temporary.write_bytes(encoded)
                 temporary.replace(path)
@@ -107,8 +111,48 @@ class Admission:
         DeferredError
             When a safe shared decision cannot be made.
         """
-        reused = dict(self.reused)
+        reused = collections.Counter(self.reused)
         self.reused.clear()
+        try:
+            return await self._transact(reused, change, is_saved=True)
+        except DeferredError:
+            self.reused.update(reused)
+            raise
+
+    async def inspect[T](self, view: cabc.Callable[[Budget], T]) -> T:
+        """Read the shared state without writing it.
+
+        Cache hits that this process still holds appear in the view. They stay
+        pending for the next ``apply``.
+
+        Returns
+        -------
+        T
+            For example, a report for an operator.
+        """
+        return await self._transact(
+            collections.Counter(self.reused), view, is_saved=False
+        )
+
+    async def _transact[T](
+        self,
+        reused: collections.Counter[str],
+        change: cabc.Callable[[Budget], T],
+        *,
+        is_saved: bool,
+    ) -> T:
+        """Add cache hits to the state, then run one step outside the loop.
+
+        Returns
+        -------
+        T
+            The result of the step.
+
+        Raises
+        ------
+        DeferredError
+            When the shared file cannot be read or written.
+        """
 
         def counted(state: Budget) -> T:
             """Record earlier cache hits with this change.
@@ -123,9 +167,10 @@ class Admission:
             return change(state)
 
         try:
-            return await asyncio.to_thread(lambda: self._locked(counted))
+            return await asyncio.to_thread(
+                lambda: self._locked(counted, is_saved=is_saved)
+            )
         except OSError, msgspec.DecodeError:
-            self.reused.update(reused)
             message = "Lody admission state unavailable."
             raise DeferredError(message) from None
 

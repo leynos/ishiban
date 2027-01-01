@@ -62,7 +62,7 @@ async def read_usage(_args: Frame) -> Frame:
     if admission is None:
         raise ToolError(503, _UNAVAILABLE)
     try:
-        return await admission.apply(_report)
+        return await admission.inspect(_report)
     except DeferredError:
         raise ToolError(503, _UNAVAILABLE) from None
 

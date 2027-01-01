@@ -106,12 +106,14 @@ def _run(workload: Workload, reports: pathlib.Path) -> tuple[bool, float]:
     """
     began = time.monotonic()
     is_finished = False
-    with _started(workload, reports) as process:
-        with contextlib.suppress(subprocess.TimeoutExpired):
-            process.wait(workload.seconds)
-            is_finished = True
-        elapsed = time.monotonic() - began
-    return is_finished, elapsed
+    with (
+        _started(workload, reports) as process,
+        contextlib.suppress(subprocess.TimeoutExpired),
+    ):
+        process.wait(workload.seconds)
+        is_finished = True
+    # The probe counts until the workload has stopped, so time that as well.
+    return is_finished, time.monotonic() - began
 
 
 def collect(reports: pathlib.Path) -> dict[str, dict[str, object]]:

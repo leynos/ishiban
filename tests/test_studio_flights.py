@@ -1,6 +1,7 @@
 """Check who owns a shared Studio sync when requests and caches go away."""
 
 import asyncio
+import collections
 import typing as typ
 from unittest import mock
 
@@ -8,14 +9,14 @@ import pytest
 from diagnostic_assertions import assert_warning_contract
 from studio_support import linked_reader, studio_service
 
-from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.lody_usage import REUSED
+from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark
+from ishiban.storage.remote_cache_watermarks import put_watermark
 from ishiban.studio_flights import SyncFlights
 from ishiban.studio_lody import SyncOutcome
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-    from ishiban.storage.remote_cache import SyncWatermark
 
 _KEY = ("lody_machines", "ws-1")
 _REFRESHED = SyncOutcome(freshness="refreshed")
@@ -178,6 +179,34 @@ async def test_close_interrupts_each_waiting_request(tmp_path: pathlib.Path) -> 
     assert [type(result) for result in results] == [InterruptedError] * 2, (
         "Let each request go on without its sync."
     )
+
+
+@pytest.mark.parametrize(
+    ("kind", "is_forced", "counted"),
+    [
+        ("lody_machines", False, {"studio.catalogues": 1}),
+        ("github_repositories", False, {"studio.repositories": 1}),
+        ("lody_machines", True, {}),
+        ("github_issues_list", False, {}),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_fresh_snapshot_counts_as_reuse(
+    tmp_path: pathlib.Path, *, kind: str, is_forced: bool, counted: dict[str, int]
+) -> None:
+    """Count what Lody was spared, but not a forced or unrelated read."""
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    pending = collections.Counter[str]()
+    try:
+        async with cache.engine.begin() as conn:
+            now, later = cache.clock.now_iso(), cache.clock.after_iso(60)
+            await put_watermark(conn, SyncWatermark(kind, "ws-1", now, later, "ok"))
+        with REUSED.set(pending):
+            await SyncFlights(cache).reuse((kind, "ws-1"), force=is_forced)
+    finally:
+        await cache.close()
+    assert pending == counted, "Name the operation that did not run."
 
 
 @pytest.mark.asyncio

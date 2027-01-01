@@ -553,6 +553,11 @@ type = "function"
 full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update", "ishiban.task_annotations_api._annotation_edit"]
 reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads and translates them into domain edits; Skylos does not propagate dynamic Falcon on_put dispatch."
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.lody_admission.Admission.inspect"]
+reason = "lody_usage_api.read_usage awaits this on the admission that the ACTIVE context variable holds; Skylos does not infer the variable's type."
+
 [[tool.duplication_gate.allow]]
 members = ["ishiban/observation.py", "ishiban/protocol.py"]
 reason = "The application catalogue and Lody wire fields coincide today. Sharing the wire class would couple the SessionCatalog port to msgspec and protocol naming. See docs/developers-guide.md#duplication-review."

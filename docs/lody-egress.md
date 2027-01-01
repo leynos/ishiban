@@ -23,14 +23,14 @@ that it creates. The probe reads the counters of each TCP socket.
 | Unit        | TCP payload bytes, including TLS records and handshakes       |
 | Direction   | `received` is from the provider to this host; `sent` is to it |
 | Scope       | Only processes that the workload started                      |
-| Window      | From process start until exit, or until `--seconds`           |
+| Window      | From process start until exit, including any time to stop     |
 | Attribution | Operation name and destination class                          |
 | Destination | `streams`, `lody`, `loopback`, `local` or `other`             |
 | Excluded    | IP and TCP headers, retransmissions, DNS and the Lody daemon  |
 
 The report holds no hosts, arguments, identifiers, credentials, transcripts or
-command output. Tests cover this. It does repeat your `--label`, so choose one
-that you can publish.
+command output. Tests cover this. It does repeat `--label`, so choose a value
+that is safe to publish.
 
 A known transfer through a counting relay matched exactly: 503,789 bytes
 received and 1,886 sent, in two runs.

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import functools
 import json
 import pathlib
 import shutil
@@ -30,6 +31,9 @@ socket.on('data', () => {});
 socket.on('end', () => { if (!process.argv.includes('--follow')) process.exit(0); });
 if (process.argv.includes('--follow')) setInterval(() => {}, 1000);
 """
+_PRINTED = "output-that-must-stay-private"
+_TALKATIVE = f"console.log('{_PRINTED}'); console.error('{_PRINTED}');"
+_SLOW_TO_STOP = "process.on('SIGINT', () => setTimeout(() => process.exit(0), 1500));"
 # A helper that Lody starts, using the positional forms of ``connect``.
 _HELPED = """#!/usr/bin/env node
 import {spawnSync} from 'node:child_process';
@@ -137,7 +141,9 @@ def _measure(
         check=True,
         timeout=60,
     )
-    assert _SESSION.encode() not in result.stdout, "Report no arguments."
+    printed = result.stdout + result.stderr
+    assert _PRINTED.encode() not in printed, "Report no command output."
+    assert _SESSION.encode() not in printed, "Report no arguments."
     assert str(port).encode() not in result.stdout, "Report no destinations."
     return json.loads(result.stdout)
 
@@ -148,7 +154,12 @@ async def test_counts_match_the_wire(tmp_path: pathlib.Path) -> None:
     assert shutil.which("node"), "The Lody CLI and this probe need Node."
     async with _counted_server() as (port, wire):
         report = await asyncio.to_thread(
-            _measure, tmp_path, port, "session", "history", _SESSION
+            functools.partial(_measure, client=_CLIENT + _TALKATIVE),
+            tmp_path,
+            port,
+            "session",
+            "history",
+            _SESSION,
         )
     history = report["operations"].pop("session.history")
     assert not report["operations"], "Report only the command that ran."
@@ -165,9 +176,15 @@ async def test_a_stopped_follower_keeps_its_counts(tmp_path: pathlib.Path) -> No
     """Stopping an observer at the deadline does not lose its traffic."""
     async with _counted_server() as (port, wire):
         report = await asyncio.to_thread(
-            _measure, tmp_path, port, "session", "observe", "--follow"
+            functools.partial(_measure, client=_CLIENT + _SLOW_TO_STOP),
+            tmp_path,
+            port,
+            "session",
+            "observe",
+            "--follow",
         )
     assert not report["endedByItself"], "The deadline stopped the follower."
+    assert report["seconds"] >= 4.5, "Bytes count until it stops, so time it too."
     traffic = report["operations"]["session.follow"]["traffic"]["loopback"]
     assert traffic["received"] == wire.received, "Keep the last report."
 
@@ -190,12 +207,14 @@ async def test_a_helper_counts_under_its_command(tmp_path: pathlib.Path) -> None
     )
 
 
-def test_an_unknown_program_is_refused() -> None:
+def test_an_unknown_program_is_refused(tmp_path: pathlib.Path) -> None:
     """The script starts only commands whose traffic it can explain."""
+    trace = tmp_path / "started"
     result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed test command.
-        (sys.executable, str(_TOOL), "--label", "x", "--", "sh", "-c", "true"),
+        (sys.executable, str(_TOOL), "--label", "x", "--", "touch", str(trace)),
         capture_output=True,
         check=False,
         timeout=60,
     )
-    assert result.returncode == 2, "Reject the command before it starts."
+    assert result.returncode == 2, "Reject the command."
+    assert not trace.exists(), "Reject it before it starts."

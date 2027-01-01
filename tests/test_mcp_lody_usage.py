@@ -14,6 +14,7 @@ from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.lody_admission import ACTIVE, Admission, DeferredError, shared_budget
 from ishiban.lody_budget import Lane
 from ishiban.lody_usage import MAX_OPERATIONS, OVERFLOW, Usage, note_reuse
+from ishiban.lody_usage_api import read_usage
 from tests.loopback_support import served
 from tests.mcp_support import client_at
 from tests.storage_support import opened_store
@@ -113,6 +114,24 @@ async def test_cache_hits_join_the_next_write(tmp_path: pathlib.Path) -> None:
         assert tally.reused == 2, "The hits wait for a write that succeeds."
         tally = (await admission.apply(_usage)).operations["session.show"]
         assert tally.reused == 2, "Each hit counts once."
+
+
+@pytest.mark.asyncio
+async def test_a_report_shows_pending_hits_without_a_write(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Reading the totals changes neither the file nor what is pending."""
+    with shared_budget(tmp_path / "state", "leynos"):
+        admission = ACTIVE.get()
+        assert admission is not None, "The scope binds an admission."
+        note_reuse("session.show")
+        for _ in range(2):
+            body = await read_usage({})
+            (row,) = typ.cast("list[dict[str, object]]", body["operations"])
+            assert row["reused"] == 1, "Include the pending hit."
+        assert not (admission.directory / "budget.json").exists(), "Write nothing."
+        tally = (await admission.apply(_usage)).operations["session.show"]
+    assert tally.reused == 1, "The next change still stores it, once."
 
 
 @pytest.mark.asyncio

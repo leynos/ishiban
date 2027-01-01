@@ -797,11 +797,14 @@ received event ID to retry that batch.
 - `GET /api/v1/lody-usage` accounts for Lody work by operation. `starts` counts
   commands, and `completed`, `failed` and `refused` count their results.
   `deferred` counts requests that waited for the shared allowance and `reused`
-  counts answers from a cache. Neither starts a command. The totals cover the
-  collector and server together since `countedSince`. `roomRefusals` counts
-  sessions that Lody refused to an attached observer. `transferredBytes` is
-  always `null`, because Lody commands do not report traffic. The `lody_usage`
-  MCP tool returns the same body. An unreadable count returns HTTP 503.
+  counts answers from a cache. Neither starts an online command, although a
+  reused `session.list` can run Lody's offline listing. The totals cover the
+  collector and server together since `countedSince`. `roomRefusals` counts the
+  warnings in which Lody refused a session to an attached observer, so one
+  session can count more than once. `workspaceRefusals` counts the times that
+  Lody refused the whole workspace. `transferredBytes` is always `null`,
+  because Lody commands do not report traffic. The `lody_usage` MCP tool
+  returns the same body. An unreadable count returns HTTP 503.
 - `GET /health` checks API process liveness. `GET /ready` checks the local
   database. Neither endpoint claims the Lody source is connected.
 

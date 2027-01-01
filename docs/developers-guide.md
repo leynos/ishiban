@@ -5613,5 +5613,6 @@ shorten a cooldown.
 `lody_usage` is a leaf module that any layer may import. Call `note_reuse` with
 a fixed operation name wherever a cache answers in place of a Lody command. It
 only adds to a counter in memory. `Admission.apply` stores the pending counts
-with its next change. Never pass an identifier as the name. To measure traffic,
-follow [Lody egress](lody-egress.md) and repeat its workloads.
+with its next change, and `Admission.inspect` reports them without a write.
+Never pass an identifier as the name. To measure traffic, follow
+[Lody egress](lody-egress.md) and repeat its workloads.
