@@ -4,7 +4,6 @@ import logging
 from unittest import mock
 
 import pytest
-from diagnostic_assertions import drain
 
 from ishiban import (
     background_schedule,
@@ -53,7 +52,6 @@ async def test_background_probe_failures_emit_redacted_categories(
         assert outcome.failure_category == category, (
             "The native read must return its fixed failure class."
         )
-        drain()
         assert not [r for r in caplog.records if r.name.startswith("ishiban.")], (
             "The single native read must not log; only the sweep batch does."
         )
@@ -64,7 +62,6 @@ async def test_background_probe_failures_emit_redacted_categories(
             await background_tasks._read_automation_sessions("workspace", "lody")
         else:
             await background_schedule.advance_schedule_scan("workspace", "lody")
-    drain()
     warnings = [
         record.getMessage()
         for record in caplog.records
@@ -125,7 +122,6 @@ async def test_unusable_native_read_returns_fixed_category_without_identity(
     assert outcome.failure_category == "unavailable", (
         "The outcome must carry the fixed unavailable category."
     )
-    drain()
     assert not [r for r in caplog.records if r.name.startswith("ishiban.")], (
         "Only the sweep batch may warn; a direct read must stay silent."
     )
@@ -180,7 +176,6 @@ def test_tracker_warns_once_on_source_unavailability_transition(
         )
         tracker.update(BackgroundTaskLookup(automation_available=False))
         tracker.update(BackgroundTaskLookup(automation_available=False))
-    drain()
     warnings = [
         record.getMessage()
         for record in caplog.records
@@ -218,7 +213,6 @@ async def test_changed_catalogue_checkpoint_emits_bounded_reset_warning(
                 scan=scan, known_session_ids=frozenset({"other"})
             ),
         )
-    drain()
     warnings = [
         record.getMessage()
         for record in caplog.records
@@ -237,7 +231,6 @@ def test_native_membership_change_logs_count_without_identity(
     tracker = BackgroundTaskTracker()
     with caplog.at_level(logging.DEBUG):
         tracker.update_native_background("session-private", is_active=True)
-    drain()
     records = [
         record.getMessage()
         for record in caplog.records

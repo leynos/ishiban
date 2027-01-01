@@ -1164,6 +1164,18 @@ storage failures. A `partial` PR-title warning retains known sibling titles
 while some requested titles remain unavailable. Diagnostic messages omit source
 payloads and provider error text.
 
+`ishiban collect` and `ishiban serve` write diagnostics to standard error. Each
+line starts with the part of Ishiban that wrote it and a level, for example
+`ishiban.studio_service [WARN] Studio GitHub sync unavailable category=deadline`.
+Both commands write their remaining lines before they stop on Ctrl+C or
+`SIGTERM`. If a pager or a pipe stops reading, they wait for up to about nine
+seconds and then stop without the rest. They then try to write
+`Diagnostic records abandoned at shutdown`, which appears only if standard
+error can still accept a line. Its `root_dispatch_dropped` value counts only
+the records the root logger refused to pass on. Even a zero value can mean
+lines are missing. The standard error handler can drop lines when its queue of
+1,024 records fills or leave lines unwritten at shutdown.
+
 ## Turn a roadmap task into a prompt
 
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked

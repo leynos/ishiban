@@ -6,13 +6,13 @@ collector-owned observation journal or the disposable activity cache.
 """
 
 import datetime as dt
-import logging
 import time
 import typing as typ
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ishiban import diagnostics
 from ishiban import task_annotation_policy as annotation_policy
 from ishiban.storage.database import (
     SidecarDatabase,
@@ -50,7 +50,7 @@ _ANNOTATION_CLOCK = sa.Table(
     sa.Column("workspace_id", sa.String, primary_key=True),
     sa.Column("revision", sa.Integer, nullable=False),
 )
-_LOGGER = logging.getLogger(__name__)
+_LOGGER = diagnostics.get_logger(__name__)
 
 
 def _annotation_record(
@@ -113,13 +113,11 @@ class TaskAnnotationsStore(SidecarDatabase):
                         "INTEGER NOT NULL DEFAULT 0"
                     )
                     await connection.exec_driver_sql(migration)
-                    # Emit at WARNING so this one-time migration remains
-                    # visible under default standard-library logging in both
-                    # collect (before Femtologging setup) and serve startup,
-                    # without replacing the root logger (ADR 0014).
+                    # Emit this one-time migration at WARNING, the level that
+                    # both commands report while the store opens (ADR 0014).
                     _LOGGER.warning(
-                        "task_annotation_revision_column_added workspace_id=%s",
-                        self.workspace_id,
+                        "task_annotation_revision_column_added "
+                        f"workspace_id={self.workspace_id}",
                     )
                 await connection.execute(
                     sa.schema.CreateTable(_ANNOTATION_CLOCK, if_not_exists=True)

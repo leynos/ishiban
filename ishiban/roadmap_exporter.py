@@ -9,7 +9,6 @@ import asyncio
 import contextlib
 import dataclasses as dc
 import hashlib
-import logging
 import pathlib
 import shutil
 import tempfile
@@ -17,6 +16,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
 from ishiban.protocol import OutputBoundError, ProtocolError
 from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
@@ -24,7 +24,7 @@ from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 
 # Version 3 adds an entry ``table`` field; version 2 is otherwise identical, so
 # an exporter installed before the bump keeps serving structured roadmaps.
@@ -161,10 +161,8 @@ def _rejected(
         An empty outcome with the given finality.
     """
     LOGGER.warning(
-        "Roadmap export rejected category=%s outcome=%s exit_code=%s",
-        category,
-        "final" if is_final else "transient",
-        exit_code,
+        f"Roadmap export rejected category={category} "
+        f"outcome={'final' if is_final else 'transient'} exit_code={exit_code}",
     )
     return ExportOutcome(None, is_final=is_final)
 

@@ -187,6 +187,14 @@ the HTTP validator delegates partial-edit and empty-edit rules to
 `plan_task_annotation` so rejected updates fail before storage without
 advancing the revision.
 
+## 2026-12-25 migration warning logger
+
+The revision-column migration warning now comes from an `ishiban.diagnostics`
+logger, not the shared standard-library logger that the 2026-12-19 refinement
+names. Its text and level are unchanged. Both commands own the handler before
+the store opens, so it stays visible in each. See the last amendment to
+[ADR 0014](adr-0014-femtologging-diagnostics-boundary.md).
+
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0007]: adr-0007-session-tab-families.md
