@@ -804,9 +804,9 @@ received event ID to retry that batch.
   `chargedStarts` to see how many charges are measured. `roomRefusals` counts
   the warnings in which Lody refused a session to an attached observer, so one
   session can count more than once. `workspaceRefusals` counts the times that
-  Lody refused the whole workspace. `transferredBytes` is always `null`, because
-  Ishiban measures only its optional checks. The `lody_usage` MCP tool returns
-  the same body. An unreadable count returns HTTP 503.
+  Lody refused the whole workspace. `transferredBytes` is always `null`,
+  because Ishiban measures only its optional checks. The `lody_usage` MCP tool
+  returns the same body. An unreadable count returns HTTP 503.
 - `GET /health` checks API process liveness. `GET /ready` checks the local
   database. Neither endpoint claims the Lody source is connected.
 

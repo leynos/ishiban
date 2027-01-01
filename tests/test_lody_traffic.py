@@ -1,6 +1,7 @@
 """Charge optional Lody work the bytes that it really received (#214)."""
 
 import asyncio
+import contextlib
 import functools
 import ipaddress
 import os
@@ -84,6 +85,19 @@ async def _serve(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) ->
     writer.close()
 
 
+def _ending(seconds: float) -> contextlib.AbstractContextManager[object]:
+    """Require a short deadline to pass, and a long one not to.
+
+    Returns
+    -------
+    AbstractContextManager
+        The expected end of a command with this deadline.
+    """
+    if seconds < 20:
+        return pytest.raises(TimeoutError)
+    return contextlib.nullcontext()
+
+
 async def _charge(
     directory: pathlib.Path,
     source: str,
@@ -108,13 +122,8 @@ async def _charge(
     async with server:
         # This process downloads as well. Only the child's bytes may count.
         reader, writer = await asyncio.open_connection("127.0.0.1", port)
-        with ACTIVE.set(admission):
-            try:
-                await read_json_value(
-                    command, JsonReadOptions(deadline_seconds=seconds)
-                )
-            except TimeoutError:
-                assert seconds < 20, "Only the short deadline may pass."
+        with ACTIVE.set(admission), _ending(seconds):
+            await read_json_value(command, JsonReadOptions(deadline_seconds=seconds))
         await reader.read()
         writer.close()
     data = (admission.directory / "budget.json").read_bytes()
@@ -186,20 +195,21 @@ def test_a_measurement_corrects_only_its_own_charge(
     allowance = Allowance()
     allowance.admits("session.status", 0, token=1)
     allowance.admits("session.status", 10, token=2)
-    allowance.correct(1, received)
-    assert [charge.cost for charge in allowance.charges] == [cost, _STATUS], (
-        "Correct the first charge alone."
+    allowance.correct(1, received, 20)
+    newer, corrected = allowance.charges
+    assert newer == Charge(10, _STATUS, 2), "Correct the first charge alone."
+    assert corrected == Charge(20, cost, 1, is_measured=received.is_final), (
+        "Say if it is whole."
     )
-    assert allowance.charges[0].is_measured == received.is_final, "Say if it is whole."
 
 
 def test_a_huge_check_holds_back_the_next_one() -> None:
     """One large download uses the hour, although it was admitted cheaply."""
     allowance = Allowance()
     assert allowance.admits("session.observe", 0, token=1), "The estimate fits."
-    allowance.correct(1, Received(20_525_011, is_final=True))
+    allowance.correct(1, Received(20_525_011, is_final=True), 45)
     assert not allowance.admits("session.status", 60, token=2), "The hour is spent."
-    assert allowance.opens_at() == 3600, "It reopens when the charge expires."
+    assert allowance.opens_at() == 3645, "Count the hour from the last byte."
 
 
 def test_a_file_from_an_earlier_version_still_loads() -> None:

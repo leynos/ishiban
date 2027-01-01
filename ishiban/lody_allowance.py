@@ -99,22 +99,26 @@ class Allowance(msgspec.Struct):
             if turn.asked + TURN_SECONDS > now
         }
 
-    def correct(self, token: int, received: Received) -> None:
+    def correct(self, token: int, received: Received, now: float) -> None:
         """Replace one start's estimate with what it really received.
 
         An incomplete measurement can only raise the estimate, because it is a
-        lower bound. A charge that has already expired stays gone.
+        lower bound. Bytes can arrive until the command ends, so the charge
+        expires one window after that. One that has already expired stays gone.
         """
         kilobytes = -(-received.count // 1000)
         for index, charge in enumerate(self.charges):
             if charge.token == token:
                 self.charges[index] = msgspec.structs.replace(
                     charge,
+                    at=max(charge.at, now),
                     cost=kilobytes
                     if received.is_final
                     else max(charge.cost, kilobytes),
                     is_measured=received.is_final,
                 )
+        # ``opens_at`` takes the charges in the order in which they expire.
+        self.charges.sort(key=lambda charge: charge.at)
 
     def opens_at(self) -> float | None:
         """Find when enough charges will have expired.

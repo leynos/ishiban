@@ -246,6 +246,8 @@ class Admission:
                 state.allowance.limit = self.optional_limit
             if self.interactive:
                 state.optional_after = max(state.optional_after, now + 30)
+            # Otherwise a clock that moved back would overstate the wait.
+            state.allowance.settle(now)
             ready = state.ready_at(lane, interactive=self.interactive)
             wait = None if ready is None else max(0.0, ready - now)
             token = state.reserve(lane, now, interactive=self.interactive)
@@ -311,8 +313,9 @@ class Admission:
                 if fingerprint and token == state.sequence:
                     state.catalogue = fingerprint
                     state.offline_after = self.clock() + 300
-                state.allowance.correct(token, traffic.received)
-                state.finish(lane, token, result, (self.clock(), self.jitter()))
+                now = self.clock()
+                state.allowance.correct(token, traffic.received, now)
+                state.finish(lane, token, result, (now, self.jitter()))
 
             await self.apply(finish)
 

@@ -264,16 +264,33 @@ async def test_a_spent_allowance_keeps_every_session_in_its_place(
     assert set(asked[1 : asked.index("s2")]) == {"s1"}, "Nobody overtakes s1."
 
 
-@pytest.mark.parametrize(("option", "admitted"), [((), 1), (("0",), 0)])
+@pytest.mark.asyncio
+async def test_a_clock_that_moved_back_does_not_overstate_the_wait(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Report the time at which the next start really becomes possible."""
+    now = [10_000.0]
+    gate = Admission(tmp_path, clock=lambda: now[0], optional_limit=_STATUS)
+    await gate.read(Lane("session.status"), mock.AsyncMock(return_value=b'{"ok":true}'))
+    now[0] -= 300
+    with pytest.raises(DeferredError) as deferred:
+        await gate.start(Lane("session.status"))
+    assert deferred.value.retry_after == WINDOW_SECONDS, "Wait for one window."
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [((), (1, DEFAULT_LIMIT)), (("0",), (0, 0)), (("1",), (1, 1))],
+)
 def test_the_collect_option_sets_the_limit(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     option: tuple[str, ...],
-    admitted: int,
+    expected: tuple[int, int],
 ) -> None:
     """The documented flag decides whether an optional read may start."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg"))
-    starts = list[bool]()
+    starts, limits = list[bool](), list[int]()
 
     async def observe(*_args: object) -> None:
         """Try one optional read in place of the collector's work."""
@@ -281,12 +298,13 @@ def test_the_collect_option_sets_the_limit(
         assert admission is not None, "The command binds its budget."
         try:
             await admission.start(Lane("session.status"))
+            starts.append(True)
         except DeferredError:
-            return
-        starts.append(True)
+            pass
+        limits.append(await admission.apply(lambda state: state.allowance.limit))
 
     monkeypatch.setattr(cli, "collect_workspace", observe)
     flags = [word for value in option for word in ("--optional-lody-kilobytes", value)]
     arguments = ["collect", "--no-github", "--state-directory", str(tmp_path / "state")]
     cli.app([*arguments, *flags], result_action="return_value")
-    assert len(starts) == admitted, "The option reaches the shared budget."
+    assert (len(starts), *limits) == expected, "The option reaches the shared budget."
