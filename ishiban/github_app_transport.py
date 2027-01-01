@@ -24,8 +24,13 @@ from ishiban.github_app_config import (
     GitHubAppAuthError,
     GitHubAppConfig,
     GitHubHTTPError,
+    GitHubRateLimitError,
 )
-from ishiban.github_app_diagnostics import measured_batch, measured_token_retry
+from ishiban.github_app_diagnostics import (
+    log_rate_limit,
+    measured_batch,
+    measured_token_retry,
+)
 from ishiban.github_app_http import (
     GITHUB_ACCEPT,
     GITHUB_API_VERSION,
@@ -210,7 +215,7 @@ class GitHubAppTransport:
             ) as response:
                 if response.status_code == HTTP_UNAUTHORIZED and retry_unauthorized:
                     return None
-                raise_for_status(response, allow_not_modified=True)
+                await raise_for_status(response, allow_not_modified=True)
                 body = await read_bounded_body(response, limit=MAX_GITHUB_BYTES)
                 return response.status_code, body, response.headers
         except httpx2.TimeoutException as error:
@@ -311,12 +316,22 @@ class GitHubAppTransport:
         -------
         GitHubResult
             PR data and error markers for this installation.
+
+        Raises
+        ------
+        GitHubRateLimitError
+            When GitHub refused the query and returned no aliases.
         """
         query = build_group_query(items, known_defaults)
         response = await self._execute_graphql_for_installation(installation_id, query)
-        return decode_group_result(
-            response.body, remaining=response.rate_limit.remaining
-        )
+        remaining = response.rate_limit.remaining
+        decoded = decode_group_result(response.body, remaining=remaining)
+        if decoded.partial_failure == "rate_limited":
+            log_rate_limit(retry_after_seconds=None, remaining=remaining)
+            if not decoded.data:
+                message = "GitHub installation GraphQL request rate limited."
+                raise GitHubRateLimitError(message)
+        return decoded
 
     async def read_pr_batch(
         self,

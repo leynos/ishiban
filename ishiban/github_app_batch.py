@@ -23,8 +23,9 @@ from ishiban.github_app_config import (
     GitHubNotInstalledError,
     GitHubRateLimitError,
 )
-from ishiban.github_app_diagnostics import failure_category, log_rate_limit
+from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_app_http import GitHubResult
+from ishiban.github_app_limits import pr_quota_refused
 from ishiban.github_query import pr_owner
 from ishiban.protocol import ProtocolError
 
@@ -127,12 +128,26 @@ def require_installed_group(
         raise GitHubNotInstalledError(message)
 
 
-def raise_if_no_accessible_data(
-    data: dict[str, GitHubRepository | None], first_error: Exception | None
-) -> None:
-    """Preserve the first group failure when no group supplied PR data."""
+def _batch_result(
+    data: dict[str, GitHubRepository | None],
+    errors: list[GitHubError],
+    first_error: Exception | None,
+    reason: str | None,
+) -> tuple[GitHubResult, int]:
+    """Finish one installation batch without losing any usable aliases.
+
+    Returns
+    -------
+    tuple[GitHubResult, int]
+        For example, a refused second group leaves the first group's data
+        and a non-zero status.
+
+    A transport failure propagates when no installation returned data.
+    """
     if not data and first_error is not None:
         raise first_error
+    result = GitHubResult(data=data, errors=errors or None, partial_failure=reason)
+    return result, int(reason is not None)
 
 
 def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
@@ -141,21 +156,17 @@ def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
     Returns
     -------
     GitHubResult
-        Decoded group result, marked ``rate_limited`` when partial quota errors occur.
-
-    Raises
-    ------
-    GitHubRateLimitError
-        If quota is exhausted and the response returned no accessible data.
+        Decoded group result, marked ``rate_limited`` when quota errors occur.
     """
     decoded = msgspec.json.decode(body, type=GitHubResult)
-    if not (decoded.errors and remaining == 0):
+    if decoded.data and not decoded.errors:
         return decoded
-    log_rate_limit(retry_after_seconds=None, remaining=remaining)
-    if not decoded.data:
-        msg = "GitHub installation GraphQL quota exhausted."
-        raise GitHubRateLimitError(msg, retry_after_seconds=None)
-    return msgspec.structs.replace(decoded, partial_failure="rate_limited")
+    # Decode error fields only for classification. GitHubResult deliberately
+    # discards them so private messages cannot follow the retained aliases.
+    payload = msgspec.json.decode(body)
+    if pr_quota_refused(payload, has_errors=bool(decoded.errors), remaining=remaining):
+        return msgspec.structs.replace(decoded, partial_failure="rate_limited")
+    return decoded
 
 
 def partial_failure_reason(
@@ -169,9 +180,11 @@ def partial_failure_reason(
     Returns
     -------
     str or None
-        ``"not_installed"``, a group partial reason, the first error's
-        category, or ``None`` when every group succeeded completely.
+        Rate limits take precedence so even a missing installation cannot
+        hide the signal to stop requesting URL batches.
     """
+    if group_failure == "rate_limited":
+        return group_failure
     if has_uninstalled:
         return "not_installed"
     return group_failure or (
@@ -210,7 +223,7 @@ async def read_by_installation(
     read_group: GroupReader,
     deadline: BatchDeadline,
 ) -> tuple[GitHubResult, int]:
-    """Read every installation group and merge the data that arrives in time.
+    """Merge installation groups until the deadline or a rate limit.
 
     Returns
     -------
@@ -234,6 +247,10 @@ async def read_by_installation(
         try:
             async with asyncio.timeout(deadline.remaining()):
                 decoded = await read_group(installation_id, items)
+        except GitHubRateLimitError as error:
+            first_error = error
+            group_failure = error.category
+            break
         except (
             GitHubAppError,
             TimeoutError,
@@ -245,12 +262,12 @@ async def read_by_installation(
         group_failure = merge_group_result(
             data, errors, decoded, group_failure=group_failure
         )
-    raise_if_no_accessible_data(data, first_error)
+        if decoded.partial_failure == "rate_limited":
+            group_failure = "rate_limited"
+            break
     reason = partial_failure_reason(
         has_uninstalled=has_uninstalled,
         group_failure=group_failure,
         first_error=first_error,
     )
-    return GitHubResult(data=data, errors=errors or None, partial_failure=reason), int(
-        reason is not None
-    )
+    return _batch_result(data, errors, first_error, reason)

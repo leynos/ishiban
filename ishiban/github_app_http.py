@@ -9,6 +9,7 @@ import dataclasses as dc
 import typing as typ
 import urllib.parse
 
+import httpx2
 import msgspec
 
 from ishiban.github_app_config import (
@@ -18,14 +19,12 @@ from ishiban.github_app_config import (
     GitHubRateLimitError,
 )
 from ishiban.github_app_diagnostics import log_rate_limit
+from ishiban.github_app_limits import has_rate_limit_error
 from ishiban.github_reviews import (
     GitHubReviewConnection,
     has_unpushed_coderabbit_review,
 )
 from ishiban.protocol import ProtocolError
-
-if typ.TYPE_CHECKING:
-    import httpx2
 
 GITHUB_API_VERSION = "2022-11-28"
 GITHUB_ACCEPT = "application/vnd.github+json"
@@ -188,25 +187,27 @@ def rate_limit_from_headers(headers: httpx2.Headers) -> GitHubRateLimitSnapshot:
     )
 
 
-def is_rate_limit_response(response: httpx2.Response) -> bool:
-    """Report whether an error response signals primary or secondary rate limit.
+def is_rate_limit_response(
+    status: int, headers: httpx2.Headers, payload: object = None
+) -> bool:
+    """Classify a rejection using its headers and optional decoded envelope.
 
     Returns
     -------
     bool
-        ``True`` for HTTP 429 or HTTP 403 carrying rate-limit exhaustion hints.
+        For example, a 403 with primary quota left can report a secondary
+        refusal in the error envelope.
     """
-    if response.status_code == HTTP_TOO_MANY_REQUESTS:
+    if status == HTTP_TOO_MANY_REQUESTS:
         return True
-    if response.status_code != HTTP_FORBIDDEN:
+    if status != HTTP_FORBIDDEN:
         return False
-    return (
-        response.headers.get("x-ratelimit-remaining") == "0"
-        or response.headers.get("retry-after") is not None
-    )
+    if headers.get("x-ratelimit-remaining") == "0" or "retry-after" in headers:
+        return True
+    return has_rate_limit_error(payload)
 
 
-def raise_for_status(
+async def raise_for_status(
     response: httpx2.Response,
     *,
     allow_not_modified: bool = False,
@@ -233,10 +234,34 @@ def raise_for_status(
     if not_found_is_uninstalled and code == HTTP_NOT_FOUND:
         message = "GitHub App installation was not found."
         raise GitHubNotInstalledError(message)
-    _raise_rejected_response(response)
+    await _raise_rejected_response(response)
 
 
-def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
+async def _read_forbidden_payload(response: httpx2.Response) -> object:
+    """Read the optional explanation of a headerless 403 under the auth cap.
+
+    Returns
+    -------
+    object
+        A decoded envelope, or None for malformed or oversized bodies.
+        Those responses still establish denial.
+
+    Raises
+    ------
+    GitHubAppAuthError
+        If the stream fails after GitHub has already refused access.
+    """
+    try:
+        body = await read_bounded_body(response, limit=MAX_AUTH_RESPONSE_BYTES)
+        return msgspec.json.decode(body, type=object)
+    except ProtocolError, msgspec.DecodeError:
+        return None
+    except httpx2.HTTPError as error:
+        message = "GitHub installation authorization rejected."
+        raise GitHubAppAuthError(message) from error
+
+
+async def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
     """Translate a rejected GitHub response without exposing response content.
 
     Raises
@@ -248,7 +273,12 @@ def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
     GitHubHTTPError
         For every other non-success status.
     """
-    if is_rate_limit_response(response):
+    code, headers = response.status_code, response.headers
+    limited = is_rate_limit_response(code, headers)
+    if code == HTTP_FORBIDDEN and not limited:
+        payload = await _read_forbidden_payload(response)
+        limited = is_rate_limit_response(code, headers, payload)
+    if limited:
         retry_after = parse_optional_int(response.headers.get("retry-after"))
         remaining = rate_limit_from_headers(response.headers).remaining
         log_rate_limit(retry_after_seconds=retry_after, remaining=remaining)

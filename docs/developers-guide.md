@@ -4607,6 +4607,34 @@ omitted `clock` resolves at construction to the monotonic clock, and an omitted
 lookup, reuses it and releases it in `close()`. It gives all batches of a
 lookup one 19-second budget. That ends before the reader's own 20-second limit,
 so installations that have finished are returned rather than cancelled.
+
+A rate limit ends both loops for that PR lookup. `read_by_installation` stops
+requesting installation groups and `read_pull_requests` stops requesting URL
+batches. Both retain usable aliases, including data in a partial GraphQL
+response. A rate limit takes precedence over earlier failures so the outer loop
+sees the stop signal. Other failures still allow later batches to run. The
+lookup returns immediately without sleeping or retrying within the call. A
+separate refresh has its own deadline. The internal `_batch_result` helper
+assembles installation results only for this lookup. Both the Studio and PR
+readers use `has_rate_limit_error` for explicit GraphQL refusals and secondary
+rate limits in decoded error messages. `_read_forbidden_payload` reads only
+HTTP 403 responses without a zero quota header or retry delay, under the 256
+KiB authentication body limit. A malformed or oversized envelope leaves the
+response classified as a denial. A broken 403 stream preserves the
+authorization failure with the read error as its cause. Cancellation still
+propagates. The synchronous `is_rate_limit_response` checks the status, headers
+and optional envelope without accessing the stream. The PR decoder uses
+`pr_quota_refused` to recognize errors accompanied by zero remaining points.
+Only the transport logs a refusal and raises when no PR data survived.
+
+In `github_app_auth.py` and `github_app_transport.py`, await
+`raise_for_status`. It awaits `_raise_rejected_response`, which uses
+`read_bounded_body` with `MAX_AUTH_RESPONSE_BYTES` when the headers leave a 403
+unexplained. `_batch_result` replaces `raise_if_no_accessible_data`, and
+`has_rate_limit_error` replaces `_is_refused`. For tests of URL batch ordering,
+use `scripted_batches` from `tests/github_lookup_support.py` to place a failure
+among successful batches.
+
 `AppConfig.github_transport` supplies the client factory. `serve` binds it to
 the `--config-directory` option and the process environment, `create_app`
 creates the lookup, and the application lifecycle closes it. Neither reads

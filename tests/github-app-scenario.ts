@@ -7,8 +7,9 @@ interface Installation {
 }
 const path = Bun.argv[2];
 if (!path) throw new Error('Missing simulation seed');
-const seed: {installations: Installation[]; issue: unknown; expires: string} = await Bun.file(path).json();
-const calls: {installation: number; owners: string[]}[] = [];
+const seed: {installations: Installation[]; issue: unknown; expires: string; rateLimitAfterRequests?: number | null} =
+  await Bun.file(path).json();
+const calls: {installation: number; owners: string[]; status: number}[] = [];
 let limited = false;
 
 /** Resolve only the installation IDs minted for this test. */
@@ -16,8 +17,8 @@ function installationFor(request: Request) {
   return seed.installations.find(({id}) => request.headers.get('authorization') === `Bearer ghs_bdd_secret_${id}`);
 }
 
-/** Record routing evidence without storing request headers or tokens. */
-function pullRequests(query: string, installation: number) {
+/** Build the aliases returned for a synthetic PR query. */
+function pullRequestFacts(query: string) {
   const owners = new Set<string>();
   const data: Record<
     string,
@@ -35,7 +36,20 @@ function pullRequests(query: string, installation: number) {
       };
     }
   });
-  calls.push({installation, owners: [...owners]});
+  return {owners, data};
+}
+
+/** Use the same retry delay for the scripted PR and Studio refusals. */
+function rateLimitResponse() {
+  return new Response(null, {status: 429, headers: {'Retry-After': '60'}});
+}
+
+/** Record routing evidence without storing request headers or tokens. */
+function pullRequests(query: string, installation: number) {
+  const {owners, data} = pullRequestFacts(query);
+  const status = calls.length >= (seed.rateLimitAfterRequests ?? Infinity) ? 429 : 200;
+  calls.push({installation, owners: [...owners], status});
+  if (status === 429) return rateLimitResponse();
   return Response.json({data});
 }
 
@@ -57,7 +71,7 @@ function respond(request: Request) {
 function repositoryResponse(request: Request, route: string) {
   const installation = installationFor(request);
   if (!installation) return new Response(null, {status: 401});
-  if (limited) return new Response(null, {status: 429, headers: {'Retry-After': '60'}});
+  if (limited) return rateLimitResponse();
   if (route === 'GET /repos/leynos/ishiban/issues') return Response.json([], {headers: {ETag: 'W/"bdd"'}});
   if (route !== 'POST /graphql') return new Response(null, {status: 404});
   return graphqlResponse(request, installation.id);
