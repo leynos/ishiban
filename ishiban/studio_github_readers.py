@@ -2,14 +2,12 @@
 
 import dataclasses as dc
 import json
+import logging
 import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.issue_prompt import (
-    extract_combined_agent_prompt,
-    extract_roadmap_anchors,
-)
+from ishiban import issue_prompt
 from ishiban.repository_access import RepositoryStatus
 from ishiban.roadmap_picker import decode_publication, picker_fields
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
@@ -21,6 +19,8 @@ from ishiban.studio_github_detail import (
 if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
     from ishiban.github_app_http import GitHubRateLimitSnapshot
+
+LOGGER = logging.getLogger(__name__)
 
 ISSUES_LIST_QUERY = """
 query($owner: String!, $name: String!) {
@@ -181,7 +181,7 @@ def issue_from_graphql_node(
         author_login=_field(node.get("author"), "login"),
         milestone_title=_field(node.get("milestone"), "title"),
         labels=labels,
-        roadmap_anchors=extract_roadmap_anchors(title, body),
+        roadmap_anchors=issue_prompt.extract_roadmap_anchors(title, body),
     )
 
 
@@ -207,7 +207,7 @@ def decode_graphql_comments(
         body = str(item.get("body") or "")
         login = _field(item.get("author"), "login")
         extracted = (
-            extract_combined_agent_prompt(body)
+            issue_prompt.extract_combined_agent_prompt(body)
             if login in {"coderabbitai", "coderabbitai[bot]"}
             else None
         )
@@ -241,6 +241,20 @@ def _comment_write(
         updated_at=str(item.get("updatedAt") or fetched_at),
         fetched_at=fetched_at,
     )
+
+
+def _stored_picker_fields(raw: str | None, fallback: str | None) -> dict[str, object]:
+    """Summarize a stored export, and warn when it does not decode.
+
+    Returns
+    -------
+    dict[str, object]
+        Totals and ready tasks, or only the fallback label.
+    """
+    publication = decode_publication(raw)
+    if raw and publication is None:
+        LOGGER.warning("Roadmap summary unavailable category=malformed_export")
+    return picker_fields(publication, fallback)
 
 
 async def read_cached_repositories(
@@ -293,7 +307,7 @@ async def read_cached_repositories(
                 "isPrivate": bool(r["is_private"]),
                 "defaultBranch": r["default_branch"],
                 "openIssueCount": int(r["open_issue_count"]),
-                **picker_fields(decode_publication(r["roadmap_json"]), r["fallback"]),
+                **_stored_picker_fields(r["roadmap_json"], r["fallback"]),
                 "graphqlRemaining": r["graphql_remaining"],
                 "graphqlResetAt": r["graphql_reset_at"],
             }

@@ -7,6 +7,7 @@ import type {Repositories} from '../../studio-contracts';
 import {samples, sessionAnchors} from './model';
 
 type Row = (typeof Repositories.Type)['repositories'][number];
+type AddressHistory = Pick<History, 'state' | 'replaceState' | 'pushState'>;
 export const categories = ['Unavailable', 'Blocked', 'Ready', 'In flight', 'Complete'] as const;
 export type Category = (typeof categories)[number];
 
@@ -59,6 +60,17 @@ function fragment() {
   return {repository: match?.[1] ?? '', anchor: match?.[2] ?? ''};
 }
 
+/** Project accessible rows once, independently of picker visibility filters. */
+function publications(available: readonly Row[]) {
+  const cachedProgress = new Map<string, string>();
+  const portfolio: Map<string, NonNullable<Row['roadmapGraph']>> = new Map();
+  for (const row of available) {
+    if (row.roadmapProgress) cachedProgress.set(row.repository, row.roadmapProgress);
+    if (row.roadmapGraph) portfolio.set(row.repository, row.roadmapGraph);
+  }
+  return {cachedProgress, portfolio};
+}
+
 /** Follow the address bar. A bare task fragment stays with the current project. */
 function useFragment() {
   const [target, setTarget] = useState(fragment);
@@ -81,9 +93,7 @@ function useFragment() {
 function summaries(available: readonly Row[], sessions: readonly Session[]) {
   const groups = grouped(sessions);
   return {
-    cachedProgress: new Map(
-      available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
-    ),
+    ...publications(available),
     states: new Map(available.map((r) => [r.repository, classify(r, groups.get(repositoryKey(r.repository)) ?? [])]))
   };
 }
@@ -101,12 +111,13 @@ function selectRepository(requested: string, available: readonly Row[], isDemo: 
  * @returns Scoped selection, summaries and fragment target.
  */
 export function useNavigation(input: {
+  history: AddressHistory;
   isDemo: boolean;
   rows: readonly Row[];
   sessions: readonly Session[];
   workspace: string;
 }) {
-  const {isDemo, rows, sessions, workspace} = input;
+  const {isDemo, rows, sessions, workspace, history} = input;
   const saved = useMemo(() => readChoice({isDemo, workspace}, 'project', S.String, ''), [workspace, isDemo]);
   const [target, setTarget] = useFragment();
   const available = rows.filter((row) => row.accessStatus === 'accessible');
@@ -117,12 +128,9 @@ export function useNavigation(input: {
   const anchor = fragmentAnchor(target, repository);
   function navigate(name: string, number: string, previous = '') {
     const next = address(name, number);
-    // Pin an implicit starting selection before it can be lost to later visits.
-    if (!target.repository || !anchor) {
-      globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
-    }
+    replaceSelection(history, repository, previous);
     // A fragment that differs only in the case of its repository names the same place, so it adds no history entry.
-    if (repositoryKey(globalThis.location.hash) !== repositoryKey(next)) globalThis.history.pushState(null, '', next);
+    if (repositoryKey(globalThis.location.hash) !== repositoryKey(next)) history.pushState(null, '', next);
 
     setTarget({repository: name, anchor: number});
   }
@@ -132,7 +140,28 @@ export function useNavigation(input: {
   function visit(number: string, previous: string) {
     navigate(repository, number, previous);
   }
-  return {options, repository, ...summaries(available, sessions), anchor, visit, setChoice: pick};
+  /** Let a native link leave without losing the task on screen. */
+  function replaceAddressForLeave(previous: string) {
+    replaceSelection(history, repository, previous);
+  }
+  return {
+    options,
+    repository,
+    ...summaries(available, sessions),
+    anchor,
+    visit,
+    replaceAddressForLeave,
+    setChoice: pick
+  };
+}
+
+/** Replace an address that does not name the task on screen, such as a link to another project. */
+function replaceSelection(history: AddressHistory, repository: string, previous: string) {
+  const target = fragment();
+  const anchor = fragmentAnchor(target, repository);
+  if (!target.repository || !anchor) {
+    history.replaceState(history.state, '', address(repository, anchor || previous));
+  }
 }
 
 /** Use qualified fragments so the same task number can occur in multiple projects. */

@@ -41,6 +41,30 @@ Feature: Roadmap progress from the collector
     Then a fresh visit restores the project and view settings
     And an explicit project link overrides the remembered project
 
+  Scenario: Compare the impact of an in-flight task across two projects
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    Then the ledger shows one immediate unlock in another project
+    And the graph includes later and discounted work only in the corresponding outlook
+    And switching off the overlay restores the graph without fetching other projects
+
+  Scenario: Follow a portfolio leader and return to the task on screen
+    Given a task link to the second entry with a running session
+    When the operator opens the project alone and follows a portfolio leader
+    Then Back restores the task that was on screen
+
+  Scenario: Keep the overlay and outlook local to a workspace
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    And the operator saves Ambitious and leaves the roadmap
+    Then the workspace restores the enabled overlay and Ambitious outlook
+    And another workspace starts with the overlay off and Immediate selected
+
+  Scenario: Explain shared credit in the task inspector
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    Then the Ikarean inspector distinguishes later tasks from shared blockers
+
   Scenario: Follow a completed task in a Markdown-only roadmap
     Given a Markdown-only link to a completed task
     When the operator opens that roadmap

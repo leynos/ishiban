@@ -1995,6 +1995,7 @@ a built bundle:
 ```sh
 make build build-web
 ISHIBAN_BROWSER_TESTS=1 bun test \
+  tests/roadmap-unlocks.browser.test.ts \
   tests/board-tooltip.browser.test.ts \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
@@ -2860,6 +2861,11 @@ one owner in `ishiban/task_ownership.py`, so leave the import blocks alone.
 and the `cleanup` call. Keep them visible in each suite. The footer spans in
 `src/ui/gist/workspace.tsx` resemble spans in the static mock-up in
 `reference/`. Keep them separate, because the mock-up is not application code.
+
+One early return in `ishiban/github_app_batch.py` resembles one in
+`src/ui/gist/views.tsx`. The first classifies a GitHub batch failure and the
+second picks an ink for graph text. They are in different languages, so no code
+can be shared.
 
 The React suites in `tests/session-inspector.test.tsx`,
 `tests/pull-request-titles.test.tsx`, `tests/interface-state.test.tsx` and
@@ -3772,6 +3778,7 @@ transition warning.
 | `ishiban.collector_roadmaps`            | A retry could improve the export, or a later check stored its result              | `Roadmap export unavailable; retrying next pass.`                                                                                                                                                     |
 | `ishiban.roadmap_exporter`              | `mapsplice` ran without a usable structured export                                | `Roadmap export rejected category=deadline\|os\|oversized\|stream\|signal\|exit\|format\|table_width outcome=final\|transient exit_code=<code\|None>`                                                 |
 | `ishiban.roadmap_exporter`              | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
+| `ishiban.studio_github_readers`         | A stored roadmap export does not decode, so the picker has no totals for it       | `Roadmap summary unavailable category=malformed_export`                                                                                                                                               |
 | `ishiban.storage.remote_cache_roadmaps` | The App cannot read the repository when its roadmap is saved, so no copy is kept  | `Roadmap export not saved reason=access`                                                                                                                                                              |
 | `ishiban.roadmap_prompt_api`            | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
 
@@ -4010,28 +4017,38 @@ callers pass literal keys through the two public wrappers, so the fixture
 checks the callback and schema types rather than the helper's generic
 signature, without widening the application API. A union key could pair a
 density with a presentation in principle, but no caller supplies one and the
-server validates the payload at runtime. PR-title identity tests wait for JSON
-consumption and a task tick before asserting that foreign workspace or session
-results are ignored; a matching identity remains the positive control. The
-turn-transition property checks 100 generated histories of at most 30 events
-across four identities, comparing every prefix against an independent
-last-operation model. These checks also retain session/PR context and input
-immutability. The family-graph property uses an independent
-transitive-reachability model for roots and exact membership, including absent
-parents, cycles and paths into cycles. Its generated graphs have one to nine
-nodes; explicit controls cover the edge shapes. The collector family property in
-`tests/test_enrichment_candidates.py` independently checks that reversing
-catalogue order preserves family grouping, and that selected families have at
-least two members. The CLI lock contention test holds real ownership, proves
-rejection before source reads or journal creation, and then proves acquisition
-after release. Ordinary Lody responses use the installed command fixture. The
-batch API tests cover malformed and oversized request bodies, the exact UTF-8
-frame boundary, and independent member failures. The browser family tests use
-the collector-published `recencyState` from snapshots;
-`tests/recency-facts.test.ts` and `tests/board-families.test.tsx` verify quiet
-recency selection, provisional inspector state, and that raw activity watermark
-fields cannot override the published state. `tests/family-board-server.ts`
-serves the grouped-family browser fixture without a legacy recency transport.
+server validates the payload at runtime.
+
+`bun run check:types` compiles `tests/unlock-sources.type-test.ts` without
+executing it. It checks that `Snapshot` defaults to `Item` and that `Judged`
+preserves the member type of a detailed snapshot or a graph, with `undefined`
+for an unverifiable range. It checks the read-only `Portfolio` map and all three
+`Outlook` values, `Immediate`, `Ambitious` and `Ikarean`. Expected errors
+reject members without a state or number, using untitled graph tasks to
+describe a blocker and passing `Reckless` to either ranking entry point.
+
+PR-title identity tests wait for JSON consumption and a task tick before
+asserting that foreign workspace or session results are ignored; a matching
+identity remains the positive control. The turn-transition property checks 100
+generated histories of at most 30 events across four identities, comparing
+every prefix against an independent last-operation model. These checks also
+retain session/PR context and input immutability. The family-graph property
+uses an independent transitive-reachability model for roots and exact
+membership, including absent parents, cycles and paths into cycles. Its
+generated graphs have one to nine nodes; explicit controls cover the edge
+shapes. The collector family property in `tests/test_enrichment_candidates.py`
+independently checks that reversing catalogue order preserves family grouping,
+and that selected families have at least two members. The CLI lock contention
+test holds real ownership, proves rejection before source reads or journal
+creation, and then proves acquisition after release. Ordinary Lody responses
+use the installed command fixture. The batch API tests cover malformed and
+oversized request bodies, the exact UTF-8 frame boundary, and independent
+member failures. The browser family tests use the collector-published
+`recencyState` from snapshots; `tests/recency-facts.test.ts` and
+`tests/board-families.test.tsx` verify quiet recency selection, provisional
+inspector state, and that raw activity watermark fields cannot override the
+published state. `tests/family-board-server.ts` serves the grouped-family
+browser fixture without a legacy recency transport.
 
 `tests/controlled-event-source.ts` owns the browser EventSource substitute for
 live-connection tests. Transport recovery and source-event validation reuse its
@@ -4849,13 +4866,36 @@ remote-cache schema version 2.
   `RevisionPickers` displays that state without initiating reads.
 - `gist/revision-rules.ts` is pure. It binds a project name to one unique linked
   repository and checks that a response matches the current selection.
-- `gist/external.ts` resolves one requirement against one snapshot. A
-  snapshot's `items` hold the tasks and numbered details in source order. The
+- `gist/external.ts` resolves one requirement against one snapshot.
+  `Snapshot<T extends Member = Item>` requires a `number` and a `state` on each
+  member. An optional `owner` identifies a detail's task. `openRange` returns
+  `undefined` when it cannot verify the endpoints. A snapshot's `items` hold
+  the tasks and numbered details in source order. The
   [cache design](studio-remote-cache-design.md) gives the rule for which of
   them a range judges. For example, an external step `6.1` expands only within
   the chosen revision's commit. `indexRoadmap` takes the snapshots as its
   `external` argument, so the ledger, inspector and graph share that evidence.
   Exercise the views with `tests/gist-revisions.test.tsx`.
+- `src/unlock-policy.ts` owns `rankUnlocks(tasks, outlook)` for plain
+  `OpenTask` records. Keep it free of interface imports, and change a scoring
+  rule only there.
+- `gist/unlocks.ts` defines `Portfolio = ReadonlyMap<string, Graph>`.
+  Its `unlocks(scope, index, outlook, releases)` turns the displayed export and
+  the cached graphs into those records. Resolve bindings, releases and demo
+  rules there. It shares `binding` and `openRange` with the ledger and the
+  graph. The cached graphs list tasks without details, so a requirement that
+  names a detail earns no credit there.
+- `gist/use-heatmap.ts` combines the saved overlay choices from
+  `gist/use-heatmap-preferences.ts` with the current roadmap evidence.
+  `calculateHeatmap` in `gist/heatmap-computation.ts` scores the portfolio only
+  when the overlay is enabled and a scope is available.
+  `gist/heatmap-presentation.ts` owns `scale`, `points` and `mark`. The ledger
+  and graph use the same score labels and colour bands. `gist/heatmap.tsx`
+  renders the controls.
+- `gist/navigation.ts` accepts the browser history from Issue Studio. Only the
+  current state and the two history write methods are needed. A native link
+  calls `Controls.leave`, which reaches `replaceAddressForLeave`. It replaces a
+  foreign address with the visible task and leaves the next entry to the link.
 
 ## Roadmap template compatibility
 
@@ -5055,15 +5095,35 @@ owner names, and can simulate a rate limit after a cache has warmed. Ordinary
 transport unit tests keep their in-process fixtures.
 
 The roadmap menu shares the ledger's session matching and Lody link resolver.
-Use the Bun roadmap scenarios for fragment, filter, clipboard and menu
-behaviour. The React test harness uses the explicit cleanup entry point so a
-scenario can retain the mounted page between steps. The Python ExecPlan
-scenario uses the local Simulacat GitHub App script to check branch priority,
-fallback and numeric boundaries. `roadmap_summary.py` decides progress and
-readiness from plain values and serves only the repository list.
+Use the Bun roadmap scenarios for fragment, filter, clipboard, and menu
+behaviour. The scenarios and `tests/roadmap-unlocks.browser.test.ts` share the
+two-project dependency chain in `tests/roadmap-http-fixture.ts`. Use that
+fixture to compare the three outlooks and follow a portfolio leader without
+contacting GitHub or Lody. The React test harness uses the explicit cleanup
+entry point so a scenario can retain the mounted page between steps. The Python
+ExecPlan scenario uses the local Simulacat GitHub App script to check branch
+priority, fallback, and numeric boundaries.
+
+`roadmap_summary.py` decides progress and readiness from plain values and
+serves only the repository list. A candidate with external requirements is not
+ready because its own roadmap cannot prove that another project has finished
+the work. Each `ExternalSelector` names the project and selector endpoints. A
+`RoadmapVertex` pairs those selectors with a task's number, state, and unmet
+local requirements. `summarize_roadmap(publication)` computes completion once
+and returns two separate values. `RoadmapStanding` records progress and
+readiness. `RoadmapGraph` preserves task order and section membership for the
+browser. `picker_fields` formats each value independently.
+
 `roadmap_picker.py` decodes the stored export into those values and formats the
 browser's fields. The storage reader decides what an undecodable export means.
-Neither module publishes source state or requests another repository.
+Neither module requests another repository. The browser decodes every graph in
+one response, so the values refuse any state but `open` or `done` and any
+anchor that is not a dotted number. Such an export falls back to its label, and
+the other projects stay visible. For an accessible project the picker also
+publishes `roadmapGraph`, which `RoadmapGraph` in `src/studio-contracts.ts`
+decodes. The graph carries task numbers, open or done states, unmet local
+requirements, external selectors and section members. It carries no titles,
+prose or session data.
 
 Use Radix UI primitives for interactive widgets. The observatory and roadmap
 share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The

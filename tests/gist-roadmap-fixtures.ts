@@ -12,11 +12,13 @@ import {ExportSchema, indexRoadmap, type Data, type Task} from '../src/ui/gist/m
  * roadmapWithTasks([{number: '2.1', title: 'Ship', state: 'open', requires: []}]);
  */
 export function roadmapWithTasks(
-  tasks: readonly (Pick<Task, 'number' | 'title' | 'state' | 'requires'> & {details?: Task['details']})[],
+  tasks: readonly (Pick<Task, 'number' | 'title' | 'state' | 'requires' | 'external_requires'> & {
+    details?: Task['details'];
+  })[],
   stepNumber = '2.0'
 ): Data {
   return Schema.decodeUnknownSync(ExportSchema)({
-    format_version: 3,
+    format_version: tasks.some((task) => task.external_requires !== undefined) ? 4 : 3,
     phases: [
       {
         number: '2',

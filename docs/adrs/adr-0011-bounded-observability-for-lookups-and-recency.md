@@ -28,8 +28,9 @@ Amended by [ADR 014](adr-0014-femtologging-diagnostics-boundary.md)
 for the collector-exclusive loggers. The allowlist, redaction rules and levels
 below are unchanged.
 
-See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary)
-and the [owner read amendment](#2026-12-20-owner-read-outcomes).
+See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary),
+the [owner read amendment](#2026-12-20-owner-read-outcomes), and the
+[roadmap summary amendment](#2026-12-27-roadmap-summary-diagnostics).
 
 ## Date
 
@@ -708,6 +709,14 @@ table row in the export has a different number of cells from its header. The
 outcome is always `final`, because the same binary writes the same table again.
 The browser refuses such an export and cannot report why, so the worker does.
 The record names no phase, step or table.
+
+### 2026-12-27: Roadmap summary diagnostics
+
+When the repository reader cannot decode a non-empty stored export,
+`ishiban.studio_github_readers` logs the warning
+`Roadmap summary unavailable category=malformed_export`. The picker keeps the
+fallback label for that repository and omits its totals, ready tasks, and
+graph. The warning contains neither the repository name nor the export.
 
 ## References
 
