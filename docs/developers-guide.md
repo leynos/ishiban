@@ -2944,8 +2944,9 @@ the reported balance and reset time for repositories on the installation.
   and workspace before building typed machine rows.
 - `StudioLodyReader._read_catalogue` lists and decodes every workspace-scoped
   catalogue. `list_machines` stays public for the transport framing tests.
-- `StudioLodyReader._read_dispatch_batch` runs the five catalogue reads
-  concurrently and returns only a complete `LodyCatalogueBatch`.
+- `StudioLodyReader.sync_dispatch_catalogues` reads the five catalogues in turn
+  through `CatalogueRefresh`, because the shared Lody limit admits one command
+  at a time. It stores only a complete `LodyCatalogueBatch`.
 - `decode_github_repositories` validates its own envelope, because the
   repository list has a different shape from the catalogues.
 - `decode_agent_roles` normalizes negative counts and revisions after it has

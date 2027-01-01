@@ -374,7 +374,7 @@ reason = "RoadmapPrompts.on_post passes this renderer to the shared submission h
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
 full_name = ["ishiban.studio_catalogue_refresh._soonest"]
-reason = "CatalogueRefresh.collect and CatalogueRefresh.progress call this helper. Skylos does not follow the reader's injected refresh attribute to either method."
+reason = "CatalogueRefresh.collect awaits _fill, which calls this helper. Skylos does not follow the reader's injected refresh attribute to collect."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "class"
