@@ -115,7 +115,9 @@ export const CutoutStyleSchema = Schema.Struct({
 });
 
 export const BackgroundStyleSchema = Schema.Struct({
-  sameBg: Schema.Boolean,
+  runningBackground: Schema.String,
+  runningImage: Schema.String,
+  idleStriped: Schema.Boolean,
   sameBorder: Schema.Boolean,
   color: Schema.String,
   runningGlyph: Schema.String,
@@ -218,10 +220,11 @@ export function cutoutProbeExpression(selector: string): string {
 
 export const AWAITING_BACKGROUND_PROBE = `(()=>{
   const r=document.querySelector('button.session-mark.activity-running');
-  const a=document.querySelector('button.session-mark.activity-awaiting-background');
+  const a=document.querySelector('button.session-mark.activity-awaiting-background[data-idle-automation="true"]');
   if(!r||!a)throw new Error('Missing running or awaiting-background mark');
   const rs=getComputedStyle(r),as=getComputedStyle(a);
-  return {sameBg:as.backgroundColor===rs.backgroundColor,sameBorder:as.borderTopColor===rs.borderTopColor,
+  return {runningBackground:rs.backgroundColor,runningImage:rs.backgroundImage,
+    idleStriped:as.backgroundImage.includes('repeating-linear-gradient'),sameBorder:as.borderTopColor===rs.borderTopColor,
     color:as.color,runningGlyph:r.querySelector('span')?.textContent??'',awaitingGlyph:a.querySelector('span')?.textContent??''};
 })()`;
 

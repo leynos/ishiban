@@ -522,8 +522,17 @@ schedule targeting that existing session, or native out-of-turn background work
 reported by the session's machine daemon (`lody session status` returning
 `status.type == "idle"` with `liveStatus.state == "running"`)—renders in the
 same dark green as an active running tile with an empty circle (`○`) instead of
-`↗`, and exposes its background-work provenance in the inspector. The board
-shows a brief update cue when journalled background work starts or stops,
+`↗`, and exposes its background-work provenance in the inspector. When that
+idle session has an explicit Lody `automation` background source, its tile
+instead has a static green stripe and an `A` glyph. This cue also applies to an
+otherwise idle tile outside **Awaiting background**. A running tile stays solid
+green, and a schedule or native background source alone does not add the
+stripe. List view places the stripe beside the text. A failed latest turn
+suppresses the stripe and the `A` glyph. It keeps its oxide treatment and the
+accessible automation label. The activity key explains the stripe. The tile's
+accessible name says when its automation evidence is retained or unavailable.
+The cue reflects the selected family member and starts no new Lody read. The
+board shows a brief update cue when journalled background work starts or stops,
 including when a previous on-demand activity reading remains visible. On-demand
 activity reads alone do not trigger that cue. When the last background source
 ends, a retained on-demand reading returns to idle. A schedule list longer than

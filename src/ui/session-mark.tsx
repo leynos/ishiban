@@ -6,6 +6,7 @@ import type {SessionFamily} from '../session-families';
 import {
   ACTIVITY_LABELS,
   conditionOf,
+  evidenceGenerationOf,
   evidenceLabel,
   sessionActivityOf,
   STAGE_LABELS,
@@ -43,6 +44,8 @@ export interface SessionMarkFacts {
   readonly prTarget: PrimaryPrTargetCue;
   readonly hasCodeRabbitReview: boolean;
   readonly codeRabbitLabel: string;
+  readonly hasIdleAutomation: boolean;
+  readonly automationLabel: string;
   readonly taskStatus: TaskStatus | null;
   readonly taskStatusText: string;
   readonly hasNote: boolean;
@@ -63,12 +66,38 @@ function codeRabbitCue(activity: Activity, context: Session): CodeRabbitCue {
   };
 }
 
+/** Keep the cue local to the activity member rather than the family root. */
+function hasIdleAutomation(activity: Activity, session: Session): boolean {
+  const isIdle = activity === 'idle' || activity === 'awaiting_background';
+  return isIdle && session.hasBackgroundTask === true && session.backgroundTaskSources?.includes('automation') === true;
+}
+
+/** Describe provenance without implying that retained evidence is current. */
+function automationLabelOf(session: Session, scope: GenerationScope): string {
+  const generation = evidenceGenerationOf(session, scope);
+  if (session.freshness === 'unavailable' || generation === 'unavailable') {
+    return 'Lody automation evidence (retained; freshness unavailable)';
+  }
+  if (generation === 'carried') return 'Lody automation evidence (retained from an earlier generation)';
+  return 'Lody automation evidence';
+}
+
+/** Keep the automation label when a failed turn takes precedence visually. */
+function automationCue(activity: Activity, session: Session, scope: GenerationScope, condition: SessionCondition) {
+  const present = hasIdleAutomation(activity, session);
+  return {
+    hasIdleAutomation: present && !condition.hasLastTurnFailure,
+    automationLabel: present ? automationLabelOf(session, scope) : ''
+  };
+}
+
 /** Named data-attribute contract shared across table marks and list buttons. */
 export interface MarkDataAttributes {
   readonly 'data-blocked': true | undefined;
   readonly 'data-coderabbit-review': true | undefined;
   readonly 'data-family-id': string;
   readonly 'data-has-note': true | undefined;
+  readonly 'data-idle-automation': true | undefined;
   readonly 'data-last-turn-failed': true | undefined;
   readonly 'data-non-default-pr-target': true | undefined;
   readonly 'data-session-id': string;
@@ -97,6 +126,7 @@ export function markFacts(
   const activityLabel = ACTIVITY_LABELS[activity];
   const {hasCodeRabbitReview, codeRabbitLabel} = codeRabbitCue(activity, family.context);
   const evidence = evidenceLabel(family.activity, currentGeneration);
+  const automation = automationCue(activity, family.activity, currentGeneration, condition);
   const taskStatus = annotation?.status ?? null;
   const taskStatusText = taskStatus === null ? '' : `status: ${taskStatusLabel(taskStatus)}`;
   const hasNote = (annotation?.note.trim().length ?? 0) > 0;
@@ -105,6 +135,7 @@ export function markFacts(
     STAGE_LABELS[family.context.stage],
     activityLabel,
     condition.label,
+    automation.automationLabel,
     codeRabbitLabel,
     prTarget.label,
     taskStatusText,
@@ -120,6 +151,7 @@ export function markFacts(
     prTarget,
     hasCodeRabbitReview,
     codeRabbitLabel,
+    ...automation,
     taskStatus,
     taskStatusText,
     hasNote,
@@ -146,6 +178,7 @@ export function markDataAttributes(
     'data-coderabbit-review': facts.hasCodeRabbitReview || undefined,
     'data-family-id': family.rootId,
     'data-has-note': facts.hasNote || undefined,
+    'data-idle-automation': facts.hasIdleAutomation || undefined,
     'data-last-turn-failed': facts.condition.hasLastTurnFailure || undefined,
     'data-non-default-pr-target': facts.prTarget.isNonDefaultTarget || undefined,
     'data-session-id': family.activity.sessionId,
