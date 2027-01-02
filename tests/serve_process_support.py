@@ -43,7 +43,7 @@ async def serve_command(directory: pathlib.Path, port: int) -> list[str]:
     return [
         sys.executable,
         "-m",
-        "ishiban.cli",
+        "ishiban",
         "serve",
         "--state-directory",
         str(directory),
@@ -80,7 +80,7 @@ async def start_collect(
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",
-        "ishiban.cli",
+        "ishiban",
         "collect",
         "--no-github",
         "--state-directory",

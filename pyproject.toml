@@ -33,7 +33,7 @@ dependencies = [
 ]
 
 [project.scripts]
-ishiban = "ishiban.cli:app"
+ishiban = "ishiban.__main__:main"
 
 [dependency-groups]
 dev = [
@@ -574,6 +574,10 @@ full_name = ["ishiban.lody_admission.Admission.inspect"]
 reason = "lody_usage_api.read_usage awaits this on the admission that the ACTIVE context variable holds; Skylos does not infer the variable's type."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_github_app_events.py", "tests/test_studio_access.py", "tests/test_studio_cache_recovery.py"]
+reason = "Only the imports that these warning tests need match. Each suite covers a separate contract. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/observation.py", "ishiban/protocol.py"]
 reason = "The application catalogue and Lody wire fields coincide today. Sharing the wire class would couple the SessionCatalog port to msgspec and protocol naming. See docs/developers-guide.md#duplication-review."
 
@@ -674,7 +678,8 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # alone. The diagnostics bridge is an autouse pytest fixture, so nothing
 # references it by name. The scripted Studio reader overrides
 # `list_repositories`, which only StudioLodyReader calls. Uvicorn reads
-# `should_exit`, which the loopback server fixture sets to stop it.
+# `should_exit`, which the loopback server fixture sets to stop it. Tests name
+# `default_interrupt` in a `usefixtures` mark.
 ignore_names = [
     "should_exit",
     "test_*",
@@ -683,6 +688,7 @@ ignore_names = [
     "linkname",
     "sqlite_errorcode",
     "_bridge_ishiban_diagnostics",
+    "default_interrupt",
     "list_repositories",
 ]
 # pytest-bdd discovers step implementations through their decorators, and

@@ -1373,9 +1373,27 @@ payloads and provider error text.
 `ishiban collect` and `ishiban serve` write diagnostics to standard error. Each
 line starts with the part of Ishiban that wrote it and a level, for example
 `ishiban.studio_service [WARN] Studio GitHub sync unavailable category=deadline`.
-Both commands write their remaining lines before they stop on Ctrl+C or
-`SIGTERM`. If a pager or a pipe stops reading, they wait for up to about nine
-seconds and then stop without the rest. They then try to write
+
+Press Ctrl+C to stop either command, or send it `SIGTERM`. An open board or
+Model Context Protocol (MCP) client does not delay `ishiban serve`, and neither
+command prints a stack trace. A second signal ends the command at once and may
+lose its last diagnostic lines. Any other failure still prints a trace.
+
+| Command                          | Signal    | Exit status             |
+| -------------------------------- | --------- | ----------------------- |
+| `ishiban serve`                  | Ctrl+C    | 0                       |
+| `ishiban collect`                | Ctrl+C    | 130                     |
+| Either, in the first second      | Ctrl+C    | Ended by `SIGINT`       |
+| `ishiban collect`, second Ctrl+C | Ctrl+C    | Ended by `SIGINT`       |
+| `ishiban serve`, second Ctrl+C   | Ctrl+C    | 0, or ended by `SIGINT` |
+| Either                           | `SIGTERM` | Ended by `SIGTERM`      |
+
+A shell reports "ended by `SIGINT`" as 130 and "ended by `SIGTERM`" as 143. If
+the command has almost stopped, a second Ctrl+C may not change its status.
+
+Both commands write their remaining lines before they stop. If a pager or a
+pipe stops reading, they wait for up to about nine seconds and then stop
+without the rest. They then try to write
 `Diagnostic records abandoned at shutdown`, which appears only if standard
 error can still accept a line. Its `root_dispatch_dropped` value counts only
 the records the root logger refused to pass on. Even a zero value can mean

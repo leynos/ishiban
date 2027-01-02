@@ -122,7 +122,7 @@ def test_serve_requires_the_explicit_web_root_entry_point(
     assets = tmp_path / "web"
     assets.mkdir()
     listener = mock.Mock()
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match=r"does not contain index\.html"):
         cli.serve(
             directories=cli.CommandDirectories(state_directory=tmp_path),
@@ -153,7 +153,7 @@ def test_serve_reports_a_missing_packaged_bundle(
 
     monkeypatch.setattr(cli, "selected_web_root", missing)
     listener = mock.Mock()
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match="Install a release"):
         cli.app(
             ["serve", "--state-directory", str(tmp_path), "--port", "8877"],
@@ -180,7 +180,7 @@ async def test_serve_binds_loopback_with_the_saved_workspace(
     await store.initialize()
     await store.close()
     listener = mock.Mock()
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
     cli.serve(
         directories=cli.CommandDirectories(state_directory=tmp_path),
         port=8877,
@@ -254,7 +254,7 @@ def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
         )
 
     monkeypatch.setattr(cli, "selected_web_root", resource)
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli.board_server, "run", listener)
     cli.serve(directories=cli.CommandDirectories(state_directory=tmp_path), port=8877)
     assert events == ["enter", "serve", "exit"], (
         "The packaged resource context must own the whole server lifetime."

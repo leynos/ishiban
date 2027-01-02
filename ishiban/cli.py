@@ -8,11 +8,11 @@ import contextlib
 import functools
 import os
 import pathlib
+import signal
 import sys
 import typing as typ
 
 import cyclopts
-import uvicorn
 from sqlalchemy.engine import URL
 
 if typ.TYPE_CHECKING:
@@ -21,6 +21,7 @@ if typ.TYPE_CHECKING:
     from ishiban.observation import CataloguePage
 
 from ishiban import (
+    board_server,
     command_diagnostics,
     workspace_console,
     workspace_identity,
@@ -363,7 +364,7 @@ def _serve_board(
             app_config,
             sources=ApiReaders(workspace_slug=config.selector),
         )
-        uvicorn.run(
+        board_server.run(
             web.with_mcp(),
             host="127.0.0.1",
             port=port,
@@ -373,4 +374,4 @@ def _serve_board(
 
 
 if __name__ == "__main__":
-    app()
+    command_diagnostics.run_command(app, signal.default_int_handler)

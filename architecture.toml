@@ -373,6 +373,8 @@ allowed = ["workspace_marker", "workspace_identity", "codec"]
 [[tool.hecate.groups]]
 name = "composition"
 prefixes = [
+  "ishiban.__main__",
+  "ishiban.board_server",
   "ishiban.api",
   "ishiban.workspace_protocol",
   "ishiban.api_readers",

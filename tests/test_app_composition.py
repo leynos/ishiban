@@ -230,7 +230,7 @@ def serving(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> _Serve:
     (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
     serve = _Serve(state, assets, mock.Mock(wraps=create_app), mock.Mock())
     monkeypatch.setattr(cli, "create_app", serve.compose)
-    monkeypatch.setattr(cli.uvicorn, "run", serve.listener)
+    monkeypatch.setattr(cli.board_server, "run", serve.listener)
     return serve
 
 

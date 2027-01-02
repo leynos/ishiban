@@ -7,6 +7,7 @@ queue before each read, so no test needs a flush or a delay.
 
 import contextlib
 import logging
+import signal
 import typing as typ
 
 import pytest
@@ -45,6 +46,24 @@ def isolated_xdg_state_home(
     ):
         monkeypatch.delenv(key, raising=False)
     return state_home
+
+
+@pytest.fixture
+def default_interrupt() -> cabc.Iterator[None]:
+    """Undo an ignored SIGINT, which a shell gives to background jobs.
+
+    A child inherits an ignored signal, and Ishiban leaves it ignored.
+
+    Yields
+    ------
+    None
+        Control while a child started now has the default action.
+    """
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous)
 
 
 @pytest.fixture(autouse=True)

@@ -3942,8 +3942,22 @@ first two of these, and builds the handler for the third:
   lets the default action end the process, so the exit status does not change.
   A SIGTERM during the last drain waits for it. A second one ends the process
   at once. It leaves an ignored signal, or another handler, in place.
-  `tests/test_serve_diagnostics.py` and `tests/test_diagnostics_process.py`
-  check this with real processes.
+
+  The same module owns Ctrl+C. `ishiban/__main__.py` gives SIGINT its default
+  action before the slow imports, because Python would print a stack trace
+  there. `run_command()` then restores Python's own action and turns the
+  interrupt into status 130. While `collect` runs, the first interrupt stops it
+  and the second takes the default action. Uvicorn handles both while `serve`
+  runs, so a second one shortens its shutdown and may leave status 0. Start
+  commands through `python -m ishiban` or the `ishiban` script, not through
+  `ishiban.cli`.
+
+  `ishiban/board_server.py` runs Uvicorn. Its `StreamEnder` finishes every open
+  `text/event-stream` response when the shutdown starts, so a new live stream
+  needs no code of its own. An ordinary read still has three seconds. If it
+  takes longer, the client receives status 503.
+  `tests/test_serve_diagnostics.py`, `tests/test_diagnostics_process.py` and
+  `tests/test_command_exit.py` check this with real processes.
 
   Those tests share `tests/serve_process_support.py`. `serve_command` and
   `start_collect` start a real command, and `finish` collects its output within

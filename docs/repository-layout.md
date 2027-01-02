@@ -371,6 +371,8 @@ This page locates the proof of concept's runtime components and verification.
   readers and the shared GitHub App transport.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.
+- `ishiban/__main__.py` starts a command and handles Ctrl+C during the imports.
+- `ishiban/board_server.py` runs Uvicorn and ends open streams when it stops.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
   `collector_github.py` builds the client for `collect` and explains missing
   GitHub App settings.
