@@ -15,9 +15,10 @@ import msgspec
 from ishiban.lody_allowance import is_charged
 from ishiban.lody_budget import Budget, Lane, opaque
 from ishiban.lody_feedback import Feedback, classify
+from ishiban.lody_membership import verified_members
 from ishiban.lody_traffic import Traffic, measured
 from ishiban.lody_usage import REUSED
-from ishiban.protocol import ProtocolError, decode_catalogue
+from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -290,7 +291,8 @@ class Admission:
         """
         token = await self.start(lane)
         result = Feedback()
-        fingerprint, traffic = "", Traffic()
+        members: list[str] | None = None
+        traffic = Traffic()
         # Only charged work needs its real cost.
         is_measured = is_charged(lane.name, interactive=self.interactive)
         watch = self.measure(traffic) if is_measured else contextlib.nullcontext()
@@ -303,46 +305,21 @@ class Admission:
                 if validate_success is not None:
                     validate_success(raw)
                 if lane.name == "session.list":
-                    outcome, fingerprint = _catalogue_outcome(raw, outcome)
+                    outcome, members = verified_members(raw, outcome)
             result = outcome
             return raw
         finally:
 
             def finish(state: Budget) -> None:
                 """Record the outcome before returning the response."""
-                if fingerprint and token == state.sequence:
-                    state.catalogue = fingerprint
+                if members is not None and token == state.sequence:
+                    state.members = members
                     state.offline_after = self.clock() + 300
                 now = self.clock()
                 state.allowance.correct(token, traffic.received, now)
                 state.finish(lane, token, result, (now, self.jitter()))
 
             await self.apply(finish)
-
-
-def _catalogue_outcome(raw: bytes, outcome: Feedback) -> tuple[Feedback, str]:
-    """Restrict freshness evidence to complete, validated catalogues.
-
-    Returns
-    -------
-    tuple[Feedback, str]
-        A partial list, for example, earns neither success nor a fingerprint.
-    """
-    page = decode_catalogue(raw)
-    if not page.complete:
-        return Feedback(), ""
-    return outcome, catalogue_key(page)
-
-
-def catalogue_key(page: object) -> str:
-    """Fingerprint validated facts, ignoring transport formatting.
-
-    Returns
-    -------
-    str
-        Identical evidence yields the same local key.
-    """
-    return opaque(msgspec.json.encode(page).decode())
 
 
 # A quiet-session poll binds this to keep its place when it must give way.

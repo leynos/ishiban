@@ -55,10 +55,16 @@ releases its start reservation on output and keeps following.
   beyond expiry when pruning. Exhaustion fails closed.
 - Keep the observer and its metadata as the continuous source. Verify a
   complete online catalogue at most hourly after success. Between checks, allow
-  one local-only scan every five minutes. Require an exact match with the last
-  verified catalogue before treating the cache as complete. Report mismatches
-  as unavailable and preserve earlier associations. Offline reads during an
-  observer refusal retain the existing partial-page rules.
+  one local-only scan every five minutes. Treat the cache as complete when it
+  still has every session of the last verified catalogue, whatever else has
+  changed. On a busy host an exact match almost never holds, which left
+  catalogue facts an hour old. The cache is never older than the last online
+  read, because that read updates it. Absence from a list never removes a
+  session, so the check only detects a damaged or partial cache. Report a cache
+  that lacks a verified session as unavailable and preserve earlier
+  associations. The budget file keeps a short digest of each verified session
+  ID. Offline reads during an observer refusal retain the existing partial-page
+  rules.
 - Retain automation and schedule results independently. A successful
   automation read waits 15 minutes. Only a typed schedule page with a valid
   continuation earns the ten-minute wait. The schedule adapter supplies

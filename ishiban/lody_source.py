@@ -17,7 +17,8 @@ import msgspec
 
 from ishiban import observation
 from ishiban.lody import read_catalogue
-from ishiban.lody_admission import ACTIVE, catalogue_key, observe_feedback
+from ishiban.lody_admission import ACTIVE, observe_feedback
+from ishiban.lody_membership import member_keys
 from ishiban.lody_observer import ROOM_LINE, observer_lines
 from ishiban.lody_usage import note_reuse
 from ishiban.observer_diagnostics import observer_error_summary
@@ -117,17 +118,20 @@ class LodySource:
         Raises
         ------
         observation.ProtocolError
-            When local facts differ from the verified membership.
+            When the local list lacks a session that Lody last confirmed.
         """
         admission = ACTIVE.get()
         if admission is not None:
             cache = await admission.apply(
-                lambda state: (state.fresh.get("session.list", 0), state.catalogue)
+                lambda state: (state.fresh.get("session.list", 0), state.members)
             )
             if cache[0] > admission.clock():
                 page = await self.discover_offline()
-                if catalogue_key(page) != cache[1]:
-                    message = "Offline catalogue differs from verified evidence."
+                local = member_keys(page.workspace_id, page.sessions)
+                # Its facts are as new as the last online read, or newer. Only a
+                # lost session suggests that the local list is incomplete.
+                if cache[1] is None or not local.issuperset(cache[1]):
+                    message = "Offline catalogue lacks verified sessions."
                     raise observation.ProtocolError(message)
                 note_reuse("session.list")
                 return dc.replace(page, is_cached=True)

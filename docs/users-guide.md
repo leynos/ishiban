@@ -1328,9 +1328,10 @@ does not count as recovery. During a pause, a lookup can return unavailable
 while previous results remain visible.
 
 The collector uses live observations and checks local metadata at most every
-five minutes. A matching cache is labelled as an earlier check. If the cache
-has changed, previously verified associations can remain visible until the next
-online reconciliation. After success, catalogue checks wait an hour, automation
+five minutes. It uses Lody's local session list, with any changed titles,
+message times and new sessions, as long as that list still has every session
+from the last online check. Otherwise earlier associations remain visible until
+the next online check. After success, catalogue checks wait an hour, automation
 checks wait 15 minutes and schedule pages wait ten minutes. The collector no
 longer opens history to scan every family. Family selection can remain
 provisional until fresh evidence becomes available. Explicit recency requests
