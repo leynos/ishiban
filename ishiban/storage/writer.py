@@ -120,14 +120,15 @@ class JournalWriter:
         -------
         HealthWrite
             Whether the write landed, and the cursor it left behind. A stale
-            captured phase is reported as ``is_written=False`` rather than
-            silently returning the newer cursor, so a caller can tell a
-            discarded write from a committed one.
+            captured phase is reported as ``is_written=False``, so a caller can
+            tell a discarded write from a committed one.
         """
         current = await require_collector(connection, self.workspace_id)
         require_generation(generation, int(current["generation"]))
         if is_stale_phase(str(current["state"]), state):
-            return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
+            return HealthWrite.stale(
+                int(current["last_event_id"] or 0), str(current["state"]), state
+            )
         bounded_error = error[:500] if error is not None else None
         event_id = await insert_event(
             connection,

@@ -15,7 +15,7 @@ The collector and source adapter share the following diagnostic operations.
 - ``ObserverErrorRecorder.record_summary`` rate-limits updates to the supplied
   health phase. ``log_source_failure`` logs transport failures and
   ``exit_error`` preserves the last refusal when the stream ends.
-- ``StoreHealth`` binds the reporting port to the active generation.
+- ``collector_health.StoreHealth`` binds the reporting port to a generation.
 - :func:`observer_error_summary` is a pure parser for one line.
 - :class:`ObserverHealth` is the narrow port through which a diagnostic
   reaches health storage, so the recorder never imports a ``Store``.
@@ -37,12 +37,11 @@ import msgspec
 from ishiban import diagnostics
 from ishiban.diagnostics import source_failure_category
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
-from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.observation_journal import SourceLifecycle
     from ishiban.source_health import HealthState
 
 logger = diagnostics.get_logger(__name__)
@@ -275,8 +274,13 @@ class ObserverHealth(typ.Protocol):
     best-effort without importing a database framework.
     """
 
-    async def report(self, state: HealthState, summary: str) -> None:
+    async def report(self, state: HealthState, summary: str) -> bool:
         """Record ``summary`` as the latest source error while keeping ``state``.
+
+        Returns
+        -------
+        bool
+            Whether the summary was stored.
 
         Raises
         ------
@@ -361,36 +365,23 @@ class ObserverErrorRecorder:
         if not is_due:
             return
         self._recorded_at = now
-        await self._record(state, summary)
+        if not await self._record(state, summary):
+            # Nothing was stored, so the next summary must not wait.
+            self._recorded_at = None
 
-    async def _record(self, state: HealthState, summary: str) -> None:
-        """Persist the diagnostic as best-effort collector health."""
+    async def _record(self, state: HealthState, summary: str) -> bool:
+        """Persist the diagnostic as best-effort collector health.
+
+        Returns
+        -------
+        bool
+            False when the store refused the summary. A failed write counts as
+            an attempt, so that a burst cannot strain a busy database.
+        """
         try:
-            await self._health.report(state, summary)
+            return await self._health.report(state, summary)
         except StorageUnavailableError:
             logger.warning(
                 f"Observer diagnostic health unavailable; continuing.{self._log_suffix}"
             )
-
-
-class StoreHealth(ObserverHealth):
-    """Adapt a ``SourceLifecycle`` to the diagnostics port for one generation.
-
-    For example, ``StoreHealth(store, 7)`` writes every reported diagnostic
-    against generation 7 and translates a retryable database fault.
-
-    >>> health = StoreHealth(store, 7)  # doctest: +SKIP
-    """
-
-    def __init__(self, store: SourceLifecycle, generation: int) -> None:
-        """Bind one store and generation."""
-        self._store = store
-        self._generation = generation
-
-    async def report(self, state: HealthState, summary: str) -> None:
-        """Record ``summary`` as the latest source error while keeping ``state``.
-
-        A retryable database fault surfaces as ``StorageUnavailableError`` from
-        the ``storage_call`` boundary, as everywhere else in the collector.
-        """
-        await storage_call(self._store.health(state, self._generation, summary))
+            return True

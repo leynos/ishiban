@@ -32,10 +32,29 @@ class HealthWrite:
 
     A stale captured phase is discarded whole, leaving the stored state and its
     cursor untouched; ``is_written`` makes that visible to the caller.
+    ``superseded_by`` then names the later phase, so that a caller whose
+    diagnostic still matters can report it against that phase instead.
     """
 
     cursor: int
     is_written: bool
+    superseded_by: HealthState | None = None
+
+    @classmethod
+    def stale(cls, cursor: int, previous: str, requested: str) -> HealthWrite:
+        """Describe a discarded write.
+
+        Returns
+        -------
+        HealthWrite
+            For example, a disabled source names no phase to retry with.
+        """
+        later = previous if is_stale_phase(previous, requested) else None
+        return cls(
+            cursor,
+            is_written=False,
+            superseded_by=typ.cast("HealthState | None", later),
+        )
 
 
 def is_stale_phase(previous: str, requested: str) -> bool:

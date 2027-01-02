@@ -1179,7 +1179,7 @@ members = ["ishiban/api_routes.py", "ishiban/enrichment_sweep.py"]
 reason = "Keep explicit TYPE_CHECKING import blocks local to API route wiring and collector enrichment sweeps; no executable logic is shared. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/observer_diagnostics.py::__init__", "ishiban/studio_github.py::__init__"]
+members = ["ishiban/collector_health.py::__init__", "ishiban/studio_github.py::__init__"]
 reason = "Keep short collaborator-assignment constructors independent across observer diagnostics and Studio GitHub sync. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1600,7 +1600,7 @@ members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py", "ishi
 reason = "Only an absent-value guard matches. Command projects, cursor parsing, key paths and cache reuse have different types. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/observer_diagnostics.py::__init__", "ishiban/roadmap_prompt_service.py::__init__", "ishiban/studio_github.py::__init__"]
+members = ["ishiban/collector_health.py::__init__", "ishiban/roadmap_prompt_service.py::__init__", "ishiban/studio_github.py::__init__"]
 reason = "These constructors assign unrelated diagnostics, file store and GitHub service dependencies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]

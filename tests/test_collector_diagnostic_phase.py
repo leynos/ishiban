@@ -35,6 +35,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban import source_health
+    from ishiban.observation_journal import SourceLifecycle
     from ishiban.storage import Store
     from tests.storage_contracts import Snapshot
 
@@ -256,6 +257,34 @@ async def test_diagnostic_after_reconciliation_reports_following(
         assert snapshot["collector"]["state"] == "following", (
             "After reconciliation the diagnostic keeps the live phase."
         )
+
+
+@pytest.mark.asyncio
+async def test_a_diagnostic_between_the_write_and_the_promotion_is_kept(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store already reports following while the collector does not (#185)."""
+    stdout, catalogue = _ready_with_background(monkeypatch)
+    stored, resume = asyncio.Event(), asyncio.Event()
+    publish = observation.publish_health
+
+    async def publish_then_pause(
+        lifecycle: SourceLifecycle, generation: int, report: source_health.HealthReport
+    ) -> None:
+        """Hold the collector between the stored phase and its own."""
+        await publish(lifecycle, generation, report)
+        stored.set()
+        await resume.wait()
+
+    monkeypatch.setattr(observation, "publish_health", publish_then_pause)
+    async with _following(tmp_path, monkeypatch, stdout, catalogue) as store:
+        await asyncio.wait_for(stored.wait(), timeout=2)
+        stdout.feed_data(_diagnostic())
+        try:
+            snapshot = await _wait_for_headline(store, "following")
+        finally:
+            resume.set()
+    assert snapshot["collector"]["state"] == "following", "Keep the later phase."
 
 
 @pytest.mark.asyncio
