@@ -29,6 +29,7 @@ const Entry = S.Struct({
 export const Page = S.Struct({
   workspaceId: S.NonEmptyString,
   indexedThrough: CursorSchema,
+  isIndexing: S.Boolean,
   entries: S.Array(Entry).check(S.isMaxLength(pageSize)),
   next: S.NullOr(CursorSchema),
   repositories: S.optionalKey(S.Array(S.String)),
@@ -108,12 +109,8 @@ function validateOrder(entries: readonly Row[], before: number) {
 
 /** Describe only what the committed checkpoint proves about this workspace. */
 function emptyNotice(page: typeof Page.Type, params: string) {
-  if (page.indexedThrough === 0) {
-    return (
-      `No journal entries indexed for ${page.workspaceId}. ` +
-      'Checkpoint 0 cannot distinguish an empty journal from pending indexing.'
-    );
-  }
+  if (page.isIndexing) return `No ${params ? 'matching ' : ''}events indexed yet for ${page.workspaceId}.`;
+  if (page.indexedThrough === 0) return `No events recorded for ${page.workspaceId}.`;
   const scope = `for ${page.workspaceId} through journal entry ${page.indexedThrough}.`;
   return params
     ? `No matching events ${scope} Clear filters to see all recorded events.`
@@ -154,6 +151,26 @@ function Filter({
   );
 }
 
+/** Explain why recent events are missing while the index catches up. */
+function IndexingNotice({through}: {through: number | null | undefined}) {
+  if (through == null) return null;
+  return (
+    <p className="alert alert-warning mb-2">
+      {`Still indexing the journal, oldest events first. It has reached entry ${through}, so recent events are ` +
+        'missing. Keep the collector running and choose Refresh log to check again.'}
+    </p>
+  );
+}
+
+/** Keep what only a first page says about the whole log. */
+function overview(page: typeof Page.Type, params: string) {
+  return {
+    choices: {repositories: page.repositories ?? [], configs: page.configs ?? []},
+    empty: emptyNotice(page, params),
+    indexing: page.isIndexing ? page.indexedThrough : null
+  };
+}
+
 type Request = {params: string; before: number | null};
 
 /** Address one page of the log. */
@@ -167,8 +184,7 @@ function pageUrl({params, before}: Request) {
 function useLog(workspace: string | undefined) {
   const scope = useRef(workspace);
   const [request, setRequest] = useState<Request>({params: '', before: null});
-  const [choices, setChoices] = useState<Pick<typeof Page.Type, 'repositories' | 'configs'>>();
-  const [empty, setEmpty] = useState('');
+  const [first, setFirst] = useState<ReturnType<typeof overview>>();
   const [rows, setRows] = useState<readonly Row[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
@@ -179,10 +195,7 @@ function useLog(workspace: string | undefined) {
       if (controller.signal.aborted) return;
       validate(page, scope.current, request.before);
       scope.current = page.workspaceId;
-      if (request.before === null) {
-        setChoices({repositories: page.repositories ?? [], configs: page.configs ?? []});
-        setEmpty(emptyNotice(page, request.params));
-      }
+      if (request.before === null) setFirst(overview(page, request.params));
       setRows((previous) => [...previous, ...page.entries].slice(-retainedRows));
       setNext(page.next);
       setStatus('ready');
@@ -206,7 +219,7 @@ function useLog(workspace: string | undefined) {
     setStatus('loading');
     setRequest({...request, before: next});
   }
-  return {choices, rows, next, status, search, loadOlder, empty};
+  return {first, rows, next, status, search, loadOlder};
 }
 
 /** Send only the filters that hold text. */
@@ -219,7 +232,10 @@ function filterParams(form: HTMLFormElement) {
 }
 
 /** Search on submit, so typing never starts a read. */
-function LogFilters({choices, search}: Pick<ReturnType<typeof useLog>, 'choices' | 'search'>) {
+function LogFilters({
+  choices,
+  search
+}: Pick<ReturnType<typeof useLog>, 'search'> & {choices: ReturnType<typeof overview>['choices'] | undefined}) {
   return (
     <form
       id="event-log-filters"
@@ -262,12 +278,13 @@ function LogFilters({choices, search}: Pick<ReturnType<typeof useLog>, 'choices'
 
 /** Show the loaded events, their status and the next page. */
 function LiveLog({workspace}: Pick<Props, 'workspace'>) {
-  const {choices, rows, next, status, search, loadOlder, empty} = useLog(workspace);
+  const {first, rows, next, status, search, loadOlder} = useLog(workspace);
   return (
     <>
-      <LogFilters choices={choices} search={search} />
+      <LogFilters choices={first?.choices} search={search} />
+      <IndexingNotice through={first?.indexing} />
       <p role="status" className="mb-2">
-        {message(status, rows.length, empty)}
+        {message(status, rows.length, first?.empty ?? '')}
       </p>
       {rows.length > 0 && <Timeline rows={rows} />}
       {next !== null && (

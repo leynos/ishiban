@@ -75,3 +75,22 @@ schema version, and the collector rebuilds one with another version from the
 journal. The API logs when reads become unavailable and when they recover, once
 each. An in-memory journal, which only tests use, shares one named in-memory
 index between the writer and the reader.
+
+## Addendum 2027-01-01
+
+Each batch waited for a full disk synchronization. On a busy disk one commit
+took from 5 milliseconds to 8.6 seconds, so a journal of 507,728 rows needed
+about 50 minutes to index. The index works from the oldest row, so recent
+events were missing all that time and the page did not say so.
+
+The index can always be rebuilt, so its connection now uses SQLite's `NORMAL`
+synchronization, which waits only at a checkpoint. A power cut can undo the
+last batches, but each batch and its progress remain together, so the collector
+repeats them. The journal keeps `FULL`. A batch holds 1,024 rows instead of
+256. On the same busy disk the rate rose from about 170 to between 2,900 and
+     4,400 rows a second.
+
+A page also reports `isIndexing` while more than one batch is waiting. It
+compares the checkpoint with the journal itself, so it is correct even when no
+collector is running.
+[Issue #196](https://github.com/leynos/ishiban/issues/196) holds the evidence.

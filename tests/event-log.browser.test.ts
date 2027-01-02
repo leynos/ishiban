@@ -28,6 +28,7 @@ function logPage(before: string | null) {
   return {
     workspaceId: snapshot.workspaceId,
     indexedThrough: 200,
+    isIndexing: false,
     next: before ? null : 121,
     entries,
     repositories: ['a/b'],

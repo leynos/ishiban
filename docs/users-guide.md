@@ -1716,17 +1716,18 @@ configuration, or search titles, session IDs and details.
 the newest rows leave the list. Choose **Refresh log** to return to the latest
 matching events.
 
-When the log returns no events, it names the workspace and shows how far
-indexing has progressed. At checkpoint 0, the same notice appears with or
-without filters because the reader cannot distinguish an empty journal from
-pending indexing. Above 0, the page shows the last journal entry indexed even
-when no events match the filters. Choose **Clear** to remove the filters or
-**Refresh log** to read the index again.
+When the log returns no events, it names the workspace and the last journal
+entry indexed. Without filters this means that nothing was recorded. Choose
+**Clear** to remove the filters or **Refresh log** to read the index again.
 
 `ishiban collect` builds the index in the background, with or without GitHub.
-The first run indexes the existing journal in batches, so early results can be
-partial. The page still works while the collector or Lody is stopped. If it
-reports **Log unavailable**, start the collector and try again.
+The first run, and the first after some upgrades, indexes the existing journal
+from its oldest event. The page says **Still indexing** while more than 1,024
+journal entries are waiting, because recent events are then missing. A shorter
+wait is normal and shows no message. A journal of 500,000 entries takes a few
+minutes. Keep the collector running and choose **Refresh log** to check again.
+The page still works while the collector or Lody is stopped. If it reports
+**Log unavailable**, start the collector and try again.
 
 The log records observations, not commands. It cannot show an action that
 Ishiban never observed, and it never reads transcripts. To rebuild a damaged

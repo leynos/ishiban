@@ -111,7 +111,12 @@ async def _walk(directory: Path, sessions: int, size: int) -> list[list[str]]:
         await ingest_creations(store, generation, sessions)
         while await store.log.writer.collect_batch():
             pass
-        reader = LogReader(store.log.reader._index, store.workspace_id, page_size=size)
+        reader = LogReader(
+            store.log.reader._index,
+            store.workspace_id,
+            journal=store.log.writer._journal,
+            page_size=size,
+        )
         return await _follow(reader)
 
 
@@ -136,13 +141,13 @@ def test_paging_returns_every_entry_once(*, sessions: int, size: int) -> None:
         pytest.param(256, [True, False], [80, 80, 80, 16], id="one-over"),
     ],
 )
-def test_production_limits_keep_every_entry(
+def test_full_batches_and_pages_keep_every_entry(
     tmp_path: Path, sessions: int, batches: list[bool], pages: list[int]
 ) -> None:
-    """The shipped batch and page sizes hold at the edge of a full batch."""
+    """Default pages lose nothing at the edge of a full batch of 256 rows."""
 
     async def read() -> tuple[list[bool], list[list[str]]]:
-        """Index with the default batch size, then read default pages.
+        """Index in smaller batches than usual, then read default pages.
 
         Returns
         -------
@@ -152,9 +157,10 @@ def test_production_limits_keep_every_entry(
         async with opened_store(tmp_path) as store:
             generation = await store.begin_generation()
             await ingest_creations(store, generation, sessions)
-            pending = [await store.log.writer.collect_batch()]
-            while pending[-1]:
-                pending.append(await store.log.writer.collect_batch())
+            with mock.patch.object(writer_module, "BATCH", 256):
+                pending = [await store.log.writer.collect_batch()]
+                while pending[-1]:
+                    pending.append(await store.log.writer.collect_batch())
             return pending, await _follow(store.log.reader)
 
     pending, found = asyncio.run(read())
@@ -291,7 +297,7 @@ async def _replay(
     pending = True
     while pending:
         async with opened_store(directory) as store:
-            with mock.patch.object(writer_module, "_BATCH", size):
+            with mock.patch.object(writer_module, "BATCH", size):
                 pending = await store.log.writer.collect_batch()
             checkpoints.append(store.log.writer.indexed_through or 0)
             page = await store.log.reader.page(LogQuery())
