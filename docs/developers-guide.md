@@ -1368,6 +1368,10 @@ Modules in the `composition` architecture group, including
 `lody`, `storage` and `studio`, because they build the client. Other HTTP
 modules still receive it through the title reader.
 
+The `github` group may also import `tasks`, which depends only on diagnostics.
+Pull-request batches run through its `run_bounded_workers`, as the collector's
+sweeps do.
+
 Several groups cover the Studio. `studio` holds its service and the reads
 behind its routes, `studio_http` holds the routes, `studio_providers` holds the
 GitHub and Lody syncs, and `studio_workers` holds the collector's event log and
@@ -1396,6 +1400,18 @@ single-slash API-relative paths before a bearer token is attached. Decoded
 response chunks are requested in bounded pieces and checked before they enter
 the response buffer. Installation discovery follows bounded pages, and a
 configured installation ID cannot authorize an owner absent from those pages.
+
+`read_pull_requests` reads URL batches of at most 40. The first batch runs
+alone, then at most `BATCH_CONCURRENCY` (four) run together. Measured through
+GitHub's GraphQL API on 1 January 2027, 1,000 pull requests from 93
+repositories took 29 seconds instead of 84. Both used 25 points, one for each
+request, although batches that run together can ask for the same default
+branch. Four leaves most of GitHub's limit of 100 concurrent requests to other
+clients. After a rate limit, no further batch starts. After `LOOKUP_SECONDS`
+(80), unfinished batches are cancelled and finished ones are kept, so the
+collector's 120-second refresh can still publish them. Results are merged in
+input order.
+
 Direct PR batches split each installation into groups of at most 40 while
 retaining original aliases. The result carries a fixed partial failure category
 alongside accessible sibling facts. Concurrent retries for a token rejected by
