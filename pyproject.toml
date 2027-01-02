@@ -341,7 +341,8 @@ roots = ["."]
 python = "3.14"
 
 [tool.skylos]
-exclude = [".venv", ".uv-cache", ".uv-tools", ".tools", ".git"]
+# The reference pages load their scripts from HTML, which Skylos does not read.
+exclude = [".venv", ".uv-cache", ".uv-tools", ".tools", ".git", "reference"]
 
 [tool.skylos.gate]
 strict = true
@@ -600,6 +601,10 @@ reason = "The immutable 0004 session_bindings table declaration must survive cha
 [[tool.duplication_gate.allow]]
 members = ["ishiban/event_log.py::LogEntry", "ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions", "tests/test_dashboard_dump_decisions.py::_ActivityCase"]
 reason = "These field declarations describe independent log entries, cached agent configurations and test inputs. Sharing a base would couple unrelated contracts. Recheck when their fields change. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/board-interface-state.browser.test.ts", "tests/event-log.browser.test.ts", "tests/studio-mockups.browser.test.ts"]
+reason = "Each Chromium suite owns its loopback server, browser session and teardown around different fixtures. Recheck when the browser harness changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/board-interface-state.browser.test.ts", "tests/event-log.browser.test.ts"]

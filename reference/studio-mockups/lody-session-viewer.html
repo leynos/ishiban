@@ -498,6 +498,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="ishiban-studio.js"></script>
   <script>
     const SESSIONS = [
       {
@@ -1017,12 +1018,11 @@
       const parts = ["lody", "session", "chat"];
       if (els.optMode.value) parts.push("--mode", els.optMode.value);
       if (els.optModel.value) parts.push("--model", els.optModel.value);
-      for (const file of state.attachments) parts.push("--attach", file);
+      for (const file of state.attachments) parts.push("--attach", shellWord(file));
       if (els.optWait.checked) parts.push("--wait");
       parts.push("--json", tab.id);
       const text = els.composerInput.value.trim() || "<follow-up prompt>";
-      const safePrompt = text.replace(/"/g, '\\"');
-      parts.push("--prompt", `"${safePrompt}"`);
+      parts.push("--prompt", shellQuote(text));
       return parts.join(" ");
     }
 
@@ -1121,6 +1121,12 @@
       }
       const s = currentSession();
       const tab = currentTab();
+      if (s.activity === "running") {
+        // Keep the message. Completing it would hide that the turn still runs.
+        showToast("A turn is still running. Cancel it, or wait, then send again");
+        els.composerInput.focus();
+        return;
+      }
       const nextNum = tab.turns.length + 1;
       const turnId = `turn-${String(nextNum + 15).padStart(3, "0")}`;
 
@@ -1150,12 +1156,14 @@
     }
 
     function renderAll() {
-      renderSessionList();
-      renderSessionHead();
-      renderTranscript();
-      renderQuickPrompts();
-      renderCliPreview();
-      renderInspector();
+      keepFocus(() => {
+        renderSessionList();
+        renderSessionHead();
+        renderTranscript();
+        renderQuickPrompts();
+        renderCliPreview();
+        renderInspector();
+      });
     }
 
     els.sessionSearch.addEventListener("input", () => {
@@ -1227,9 +1235,7 @@
     });
 
     els.copyChatCli.addEventListener("click", () => {
-      const cmd = buildChatCliString();
-      if (navigator.clipboard) navigator.clipboard.writeText(cmd).catch(() => {});
-      showToast("Copied lody session chat CLI command");
+      copyText(buildChatCliString(), "Copied lody session chat CLI command", showToast);
     });
 
     els.cancelTurnBtn.addEventListener("click", () => {
@@ -1245,6 +1251,8 @@
       }
       s.activity = "idle";
       renderAll();
+      // The button is now disabled, so it cannot keep the focus.
+      els.composerInput.focus();
       showToast(`Simulated lody session cancel ${tab.id.slice(0, 8)}…`);
     });
 

@@ -446,7 +446,9 @@ This page locates the proof of concept's runtime components and verification.
 - `reference/ishiban-mockup.html` is the original visual reference.
 - `reference/studio-mockups/` holds standalone HTML references (`index.html`,
   `issue-to-prompt.html`, `gist-roadmap-viewer.html`, and
-  `lody-session-viewer.html`) for the proposed studio capabilities.
+  `lody-session-viewer.html`) for the proposed studio capabilities. The pages
+  share `ishiban-studio.js` for copying, focus and shell quoting.
+  `tests/studio-mockups.browser.test.ts` operates them by keyboard.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
 - Runtime state lives outside the checkout by default: `$XDG_STATE_HOME/ishiban`
   or `~/.local/state/ishiban`. It holds the SQLite journal, the
